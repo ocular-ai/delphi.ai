@@ -84,7 +84,6 @@ def _constrained_regression(
     Returns:
         The coefficients c, shaped (k,), of ``p = design @ c``.
     """
-    rho = config.rho
     positive, reference = positive.to(ch.float64), reference.to(ch.float64)
     n, m = positive.size(0), reference.size(0)
     # The optimum does not depend on the basis, and one orthonormal
@@ -120,11 +119,12 @@ def _constrained_regression(
         )
 
     low = _Fit(design.new_zeros(design.size(1)), 0.0, 1.0)
-    low, high = _bracket_multiplier(solve, low, solve(1.0 / rho), config)
+    low, high = _bracket_multiplier(solve, low, solve(1.0 / config.rho), config)
     weight = 0.0
     if low.shortfall > high.shortfall:
         weight = min(
-            max((rho - high.shortfall) / (low.shortfall - high.shortfall), 0.0), 1.0
+            max((config.rho - high.shortfall) / (low.shortfall - high.shortfall), 0.0),
+            1.0,
         )
     combined = weight * low.coefficients + (1.0 - weight) * high.coefficients
     return to_orthonormal @ combined
@@ -335,7 +335,6 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         self, positive: ch.Tensor, reference: ch.Tensor
     ) -> delphi.oracle.PolynomialThreshold:
         """Fit Constrained Regression once; threshold at ``1 - sqrt(rho)``."""
-        rho = self.hyperparameters.rho
         # Each fit reassigns only the coefficients; a deep copy would break
         # torch's weak reference from an inverse transform to its forward map.
         hypothesis = delphi.oracle.PolynomialThreshold(copy.copy(self.polynomial))
@@ -345,7 +344,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
             basis.basis(reference.to(positive)),
             self.hyperparameters,
         )
-        hypothesis.threshold = 1.0 - math.sqrt(rho)
+        hypothesis.threshold = 1.0 - math.sqrt(self.hyperparameters.rho)
         return hypothesis
 
     def _fit_list(self, positive: ch.Tensor, samplers: list[Sampler]) -> None:
@@ -369,12 +368,11 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
             if miss <= self.hyperparameters.holdout_miss
         ]
         if not kept:
-            limit = self.hyperparameters.holdout_miss
             kept = [min(range(len(misses)), key=misses.__getitem__)]
             warnings.warn(
-                f"every reference's set missed more than {limit} of the "
-                f"held-out positives; keeping the one missing "
-                f"{min(misses):.3f}.",
+                "every reference's set missed more than "
+                f"{self.hyperparameters.holdout_miss} of the held-out "
+                f"positives; keeping the one missing {min(misses):.3f}.",
                 stacklevel=3,
             )
         self.learners_ = learners
