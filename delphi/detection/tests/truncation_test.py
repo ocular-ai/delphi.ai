@@ -7,8 +7,8 @@ import pytest
 import torch as ch
 import torch.distributions
 
+import delphi.detection.truncation
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial
-import delphi.truncation_detection
 
 BETA = 0.2
 
@@ -47,13 +47,13 @@ def _detect(
     phi: Callable[[ch.Tensor], ch.Tensor],
     basis: polynomial.Polynomial,
     seed: int = 0,
-) -> delphi.truncation_detection.TruncationTest:
+) -> delphi.detection.truncation.TruncationDetector:
     """Test 5000 samples from the distribution truncated to phi."""
     ch.manual_seed(seed)
     population = distribution.sample((50000,))
     sample = population[phi(population)][:5000]
-    return delphi.truncation_detection.detect_truncation(
-        sample, lambda count: distribution.sample((count,)), basis, beta=BETA
+    return delphi.detection.truncation.TruncationDetector(basis, beta=BETA).fit(
+        sample, lambda count: distribution.sample((count,))
     )
 
 
@@ -76,15 +76,10 @@ def _detect(
 )
 def test_detects_truncation(distribution, phi, basis, truncated):
     result = _detect(distribution, phi, basis)
-    assert result.truncated == truncated
-    assert result.truncation_set is not None
+    assert result.truncated_ == truncated
+    assert result.truncation_set_ is not None
 
 
 def test_beta_outside_the_unit_interval_raises():
     with pytest.raises(ValueError, match="beta"):
-        delphi.truncation_detection.detect_truncation(
-            ch.zeros(10, 2),
-            lambda count: ch.zeros(count, 2),
-            _gaussian_basis(),
-            beta=1.0,
-        )
+        delphi.detection.truncation.TruncationDetector(_gaussian_basis(), beta=1.0)
