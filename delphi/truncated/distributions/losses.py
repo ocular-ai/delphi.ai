@@ -10,7 +10,7 @@ import logging
 
 import torch as ch
 
-from delphi.truncated import sampling
+from delphi.sampling import rejection
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class TruncatedExponentialFamilyDistributionNLL(  # pylint: disable=abstract-met
         D = dist(theta, dims)  # pylint: disable=invalid-name
         log_prob = D.log_prob(S)
 
-        z, p_hat = sampling.rejection_sample(D, phi, num_samples)
+        z, p_hat = rejection.rejection_sample(D, phi, num_samples)
         if p_hat < 0.01:
             logger.warning(f"low acceptance rate: {p_hat.item()}")
 
@@ -104,7 +104,7 @@ class TruncatedExponentialFamilyDistributionNLL(  # pylint: disable=abstract-met
         # Autograd cannot produce this: backward() returns a constant built
         # from saved samples, hiding theta's effect on where they came from.
         with ch.no_grad():
-            z, _ = sampling.rejection_sample(dist(theta, dims), phi, num_samples)
+            z, _ = rejection.rejection_sample(dist(theta, dims), phi, num_samples)
             # torch.cov returns a 0-d scalar for a single statistic, not a
             # 1 x 1 matrix.
             return ch.atleast_2d(calc_suff_stat(z).T.cov())
