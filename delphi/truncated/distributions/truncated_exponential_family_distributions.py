@@ -369,24 +369,18 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         reference = _flatten_draws(reference)
         unlabeled: Union[ch.Tensor, torch.distributions.Distribution]
-        # fmt: off
         if self.hyperparameters.truncation_set_learner == "constrained":
             unlabeled = reference
             rho = self.hyperparameters.truncation_set_tolerance
             overrides = {
-                "reference_samples":
-                    self.hyperparameters.truncation_set_num_samples,
+                "reference_samples": self.hyperparameters.truncation_set_num_samples,
             }
         else:
             unlabeled = reference.sample(
                 (self.hyperparameters.truncation_set_num_samples or S.size(0),)
             )
-            rho = (
-                self.hyperparameters.truncation_set_rho
-                or DEFAULT_TRUNCATION_SET_RHO
-            )
+            rho = self.hyperparameters.truncation_set_rho or DEFAULT_TRUNCATION_SET_RHO
             overrides = None
-        # fmt: on
         self.truncation_set_ = delphi.truncation_set.learn_truncation_set(
             S,
             unlabeled,
