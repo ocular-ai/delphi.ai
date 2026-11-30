@@ -53,7 +53,7 @@ def _detect(
     population = distribution.sample((50000,))
     sample = population[phi(population)][:5000]
     return delphi.detection.truncation.TruncationDetector(basis, beta=BETA).fit(
-        sample, lambda count: distribution.sample((count,))
+        sample, distribution
     )
 
 

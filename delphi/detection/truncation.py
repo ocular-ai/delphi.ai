@@ -19,6 +19,7 @@ for Q's and must lie within about ``beta / 4`` of it.
 from typing import Optional, cast
 
 import torch as ch
+import torch.distributions
 
 from delphi.learning import positive_only
 import delphi.oracle
@@ -31,7 +32,7 @@ class TruncationDetector:
     Usage::
 
         detector = TruncationDetector(basis, beta=0.2)
-        detector.fit(sample, lambda n: reference.sample((n,)))
+        detector.fit(sample, reference)
         detector.truncated_
 
     Attributes:
@@ -71,14 +72,13 @@ class TruncationDetector:
         self.reference_mass_: Optional[float] = None
 
     def fit(
-        self, sample: ch.Tensor, reference: positive_only.Sampler
+        self, sample: ch.Tensor, reference: torch.distributions.Distribution
     ) -> "TruncationDetector":
         """Test whether a sample from the reference was truncated.
 
         Args:
             sample: The observed samples, shaped (n, d).
-            reference: A sampler of Q, or of a reference close to it,
-                ``m -> (m, d)``.
+            reference: Q, or a reference distribution close to it.
 
         Returns:
             self.

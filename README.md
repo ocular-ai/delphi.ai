@@ -409,7 +409,7 @@ import delphi.detection.truncation
 
 detector = delphi.detection.truncation.TruncationDetector(
     hermite.Hermite(4, 2, prob=True, norm=True), beta=0.2
-).fit(positive, lambda n: truth.sample([n]))
+).fit(positive, truth)
 detector.truncated_, detector.reference_mass_
 ```
 
