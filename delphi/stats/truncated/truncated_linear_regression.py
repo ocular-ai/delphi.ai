@@ -41,10 +41,10 @@ import torch.autograd.functional
 
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
+from delphi.sampling import moments
 from delphi.stats import linear_model
 from delphi.stats.truncated import losses
 from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
-from delphi.truncated import sampling
 from delphi.truncated.distributions import summary
 from delphi.utils import constants, helpers
 
@@ -114,7 +114,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         hyperparameters: Optional[dict] = None,
         noise_var: Optional[Union[float, ch.Tensor]] = None,
         dependent: bool = False,
-        sampler: Optional[sampling.GaussianSampler] = None,
+        sampler: Optional[moments.GaussianSampler] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
         rand_seed: int = 0,
@@ -165,12 +165,12 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         self._warmup_size = 0
         self._aware_pairs = 0
         self._oblivious_pairs = 0
-        self.sampler = sampler or sampling.GaussianRejectionSampler(
+        self.sampler = sampler or moments.GaussianRejectionSampler(
             self.hyperparameters.num_samples, self.hyperparameters.min_accepted
         )
-        self._untruncated_moments = sampling.UntruncatedGaussianMoments()
+        self._untruncated_moments = moments.UntruncatedGaussianMoments()
         draws = self.hyperparameters.information_samples
-        self._information_sampler = sampling.GaussianRejectionSampler(draws, draws)
+        self._information_sampler = moments.GaussianRejectionSampler(draws, draws)
         if dependent:
             lds = cast(
                 regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
@@ -189,7 +189,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             gamma = (cast(float, self.alpha) / 2.0) ** lds.c_gamma
             # Enough draws that each of the n tests errs with probability 1 / n^2.
             draws = max(math.ceil(4.0 / gamma * math.log(X.size(0))), 1)
-            test = sampling.GaussianRejectionSampler(draws, min_accepted=0)
+            test = moments.GaussianRejectionSampler(draws, min_accepted=0)
             return [self.latent_phi, gamma, test]
         return [self.latent_phi, self.noise_var, self.sampler, hp.eps]
 
@@ -462,7 +462,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             return super().evaluate()
         X, y = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         draws = self.criterion_params[-1].num_samples
-        rows = max(sampling.MAX_DRAWS_PER_ROUND // (draws * y.size(1)), 1)
+        rows = max(moments.MAX_DRAWS_PER_ROUND // (draws * y.size(1)), 1)
         pairs = zip(
             X[self._warmup_size :].split(rows),
             y[self._warmup_size :].split(rows),
@@ -543,7 +543,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         self,
         X: ch.Tensor,  # pylint: disable=invalid-name
         weight: ch.Tensor,
-        sampler: Optional[sampling.GaussianSampler] = None,
+        sampler: Optional[moments.GaussianSampler] = None,
     ) -> ch.Tensor:
         """Return the NLL's mean Hessian over X's rows at a weight.
 
@@ -627,7 +627,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         weight = params.reshape(-1, linear_model.require_fitted(self.k, "k"))
         total = params.new_zeros(weight.numel(), weight.numel())
-        chunk = max(sampling.MAX_DRAWS_PER_ROUND // draws, 1)
+        chunk = max(moments.MAX_DRAWS_PER_ROUND // draws, 1)
         with ch.random.fork_rng():
             ch.manual_seed(self.rand_seed)
             for rows in X.to(params.dtype).split(chunk):

@@ -1,11 +1,11 @@
 # Author: pstefanou12@
 """Truncated logistic regression: logistic latent noise."""
 
+from delphi.sampling import moments
 from delphi.stats.truncated import losses
 from delphi.stats.truncated.truncated_binary_regression import (
     TruncatedBinaryRegression,
 )
-from delphi.truncated import sampling
 
 
 class TruncatedLogisticRegression(TruncatedBinaryRegression):
@@ -15,7 +15,7 @@ class TruncatedLogisticRegression(TruncatedBinaryRegression):
     see ``TruncatedBinaryRegression``.
     """
 
-    noise = sampling.LOGISTIC_NOISE
+    noise = moments.LOGISTIC_NOISE
     loss = losses.TruncatedBCE
 
     def __str__(self):

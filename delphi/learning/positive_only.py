@@ -2,10 +2,11 @@
 """Learning a set from samples inside it and a reference distribution.
 
 Lee, Mehrotra and Zampetakis (2026), "Smoothed Analysis of Learning from
-Positive Samples". The positives P are drawn from ``D*`` restricted to the
-set; the reference D, which can only be sampled, need only be smooth with
-respect to ``D*``, and its support may be larger. Each fit solves their
-Program 18 over polynomials of degree at most k,
+Positive Samples", https://arxiv.org/abs/2504.10428. The positives P are
+drawn from ``D*`` restricted to the set; the reference D, which can only be
+sampled, need only be smooth with respect to ``D*``, and its support may be
+larger. Each fit solves their Constrained Regression over polynomials of
+degree at most k,
 
     min_p  mean_U |p(u)|   s.t.  mean_P min(p(x), 1) >= 1 - rho,
 
@@ -27,12 +28,14 @@ Lagrangian, on whose minimizers the objective and shortfall are affine, so
 the convex combination of the two meeting the constraint is optimal. The
 shortfall's convexity keeps that combination feasible regardless.
 
-Algorithm 3 repeats a fit on fresh reference draws and keeps the set holding
-the fewest. Algorithm 2 runs rounds, each restricting both P and the
-reference to the intersection of the sets so far, and returns the
-intersection: a reference whose support exceeds the truth's leaves a low
-degree polynomial room it cannot carve away in one round (their Figure 2).
-Given a list of references, one of them close to ``D*``, Algorithm 4 learns
+Boosted-Constrained-Regression repeats a fit on fresh reference draws and
+keeps the set holding the fewest. Iterative-Constrained-Regression runs
+rounds, each restricting both P and the reference to the intersection of the
+sets so far, and returns the intersection: a reference whose support
+exceeds the truth's leaves a low degree polynomial room it cannot carve away
+in one round (their Figure 2).
+Given a list of references, one of them close to ``D*``, their algorithm for
+learning from positive samples and a list of unlabeled distributions learns
 against each, keeps those whose set holds a held-out share of P, and
 intersects them.
 """
@@ -44,29 +47,13 @@ from typing import NamedTuple, Optional, Union, cast
 import warnings
 
 import torch as ch
+import torch.distributions
 
 from delphi.configs.learning import positive_only as positive_only_configs
 from delphi.learning import l1_regression
 import delphi.oracle
+from delphi.sampling import truncated
 import delphi.torchnomials.polynomial
-
-# Draws n points, shaped (n, d), from a reference distribution.
-Sampler = Callable[[int], ch.Tensor]
-
-# Most Lagrangian solves the search for the multiplier makes.
-MAX_MULTIPLIER_STEPS = 50
-
-# The meeting value less a solve's Lagrangian value there bounds how far the
-# returned fit's objective exceeds the optimum. Stopping at this, relative,
-# took about 8 solves against 14 to the exact multiplier.
-MULTIPLIER_TOLERANCE = 1e-3
-
-# Singular values of the design below this, relative to the largest, mark
-# directions the sample cannot tell from zero.
-RANK_TOLERANCE = 1e-10
-
-# Rejection sampling gives up after this many batches.
-MAX_REJECTION_BATCHES = 20
 
 
 class _Fit(NamedTuple):
@@ -77,28 +64,25 @@ class _Fit(NamedTuple):
     shortfall: float
 
 
-def constrained_regression(
+def _constrained_regression(
     positive: ch.Tensor,
     reference: ch.Tensor,
-    rho: float,
-    *,
-    hyperparameters: Optional[dict] = None,
+    config: positive_only_configs.PositiveOnlyLearnerConfig,
 ) -> ch.Tensor:
-    """Solve Program 18 over the span of a design's columns.
+    """Run Constrained Regression over the span of a design's columns.
 
     Args:
         positive: The design at the positives, shaped (n, k).
         reference: The design at the reference draws, shaped (m, k). Its
             span must hold the constant 1.
-        rho: The tolerance, in (0, 1).
-        hyperparameters: Overrides of the L1 regression's config.
+        config: The learner's config; ``rho`` is the tolerance.
 
     Returns:
         The coefficients c, shaped (k,), of ``p = design @ c``.
     """
     positive, reference = positive.to(ch.float64), reference.to(ch.float64)
     n, m = positive.size(0), reference.size(0)
-    # Program 18's optimum does not depend on the basis, and one orthonormal
+    # The optimum does not depend on the basis, and one orthonormal
     # under the sample keeps the Newton systems well conditioned. On a small
     # discrete support the columns can be dependent there, so the null
     # directions, which change nothing on the sample, are dropped.
@@ -106,7 +90,7 @@ def constrained_regression(
         ch.cat([reference / math.sqrt(m), positive / math.sqrt(n)]),
         full_matrices=False,
     )
-    kept = scales > RANK_TOLERANCE * scales[0]
+    kept = scales > config.rank_tolerance * scales[0]
     to_orthonormal = directions[kept].T / scales[kept]
     design = ch.cat([reference, positive]) @ to_orthonormal
     targets = ch.cat([design.new_zeros(m), design.new_ones(n)])
@@ -121,11 +105,9 @@ def constrained_regression(
                 design.new_full((n,), multiplier / (2 * n)),
             ]
         )
+        regression = l1_regression.L1Regression()
         coefficients = cast(
-            ch.Tensor,
-            l1_regression.L1Regression(hyperparameters=hyperparameters)
-            .fit(design, targets, weights, quantiles)
-            .coef_,
+            ch.Tensor, regression.fit(design, targets, weights, quantiles).coef_
         )
         values = design @ coefficients
         return _Fit(
@@ -133,18 +115,22 @@ def constrained_regression(
         )
 
     low = _Fit(design.new_zeros(design.size(1)), 0.0, 1.0)
-    low, high = _bracket_multiplier(solve, low, solve(1.0 / rho), rho)
+    low, high = _bracket_multiplier(solve, low, solve(1.0 / config.rho), config)
     weight = 0.0
     if low.shortfall > high.shortfall:
         weight = min(
-            max((rho - high.shortfall) / (low.shortfall - high.shortfall), 0.0), 1.0
+            max((config.rho - high.shortfall) / (low.shortfall - high.shortfall), 0.0),
+            1.0,
         )
     combined = weight * low.coefficients + (1.0 - weight) * high.coefficients
     return to_orthonormal @ combined
 
 
 def _bracket_multiplier(
-    solve: Callable[[float], _Fit], low: _Fit, high: _Fit, rho: float
+    solve: Callable[[float], _Fit],
+    low: _Fit,
+    high: _Fit,
+    config: positive_only_configs.PositiveOnlyLearnerConfig,
 ) -> tuple[_Fit, _Fit]:
     """Return minimizers on either side of the optimal multiplier.
 
@@ -159,18 +145,19 @@ def _bracket_multiplier(
         solve: Returns the Lagrangian's minimizer at a multiplier.
         low: A fit with shortfall above rho.
         high: A fit with shortfall at most rho.
-        rho: The tolerance.
+        config: The learner's config; ``rho`` is the tolerance.
     """
-    for _ in range(MAX_MULTIPLIER_STEPS):
+    for _ in range(config.max_multiplier_steps):
         if high.shortfall >= low.shortfall:
             break
         multiplier = (high.mass - low.mass) / (low.shortfall - high.shortfall)
         meeting = low.mass + multiplier * low.shortfall
         fit = solve(multiplier)
         value = fit.mass + multiplier * fit.shortfall
-        if value >= meeting - MULTIPLIER_TOLERANCE * (1.0 + abs(meeting)):
+        slack = config.multiplier_tolerance * (1.0 + abs(meeting))
+        if value >= meeting - slack:
             break
-        if fit.shortfall > rho:
+        if fit.shortfall > config.rho:
             low = fit
         else:
             high = fit
@@ -178,49 +165,8 @@ def _bracket_multiplier(
 
 
 def _shortfall(values: ch.Tensor) -> float:
-    """Return ``mean max(1 - p, 0)``, Program 18's constraint slack."""
+    """Return ``mean max(1 - p, 0)``, the constraint's shortfall."""
     return float((1.0 - values).clamp_min(0.0).mean())
-
-
-def pool_sampler(pool: ch.Tensor) -> Sampler:
-    """Return a sampler drawing uniformly, with replacement, from a pool.
-
-    Args:
-        pool: Draws from a reference distribution, shaped (m, d).
-
-    Returns:
-        The sampler of the pool's empirical distribution.
-    """
-
-    def sample(count: int) -> ch.Tensor:
-        return pool[ch.randint(pool.size(0), (count,), device=pool.device)]
-
-    return sample
-
-
-def _restricted(sample: Sampler, inside: delphi.oracle.Oracle, mass: float) -> Sampler:
-    """Return a sampler of the reference restricted to a set, by rejection.
-
-    Args:
-        sample: The reference's sampler.
-        inside: The set.
-        mass: An estimate of the set's mass under the reference.
-    """
-
-    def restricted(count: int) -> ch.Tensor:
-        kept: list[ch.Tensor] = []
-        total = 0
-        batch = math.ceil(1.2 * count / mass) + 100
-        for _ in range(MAX_REJECTION_BATCHES):
-            draws = sample(batch)
-            draws = draws[inside(draws)]
-            kept.append(draws)
-            total += draws.size(0)
-            if total >= count:
-                break
-        return ch.cat(kept)[:count]
-
-    return restricted
 
 
 class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-instance-attributes
@@ -228,8 +174,9 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
 
     Usage::
 
+        reference = torch.distributions.MultivariateNormal(mean, covariance)
         learner = PositiveOnlyLearner(hermite.Hermite(4, 2, prob=True, norm=True))
-        learner.fit(positive, lambda n: reference.sample((n,)))
+        learner.fit(positive, reference)
         inside = learner(points)
 
     Attributes:
@@ -272,15 +219,20 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         self._set: Optional[delphi.oracle.Intersection] = None
 
     def fit(
-        self, positive: ch.Tensor, reference: Union[Sampler, Sequence[Sampler]]
+        self,
+        positive: ch.Tensor,
+        reference: Union[
+            torch.distributions.Distribution,
+            Sequence[torch.distributions.Distribution],
+        ],
     ) -> "PositiveOnlyLearner":
         """Learn the set from positives and one reference or a list of them.
 
         Args:
             positive: Samples from inside the set, shaped (n, d).
-            reference: A sampler, ``n -> (n, d)`` draws from the reference;
-                or a sequence of them, at least one close to the
-                positives' distribution.
+            reference: The reference distribution; or a sequence of them,
+                at least one close to the positives' distribution. A pool
+                of draws goes in as ``empirical.Empirical(pool)``.
 
         Returns:
             self.
@@ -294,80 +246,104 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
                 f"positive must be shaped (n, d) with n > 0; got {tuple(positive.shape)}."
             )
         positive = positive.to(ch.float64)
-        if callable(reference):
+        if isinstance(reference, torch.distributions.Distribution):
             self._fit_one(positive, reference)
         else:
-            samplers = list(reference)
-            if not samplers:
+            references = list(reference)
+            if not references:
                 raise ValueError("the sequence of references is empty.")
-            self._fit_list(positive, samplers)
+            self._fit_list(positive, references)
         return self
 
-    def _fit_one(self, positive: ch.Tensor, sample: Sampler) -> None:
-        """Run Algorithm 2 against one reference."""
-        hp = self.hyperparameters
+    def _fit_one(
+        self, positive: ch.Tensor, reference: torch.distributions.Distribution
+    ) -> None:
+        """Run Iterative-Constrained-Regression against one reference."""
         hypotheses: list[delphi.oracle.Oracle] = []
         current = delphi.oracle.Intersection(hypotheses)
-        for _ in range(hp.rounds):
-            mass = float(current(self._draw(sample)).double().mean())
+        for _ in range(self.hyperparameters.rounds):
+            mass = float(current(self._draw(reference)).double().mean())
             inside = positive[current(positive)]
-            if hypotheses and (mass <= hp.gamma or inside.size(0) == 0):
+            if hypotheses and (
+                mass <= self.hyperparameters.gamma or inside.size(0) == 0
+            ):
                 break
-            restricted = _restricted(sample, current, mass) if hypotheses else sample
+            restricted = reference
+            if hypotheses:
+                restricted = truncated.Truncated(reference, current)
             hypotheses.append(self._boosted(inside, restricted))
             current = delphi.oracle.Intersection(hypotheses)
         self.hypotheses_ = hypotheses
         self._set = current
         self.rounds_ = len(hypotheses)
-        self.reference_mass_ = float(current(self._draw(sample)).double().mean())
+        self.reference_mass_ = float(
+            current(self._draw(reference)).double().mean(),
+        )
         self.coverage_ = float(current(positive).double().mean())
 
     def _boosted(
-        self, positive: ch.Tensor, sample: Sampler
+        self, positive: ch.Tensor, reference: torch.distributions.Distribution
     ) -> delphi.oracle.PolynomialThreshold:
-        """Run Algorithm 3: return the fit holding the fewest fresh draws."""
-        hp = self.hyperparameters
-        draws = hp.reference_samples or positive.size(0)
-        fits = [self._fit_set(positive, sample(draws)) for _ in range(hp.repetitions)]
+        """Run Boosted-Constrained-Regression, keeping the sparsest fit.
+
+        Returns the fit holding the fewest fresh reference draws.
+        """
+        draws = self.hyperparameters.reference_samples or positive.size(0)
+        fits = [
+            self._fit_set(positive, reference.sample((draws,)))
+            for _ in range(self.hyperparameters.repetitions)
+        ]
         if len(fits) == 1:
             return fits[0]
-        fresh = self._draw(sample)
+        fresh = self._draw(reference)
         return min(fits, key=lambda fit: int(fit(fresh).sum()))
 
     def _fit_set(
         self, positive: ch.Tensor, reference: ch.Tensor
     ) -> delphi.oracle.PolynomialThreshold:
-        """Solve Program 18 once and threshold at ``1 - sqrt(rho)``."""
-        rho = self.hyperparameters.rho
+        """Fit Constrained Regression once; threshold at ``1 - sqrt(rho)``."""
         # Each fit reassigns only the coefficients; a deep copy would break
         # torch's weak reference from an inverse transform to its forward map.
         hypothesis = delphi.oracle.PolynomialThreshold(copy.copy(self.polynomial))
         basis = hypothesis.polynomial
-        basis.coefficients = constrained_regression(
-            basis.basis(positive), basis.basis(reference.to(positive)), rho
+        basis.coefficients = _constrained_regression(
+            basis.basis(positive),
+            basis.basis(reference.to(positive)),
+            self.hyperparameters,
         )
-        hypothesis.threshold = 1.0 - math.sqrt(rho)
+        hypothesis.threshold = 1.0 - math.sqrt(self.hyperparameters.rho)
         return hypothesis
 
-    def _fit_list(self, positive: ch.Tensor, samplers: list[Sampler]) -> None:
-        """Run Algorithm 4: learn against each reference and intersect the good."""
-        hp = self.hyperparameters
+    def _fit_list(
+        self,
+        positive: ch.Tensor,
+        references: list[torch.distributions.Distribution],
+    ) -> None:
+        """Learn from a list of references, intersecting the good ones."""
         order = ch.randperm(positive.size(0), device=positive.device)
-        holdout_size = max(1, int(hp.holdout_fraction * positive.size(0)))
+        holdout_size = max(
+            1, int(self.hyperparameters.holdout_fraction * positive.size(0))
+        )
         holdout, train = positive[order[:holdout_size]], positive[order[holdout_size:]]
         learners = [
-            PositiveOnlyLearner(self.polynomial, hyperparameters=hp.model_dump()).fit(
-                train, sample
-            )
-            for sample in samplers
+            PositiveOnlyLearner(
+                self.polynomial,
+                hyperparameters=self.hyperparameters.model_dump(),
+            ).fit(train, reference)
+            for reference in references
         ]
         misses = [1.0 - float(learner(holdout).double().mean()) for learner in learners]
-        kept = [i for i, miss in enumerate(misses) if miss <= hp.holdout_miss]
+        kept = [
+            i
+            for i, miss in enumerate(misses)
+            if miss <= self.hyperparameters.holdout_miss
+        ]
         if not kept:
             kept = [min(range(len(misses)), key=misses.__getitem__)]
             warnings.warn(
-                f"every reference's set missed more than {hp.holdout_miss} of "
-                f"the held-out positives; keeping the one missing {min(misses):.3f}.",
+                "every reference's set missed more than "
+                f"{self.hyperparameters.holdout_miss} of the held-out "
+                f"positives; keeping the one missing {min(misses):.3f}.",
                 stacklevel=3,
             )
         self.learners_ = learners
@@ -376,13 +352,16 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         self._set = delphi.oracle.Intersection(self.hypotheses_)
         self.rounds_ = tuple(cast(int, learner.rounds_) for learner in learners)
         self.reference_mass_ = tuple(
-            float(self._set(self._draw(sample)).double().mean()) for sample in samplers
+            float(self._set(self._draw(reference)).double().mean())
+            for reference in references
         )
         self.coverage_ = float(self._set(holdout).double().mean())
 
-    def _draw(self, sample: Sampler) -> ch.Tensor:
+    def _draw(self, reference: torch.distributions.Distribution) -> ch.Tensor:
         """Return fresh reference draws for evaluation, in float64."""
-        return sample(self.hyperparameters.evaluation_samples).to(ch.float64)
+        return reference.sample((self.hyperparameters.evaluation_samples,)).to(
+            ch.float64
+        )
 
     def __call__(self, x: ch.Tensor) -> ch.Tensor:
         """Return membership in the learned set.

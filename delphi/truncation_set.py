@@ -23,9 +23,11 @@ reference only smooth with respect to the truth, not close to it.
 from typing import Literal, Optional, Union
 
 import torch as ch
+import torch.distributions
 
 from delphi.learning import positive_only
 import delphi.oracle
+from delphi.sampling import empirical
 import delphi.torchnomials.polynomial
 
 # Weight of the unlabeled draws in the mixture. At 0.01, marking everything
@@ -73,7 +75,7 @@ def positive_unlabeled_sample(
 
 def learn_truncation_set(
     positive: ch.Tensor,
-    unlabeled: Union[ch.Tensor, positive_only.Sampler],
+    unlabeled: Union[ch.Tensor, torch.distributions.Distribution],
     polynomial: delphi.torchnomials.polynomial.Polynomial,
     *,
     learner: Literal["pu", "constrained"] = "pu",
@@ -85,8 +87,10 @@ def learn_truncation_set(
     Args:
         positive: Samples from the truncated distribution, shaped (n, d).
         unlabeled: Draws from the reference distribution, shaped (m, d), or
-            a sampler of it, ``m -> (m, d)``. The positive-unlabeled learner
-            draws n from a sampler; the constrained one resamples a tensor.
+            the distribution, whose draws are shaped (d,). The
+            positive-unlabeled learner draws n from a distribution; the
+            constrained one resamples a tensor as
+            ``empirical.Empirical(unlabeled)``.
         polynomial: The basis to regress over, in the samples' coordinates;
             best conditioned when orthonormal under the reference.
         learner: ``"pu"``, the positive-unlabeled reduction, or
@@ -106,8 +110,8 @@ def learn_truncation_set(
             neither ``"pu"`` nor ``"constrained"``.
     """
     if learner == "constrained":
-        sampler = (
-            positive_only.pool_sampler(unlabeled)
+        reference = (
+            empirical.Empirical(unlabeled)
             if isinstance(unlabeled, ch.Tensor)
             else unlabeled
         )
@@ -116,11 +120,11 @@ def learn_truncation_set(
             overrides["rho"] = rho
         return positive_only.PositiveOnlyLearner(
             polynomial, hyperparameters=overrides
-        ).fit(positive, sampler)
+        ).fit(positive, reference)
     if learner != "pu":
         raise ValueError(f"learner must be 'pu' or 'constrained'; got {learner!r}.")
     if not isinstance(unlabeled, ch.Tensor):
-        unlabeled = unlabeled(positive.size(0))
+        unlabeled = unlabeled.sample((positive.size(0),))
     X, y, weights = positive_unlabeled_sample(  # pylint: disable=invalid-name
         positive, unlabeled, DEFAULT_RHO if rho is None else rho
     )
