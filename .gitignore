@@ -116,7 +116,6 @@ venv.bak/
 super.code-workspace
 
 # Claude
-CLAUDE.md
 .Claude
 
 # pytest-testmon's record of what each test executes.
@@ -124,6 +123,3 @@ CLAUDE.md
 
 # Claude Code worktrees and session state.
 .claude/
-
-# Local coding-agent instructions.
-/AGENTS.md
