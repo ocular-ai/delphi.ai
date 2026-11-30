@@ -2,13 +2,14 @@
 """Detecting whether a sample was truncated.
 
 Lee, Mehrotra and Zampetakis (2026), "Smoothed Analysis of Learning from
-Positive Samples", https://arxiv.org/abs/2504.10428. Corollary 5.2, "Detecting
-Truncation with Exact Samples", and Corollary 5.3, "Detecting Truncation with
-Approximate Samples". A sample comes either from a distribution Q or from Q truncated to a set S* with
-``Q(S*) <= 1 - beta``. Learn the sample's support T' from it, against draws
-from Q (exact samples) or from a reference R that Q is smooth with respect
-to (approximate samples). Learned to accuracy ``beta / 2``, ``Q(T') > 1 - beta / 2``
-holds only when nothing was truncated, so it is the test.
+Positive Samples", https://arxiv.org/abs/2504.10428: Corollary 5.2,
+"Detecting Truncation with Exact Samples", and Corollary 5.3, "Detecting
+Truncation with Approximate Samples". A sample comes either from a
+distribution Q or from Q truncated to a set S* with ``Q(S*) <= 1 - beta``.
+Learn the sample's support T' from it, against draws from Q (exact samples)
+or from a reference R that Q is smooth with respect to (approximate
+samples). Learned to accuracy ``beta / 2``, ``Q(T') > 1 - beta / 2`` holds
+only when nothing was truncated, so it is the test.
 
 The test reads ``Q(T')`` off fresh draws from the reference given, so it is
 exact for Q itself; for an approximate reference, its mass of T' stands in
