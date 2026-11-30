@@ -13,12 +13,12 @@ from typing import Optional
 import pytest
 import torch as ch
 
+from delphi.sampling import moments
 from delphi.stats.truncated import truncated_logistic_regression
 from delphi.stats.truncated.tests import classification
-from delphi.truncated import sampling
 
 INF = math.inf
-_NOISE = sampling.LOGISTIC_NOISE
+_NOISE = moments.LOGISTIC_NOISE
 _COEF_10D = (2.0 * ch.ones(10) / math.sqrt(10)).tolist()
 _SIMPLE = classification.PiecewiseSurvival((-1.0, INF, 1.0))
 _COMPLEX = classification.PiecewiseSurvival(
