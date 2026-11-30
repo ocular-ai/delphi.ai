@@ -20,12 +20,12 @@ import torch.nn.functional
 
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
+from delphi.sampling import moments
 from delphi.stats import linear_model
 from delphi.stats.truncated import losses
 from delphi.stats.truncated.truncated_classification import (
     TruncatedClassification,
 )
-from delphi.truncated import sampling
 
 
 # Over all of delphi/, astroid fails to infer the subscripted base, so pylint
@@ -45,8 +45,8 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
 
     defaults = classification.TruncatedMultinomialLogisticRegressionConfig
     loss = losses.TruncatedCE
-    sampler: sampling.GumbelSampler
-    default_sampler = sampling.StratifiedGumbelSampler
+    sampler: moments.GumbelSampler
+    default_sampler = moments.StratifiedGumbelSampler
 
     def __str__(self):
         """Return a human-readable name for this model."""

@@ -20,10 +20,10 @@ import torch as ch
 
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
+from delphi.sampling import moments
 from delphi.stats.linear import lasso
 from delphi.stats.truncated import losses
 from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
-from delphi.truncated import sampling
 
 # Scales the default step, the lr used unless the config sets one. At 1,
 # their 1 / sqrt(p N) for standard normal rows, the average of 20000 steps
@@ -57,7 +57,7 @@ class TruncatedLassoRegression(
         *,
         l1: Optional[float] = None,
         noise_var: Union[float, ch.Tensor] = 1.0,
-        sampler: Optional[sampling.GaussianSampler] = None,
+        sampler: Optional[moments.GaussianSampler] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
         rand_seed: int = 0,
@@ -99,7 +99,7 @@ class TruncatedLassoRegression(
         self._l1_given = l1 is not None
         self.intercept_column = 1.0
         self._lr_given = "lr" in self.hyperparameters.model_fields_set
-        self.sampler = sampler or sampling.GaussianRejectionSampler(
+        self.sampler = sampler or moments.GaussianRejectionSampler(
             self.hyperparameters.num_samples, self.hyperparameters.min_accepted
         )
         self.criterion = losses.TruncatedGaussianNLL.apply
