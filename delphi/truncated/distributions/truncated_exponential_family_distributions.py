@@ -12,7 +12,7 @@ from collections.abc import Callable
 import functools
 import logging
 import math
-from typing import Any, ClassVar, Generic, Optional, TypeVar, cast
+from typing import Any, ClassVar, Generic, Optional, TypeVar, Union, cast
 
 import torch as ch
 import torch.distributions
@@ -51,6 +51,35 @@ TRUNCATION_SET_MAX_TERMS = 250
 DEFAULT_TRUNCATION_SET_RHO = 0.4
 
 _T = TypeVar("_T")
+
+
+def _flatten_draws(
+    dist: torch.distributions.Distribution,
+) -> torch.distributions.Distribution:
+    """Return dist with each draw flattened to a vector, so n draw as (n, d).
+
+    The set learners and oracles take (n, d) batches, but some families draw
+    matrices or carry a batch shape. A probe draw sets the shape, since
+    ``Wishart`` reports a matrix event but samples vech rows.
+
+    Args:
+        dist: A distribution of any batch and event shape.
+
+    Returns:
+        A distribution whose n draws are shaped (n, d).
+    """
+    draw = dist.sample()
+    if draw.dim() == 1:
+        return dist
+    if dist.batch_shape:
+        dist = torch.distributions.Independent(dist, len(dist.batch_shape))
+    return torch.distributions.TransformedDistribution(
+        dist,
+        torch.distributions.transforms.ReshapeTransform(
+            draw.shape, ch.Size([draw.numel()])
+        ),
+    )
+
 
 _ConfigT = TypeVar(
     "_ConfigT", bound=exponential_family.TruncatedExponentialFamilyDistributionConfig
@@ -319,10 +348,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 polynomial of ``truncation_set_degree``, as on a small finite
                 support.
         """
-        hp = self.hyperparameters
         degree = self._truncation_set_degree(S.size(1))
         self.train_loader_, self.val_loader_ = datasets.make_train_and_val_distr(
-            hp,
+            self.hyperparameters,
             S,
             datasets.TruncatedExponentialDistributionDataset,
             {"calc_suff_stat": self.calc_suff_stat},
@@ -339,26 +367,34 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 "the degree, or pass phi."
             ) from e
 
-        def sample(count: int) -> ch.Tensor:
-            with ch.no_grad():
-                return reference.sample([count]).view(count, -1)
-
-        if hp.truncation_set_learner == "constrained":
-            self.truncation_set_ = delphi.truncation_set.learn_truncation_set(
-                S,
-                sample,
-                basis,
-                learner="constrained",
-                rho=hp.truncation_set_tolerance,
-                hyperparameters={"reference_samples": hp.truncation_set_num_samples},
-            )
+        reference = _flatten_draws(reference)
+        unlabeled: Union[ch.Tensor, torch.distributions.Distribution]
+        # fmt: off
+        if self.hyperparameters.truncation_set_learner == "constrained":
+            unlabeled = reference
+            rho = self.hyperparameters.truncation_set_tolerance
+            overrides = {
+                "reference_samples":
+                    self.hyperparameters.truncation_set_num_samples,
+            }
         else:
-            self.truncation_set_ = delphi.truncation_set.learn_truncation_set(
-                S,
-                sample(hp.truncation_set_num_samples or S.size(0)),
-                basis,
-                rho=hp.truncation_set_rho or DEFAULT_TRUNCATION_SET_RHO,
+            unlabeled = reference.sample(
+                (self.hyperparameters.truncation_set_num_samples or S.size(0),)
             )
+            rho = (
+                self.hyperparameters.truncation_set_rho
+                or DEFAULT_TRUNCATION_SET_RHO
+            )
+            overrides = None
+        # fmt: on
+        self.truncation_set_ = delphi.truncation_set.learn_truncation_set(
+            S,
+            unlabeled,
+            basis,
+            learner=self.hyperparameters.truncation_set_learner,
+            rho=rho,
+            hyperparameters=overrides,
+        )
         self.phi = self.truncation_set_
         # The fit compares the sample's moments with those of E(theta, phi),
         # so a sample the learned set excludes would bias it.
