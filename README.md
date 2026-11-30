@@ -369,13 +369,13 @@ population = truth.sample([50000])
 # Observed only inside a disc.
 positive = population[(population - ch.tensor([0.5, 0.0])).norm(dim=1) <= 1.0]
 
-# The reference: a sampler, here of a Gaussian close to the truth.
+# The reference: any distribution, here a Gaussian close to the truth.
 reference = torch.distributions.MultivariateNormal(
     ch.full((2,), 0.2), 1.3 * ch.eye(2)
 )
 learner = positive_only.PositiveOnlyLearner(
     hermite.Hermite(4, 2, prob=True, norm=True)
-).fit(positive, lambda n: reference.sample([n]))
+).fit(positive, reference)
 
 inside = learner(ch.tensor([[0.5, 0.0], [2.0, 2.0]]))
 # The learned set's mass under the reference, from fresh draws.

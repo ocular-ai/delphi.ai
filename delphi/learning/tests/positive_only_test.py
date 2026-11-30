@@ -12,6 +12,7 @@ import torch.distributions
 
 from delphi.configs.learning import positive_only as positive_only_configs
 from delphi.learning import positive_only
+from delphi.sampling import empirical
 from delphi.torchnomials import hermite
 
 
@@ -22,18 +23,14 @@ def _normal(shift=(0.0, 0.0), scale: float = 1.0) -> torch.distributions.Distrib
     )
 
 
-def _uniform(half_width: float) -> positive_only.Sampler:
-    def sample(count: int) -> ch.Tensor:
-        return half_width * (2.0 * ch.rand(count, 2, dtype=ch.float64) - 1.0)
-
-    return sample
-
-
-def _sampler(distribution: torch.distributions.Distribution) -> positive_only.Sampler:
-    return lambda count: distribution.sample((count,))
+def _uniform(half_width: float) -> torch.distributions.Distribution:
+    box = ch.full((2,), half_width, dtype=ch.float64)
+    uniform = torch.distributions.Uniform(-box, box)
+    return torch.distributions.Independent(uniform, 1)
 
 
-_STANDARD = _sampler(_normal())
+def _standard(count: int) -> ch.Tensor:
+    return _normal().sample((count,))
 
 
 def _half_plane(x: ch.Tensor) -> ch.Tensor:
@@ -120,7 +117,7 @@ def test_no_feasible_perturbation_lowers_the_objective():
 
 
 def test_learned_set_keeps_the_positives():
-    learner, _ = _learn(_STANDARD, _disc, _sampler(_normal()))
+    learner, _ = _learn(_standard, _disc, _normal())
     rho, rounds = learner.hyperparameters.rho, learner.rounds_
     assert learner.coverage_ >= 1.0 - rounds * math.sqrt(rho)
 
@@ -137,7 +134,7 @@ def test_learned_set_keeps_the_positives():
     ids=["disc", "half_plane", "disc_misspecified"],
 )
 def test_learns_a_gaussian_set(phi, reference, tolerance):
-    _, error = _learn(_STANDARD, phi, _sampler(reference))
+    _, error = _learn(_standard, phi, reference)
     assert error <= tolerance
 
 
@@ -158,18 +155,25 @@ def test_rounds_carve_a_reference_with_larger_support():
 
 
 def test_a_list_with_a_wrong_reference_learns_the_set():
-    wrong = _sampler(_normal((3.0, 0.0), 0.5))
-    learner, error = _learn(_STANDARD, _disc, [wrong, _sampler(_normal())])
+    wrong = _normal((3.0, 0.0), 0.5)
+    learner, error = _learn(_standard, _disc, [wrong, _normal()])
     # Worst over seeds 0 to 2: 0.0018.
     assert error <= 0.004
     assert len(learner.reference_mass_) == 2
 
 
 def test_reference_mass_estimates_the_set_mass():
-    learner, _ = _learn(_STANDARD, _disc, _sampler(_normal()))
+    learner, _ = _learn(_standard, _disc, _normal())
     truth = float(_disc(_normal().sample((200000,))).double().mean())
     # Worst over seeds 0 to 2: 0.0034.
     assert abs(learner.reference_mass_ - truth) < 0.007
+
+
+def test_a_pool_of_draws_works_as_a_reference():
+    ch.manual_seed(0)
+    pool = _normal().sample((20000,))
+    _, error = _learn(_standard, _disc, empirical.Empirical(pool))
+    assert error <= 0.01
 
 
 def test_membership_before_fit_raises():
