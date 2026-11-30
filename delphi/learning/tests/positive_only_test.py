@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Tests for learning a set from positive samples."""
 
+# pylint: disable=protected-access
+
 from collections.abc import Callable
 import math
 
@@ -8,6 +10,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.configs.learning import positive_only as positive_only_configs
 from delphi.learning import positive_only
 from delphi.torchnomials import hermite
 
@@ -80,18 +83,30 @@ def _design(seed: int) -> tuple[ch.Tensor, ch.Tensor]:
 @pytest.mark.parametrize("rho", [1e-2, 1e-4])
 def test_constrained_regression_is_feasible(rho):
     positive, reference = _design(seed=0)
-    values = positive @ positive_only.constrained_regression(positive, reference, rho)
+    config = positive_only_configs.PositiveOnlyLearnerConfig(rho=rho)
+    solution = positive_only._constrained_regression(
+        positive,
+        reference,
+        config,
+    )
+    values = positive @ solution
     assert float((1.0 - values).clamp_min(0.0).mean()) <= rho * (1.0 + 1e-6)
     assert float((values >= 1.0 - math.sqrt(rho)).double().mean()) >= 1.0 - math.sqrt(
         rho
     )
 
 
-def test_no_feasible_perturbation_lowers_the_objective(monkeypatch):
-    monkeypatch.setattr(positive_only, "MULTIPLIER_TOLERANCE", 1e-9)
+def test_no_feasible_perturbation_lowers_the_objective():
     rho = 1e-2
+    config = positive_only_configs.PositiveOnlyLearnerConfig(
+        rho=rho, multiplier_tolerance=1e-9
+    )
     positive, reference = _design(seed=1)
-    solution = positive_only.constrained_regression(positive, reference, rho)
+    solution = positive_only._constrained_regression(
+        positive,
+        reference,
+        config,
+    )
     best = float((reference @ solution).abs().mean())
     generator = ch.Generator().manual_seed(2)
     for scale in (1e-3, 1e-2, 1e-1):

@@ -139,7 +139,9 @@ def test_float32_is_rejected():
         l1_regression.L1Regression(hyperparameters={"dtype": "float32"})
 
 
-def _check_loss(X, y, coefficients, quantiles):
+def _check_loss(
+    X: ch.Tensor, y: ch.Tensor, coefficients: ch.Tensor, quantiles: ch.Tensor
+) -> float:
     residual = y - X @ coefficients
     return float((quantiles * residual - (residual < 0).double() * residual).sum())
 
