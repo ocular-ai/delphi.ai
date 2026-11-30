@@ -1,63 +1,417 @@
-# Project instructions
+# AGENTS.md
 
 Delphi is a Python package for statistics and machine learning. Keep shared
 interfaces general; truncation is one supported area, not the package's scope.
 
-## Style
-
-Follow the [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html)
-and the project conventions in `CLAUDE.md`.
-
-- Write concise code, documentation, and explanations. Avoid needless abstraction.
-- Keep comments succinct: explain a non-obvious reason or constraint, usually
-  in one line. Omit comments that repeat names, types, syntax, or docstrings.
-- Use Google-style docstrings for public modules, classes, and functions.
-  Document caller needs: arguments, results, shapes, and relevant exceptions.
-- Use four spaces, an 80-character line limit, implicit line continuation,
-  and trailing commas in multiline sequences.
-- Use `snake_case` for modules and functions, `CapWords` for classes, and
-  `UPPER_SNAKE_CASE` for constants. Choose descriptive names.
-- Annotate public signatures. Use `Optional` and `Union`; prefer abstract
-  collection types from `collections.abc`. Do not annotate `self`, `cls`,
-  or the return type of `__init__`.
-- Use specific exceptions for validation, not assertions. Avoid mutable
-  defaults and mutable global state. Keep functions focused.
-- Preserve author comments; new Python files use `# Author: githubhandle@`
-  with the actual author's handle.
-
-## Imports
-
-- Use absolute imports. Group standard library, third-party, and `delphi`
-  imports separately; sort each group by module name.
-- Keep package `__init__.py` files empty: no re-exports or `__all__`.
-- Import config, model, stats, and utility modules rather than their members.
-  Alias config modules as `<module>_configs` only to resolve name conflicts.
-- Import top-level modules as `import delphi.trainer`, for example, and
-  reference members through that path. Direct imports for base classes are OK.
-- Import torch submodules rather than individual members. Use `ch.tensor(...)`
-  or `torch.tensor(...)` to construct tensors, not `Tensor(...)`.
-- Guard annotation-only imports with `TYPE_CHECKING` when appropriate.
+This file defines coding conventions for delphi.ai. All code must follow the
+[Google Python Style Guide](https://google.github.io/styleguide/pyguide.html).
 
 ## Development
 
+- Install dependencies with `just install`; run tools through `just` or
+  `poetry run`.
 - Read nearby code, configs, and tests before editing. Follow existing model
   interfaces and hooks; keep training orchestration in the trainer.
-- Use Poetry and just. Install dependencies with `just install`; run tools
-  through `just` or `poetry run`.
 - Keep changes focused. Add or update tests when behavior changes.
+- Write concise code, documentation, and explanations. Avoid needless
+  abstraction.
 - Tests live alongside modules in `tests/`, named `<module>_test.py`.
-- Run `just lint` and `just fmt`; review any unrelated changes they produce.
-  Run pylint and mypy on changed Python files, not the whole package:
 
-  ```bash
-  poetry run pylint --errors-only <changed files>
-  poetry run mypy <changed files>
-  just test <changed test files> -m "not slow"
+## Linting and testing
+
+The pre-push hooks check the pushed files; CI runs every check and the whole
+suite. Locally, check only what the change touches:
+
+- Run `just lint` and `just fmt`, and review any unrelated changes they
+  produce. Do not run `just check`: its pylint and mypy cover the whole
+  package. Run them on the changed files instead.
+- Run the tests of the changed modules, skipping the slow fits unless the
+  change is to one. Testmon then reruns only tests whose code changed.
+- Run the full suite (`just test` with no paths) only when the change
+  reaches code that many directories depend on: `delphi/delphi.py`,
+  `delphi/trainer.py`, `delphi/configs/base.py`, a base model or
+  distribution class, or a shared test helper. Use
+  `just test --testmon-noselect` to force all tests locally.
+
+```bash
+just lint
+just fmt
+poetry run pylint --errors-only <changed files>
+poetry run mypy <changed files>
+just test <changed test files> -m "not slow"
+```
+
+## Imports
+
+- Use `import x` for packages and modules.
+- Use `from x import y` to import a specific name from a module.
+- Use `from x import y as z` only when two modules named `y` would conflict, or
+  when `y` is inconveniently long.
+- Never use relative imports; always use the full package path.
+- Separate import groups with a blank line: standard library first, then
+  third-party packages, then first-party (`delphi`) imports.
+- Prefer abstract types from `collections.abc` (e.g. `Iterable`, `Sequence`,
+  `Mapping`) over their `typing` equivalents.
+- Within each import group, sort alphabetically by module name (mixing
+  `import x` and `from x import y` styles alphabetically together).
+- No blank lines within a group; one blank line between groups.
+- Enforced by ruff's isort rules, so `just lint` fixes ordering for you.
+
+```python
+# correct
+import os
+from collections.abc import Iterable
+
+import numpy as np
+import torch as ch
+
+from delphi.utils import helpers
+
+# wrong
+from . import helpers
+from delphi.utils.helpers import *
+from typing import Iterable
+```
+
+### delphi-specific import rules
+
+- **Package `__init__.py` files import nothing**: no re-exports, no
+  `__all__`. Import a class or function from the module that defines it.
+
+- **`delphi.configs`**: import the submodule that defines the config. Alias
+  it as `<module>_configs` only when its name clashes with another name in
+  the file.
+
+  ```python
+  # correct
+  from delphi.configs.stats.truncated import regression
+  regression.TruncatedRegressionConfig(**hyperparameters)
+
+  # wrong
+  from delphi import configs
+  configs.TruncatedRegressionConfig(**hyperparameters)
+  from delphi.configs.stats.truncated.regression import TruncatedRegressionConfig
   ```
 
-- Run slow fits when the change affects them. Testmon selects affected tests.
-- Run the full suite for changes to `delphi/delphi.py`, `delphi/trainer.py`,
-  `delphi/configs/base.py`, base model/distribution classes, or shared test
-  helpers. Use `just test --testmon-noselect` to force all tests locally.
-- Avoid `just check` for routine local changes: it checks the whole package.
-  CI runs the complete checks.
+- **Models** (`delphi.stats.*`, `delphi.truncated.distributions.*`): import
+  the module that defines the model.
+
+  ```python
+  # correct
+  from delphi.stats.truncated import truncated_linear_regression
+  truncated_linear_regression.TruncatedLinearRegression(phi, alpha)
+
+  # wrong
+  from delphi import stats
+  stats.TruncatedLinearRegression(phi, alpha)
+  ```
+
+- **`delphi.utils.*` submodules** (`constants`, `datasets`, `helpers`):
+  import the module, not names from it.
+
+  ```python
+  # correct
+  from delphi.utils import datasets, helpers
+  helpers.vech(...)
+  datasets.make_train_and_val(...)
+
+  # wrong
+  from delphi.utils.helpers import unvech, vech
+  ```
+
+- **`delphi.stats.*` submodules** (e.g. `losses`): import the module.
+
+  ```python
+  # correct
+  from delphi.stats import losses
+  losses.TruncatedProbitMLE.apply(...)
+
+  # wrong
+  from delphi.stats.losses import TruncatedProbitMLE
+  ```
+
+- **Top-level `delphi` modules** (e.g. `trainer`, `oracle`): use
+  `import delphi.X` and reference as `delphi.X.Y`.
+
+  ```python
+  # correct
+  import delphi.trainer
+  delphi.trainer.Trainer(...)
+
+  # wrong
+  from delphi.trainer import Trainer
+  ```
+
+- **torch submodules**: import the submodule, not names from it.
+
+  ```python
+  # correct
+  import torch.distributions
+  import torch.nn
+
+  # wrong
+  from torch.nn import Softmax
+  ```
+
+- **Tensors**: construct them with `ch.tensor(...)` or `torch.tensor(...)`,
+  not `Tensor(...)`.
+
+- **Exception**: `from delphi.X import Y` is acceptable when `Y` is used
+  directly as a base class in a class definition.
+
+
+## Naming
+
+| Type | Style | Example |
+|------|-------|---------|
+| Packages/modules | `lower_with_under` | `truncated_normal` |
+| Classes | `CapWords` | `TruncatedNormal` |
+| Functions/methods | `lower_with_under` | `fit_model` |
+| Constants | `UPPER_WITH_UNDER` | `DEFAULT_LR` |
+| Internal names | `_leading_underscore` | `_compute_loss` |
+
+- Avoid single-character names except `i`, `j`, `k` (loop counters), `e`
+  (exception handlers), and `f` (file handles).
+- Do not embed type information in names (e.g., use `mapping` not `name_dict`).
+
+## Docstrings
+
+All public modules, classes, and functions must have docstrings using triple
+double-quotes `"""`.
+
+**Module docstring:**
+
+```python
+"""Short description of the module.
+
+Longer description with usage examples if needed.
+"""
+```
+
+**Function/method docstring:**
+
+```python
+def fit(self, x: ch.Tensor, y: ch.Tensor) -> None:
+    """Fit the model to truncated data.
+
+    Args:
+        x: Input feature matrix of shape (n, d).
+        y: Target values of shape (n,).
+
+    Returns:
+        None
+
+    Raises:
+        ValueError: If x and y have incompatible shapes.
+    """
+```
+
+**Class docstring:**
+
+```python
+class TruncatedNormal:
+    """Estimates parameters of a truncated normal distribution.
+
+    Fits mean and variance using maximum likelihood under a known
+    truncation set defined by a survival function phi.
+
+    Attributes:
+        loc_: Estimated mean after fitting.
+        variance_: Estimated variance after fitting.
+    """
+```
+
+- Keep the one-line summary under 80 characters.
+- Follow the one-line summary with a blank line before the body.
+- Document what a caller needs: arguments, return value, and anything
+  surprising. Do not narrate the implementation — a body that needs narrating
+  should be refactored instead.
+- Methods that override a parent and do not change behavior do not need a
+  docstring.
+
+## Formatting
+
+- **Line length:** 80 characters maximum.
+- **Indentation:** 4 spaces; never tabs.
+- Use implicit line joining inside parentheses rather than backslashes.
+- Two blank lines between top-level definitions; one blank line between methods.
+- Trailing commas on multi-line sequences when the closing bracket is on its own
+  line.
+
+```python
+# correct — implicit join with parens
+result = (
+    some_long_variable_name
+    + another_long_variable_name
+    + yet_another_variable
+)
+
+# wrong — backslash continuation
+result = some_long_variable_name \
+    + another_long_variable_name
+```
+
+## Comments
+
+- Block comments precede the code they describe, indented to the same level.
+- Inline comments are separated from the statement by at least two spaces and
+  start with `# `.
+- Write in complete sentences with proper punctuation.
+- Do not state the obvious; explain *why*, not *what*.
+- Be terse: one line where possible, two at most. A comment that needs more
+  is a sign the code needs a better name, or that the explanation belongs in
+  the docstring.
+- Name the specific cause — a method, a field, a constraint — instead of
+  narrating a mechanism. Never restate language or library semantics the
+  reader can look up.
+- Say it once. Do not repeat in a comment what the adjacent docstring, type
+  annotation, or field name already says.
+- Apply this test before keeping a comment: delete it and reread the code. If
+  nothing is lost, leave it deleted.
+- Never label a block. `# Instance variables.`, `# Module-level constants.`,
+  `# Algorithm hyperparameters.` and `# Override parent defaults.` describe
+  structure that is already visible, and go stale when the block moves.
+- A comment that restates the class name, the field name, the type, or what
+  the syntax plainly does is worse than none: it costs a read and returns
+  nothing. Give the reason, the constraint, or the consequence instead.
+
+```python
+# correct — one line, names where the attribute comes from
+# Created by register_parameter in pretrain_hook, which mypy cannot see.
+weight: nn.Parameter
+
+# wrong — three lines, restates how nn.Module resolves attributes
+# Created with register_parameter/register_buffer during fit,
+# which mypy cannot see; declared here so attribute access is
+# typed rather than resolved through nn.Module.__getattr__.
+weight: nn.Parameter
+```
+
+```python
+class TruncatedRegressionConfig(TruncatedRegressionFieldsConfig):
+    # wrong — restates the class name and the syntax, and omits the only
+    # thing worth saying: where 1500 and 50 come from.
+    # Override parent defaults for truncated regression.
+    iterations: Optional[int] = pydantic.Field(default=1500, ge=1)
+
+    # correct — nothing to add, so no comment
+    iterations: Optional[int] = pydantic.Field(default=1500, ge=1)
+```
+
+- TODOs: `# TODO: <reference> - <description>`
+- Every file must have an author comment at the top (before the module
+  docstring) identifying the GitHub handle of the primary author:
+
+```python
+# Author: githubhandle@
+```
+
+- Preserve existing author comments.
+
+## Strings
+
+- Use f-strings for string interpolation.
+- Do not accumulate strings with `+` inside loops; build a list and
+  `"".join()` at the end.
+- Use `"""` for multi-line strings; use `textwrap.dedent()` when indentation
+  matters.
+- Keep quote style consistent within a file.
+
+```python
+# correct
+message = f"Epoch {epoch}: loss={loss:.4f}"
+
+# wrong
+message = "Epoch " + str(epoch) + ": loss=" + str(loss)
+```
+
+## Type Annotations
+
+- Annotate all public function signatures.
+- Use `Optional[X]` instead of `X | None`; use `Union[X, Y]` for other unions.
+- Do not annotate `self`, `cls`, or the return type of `__init__`.
+- Prefer abstract types from `collections.abc`: `Sequence` over `list`,
+  `Mapping` over `dict`.
+- Guard annotation-only imports with `TYPE_CHECKING`:
+
+```python
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from delphi.statistical_model import StatisticalModel
+```
+
+## Exceptions
+
+- Raise specific exception types; never raise bare `Exception` or `BaseException`.
+- Never use a bare `except:` clause; catch specific exceptions.
+- Keep `try` blocks as small as possible.
+- Use `finally` for cleanup; prefer `with` statements for resource management.
+- Do not use `assert` for runtime input validation (use it only in tests).
+
+```python
+# correct
+try:
+    value = mapping[key]
+except KeyError:
+    raise ValueError(f"Key {key!r} not found.") from None
+
+# wrong
+try:
+    value = mapping[key]
+except:
+    pass
+```
+
+## Classes
+
+- Use `@property` for simple computed attributes; use explicit `get_foo()` /
+  `set_foo()` methods when the logic is non-trivial.
+- Define all instance attributes in `__init__`; avoid setting attributes
+  in other methods.
+- Prefer composition over inheritance for code reuse.
+
+## Functions
+
+- Keep functions under ~40 lines; extract helpers for complex logic.
+- Use keyword arguments for optional parameters with non-obvious defaults.
+- Avoid mutable default arguments; use `None` and initialise inside the body.
+
+```python
+# correct
+def build_loader(dataset, batch_size=64, shuffle=None):
+    if shuffle is None:
+        shuffle = True
+
+# wrong
+def build_loader(dataset, extras=[]):
+    extras.append(dataset)
+```
+
+## Lambda Functions
+
+- Acceptable only for simple one-liners (≤ 80 characters).
+- For anything longer or more complex, use a named nested function.
+
+## Comprehensions
+
+- A single `for` clause with an optional filter is fine.
+- Multiple `for` clauses make comprehensions hard to read; use an explicit loop
+  instead.
+
+## Global State
+
+- Avoid mutable module-level state.
+- Module-level constants are encouraged; name them `UPPER_WITH_UNDER`.
+- If mutable global state is unavoidable, prefix with `_` and document why.
+
+## Main Guard
+
+Every script that is meant to be executed directly must use:
+
+```python
+if __name__ == "__main__":
+    main()
+```
