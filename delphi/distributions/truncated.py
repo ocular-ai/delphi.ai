@@ -1,7 +1,6 @@
 # Author: pstefanou12@
-"""The abstract base of distributions conditioned on a set."""
+"""A distribution conditioned on a set."""
 
-import abc
 from collections.abc import Callable, Sequence
 from typing import Optional
 
@@ -11,25 +10,21 @@ import torch.distributions
 from delphi.sampling import rejection
 
 
-class Truncated(torch.distributions.Distribution, abc.ABC):
+class Truncated(torch.distributions.Distribution):
     """A distribution conditioned on a set.
 
-    Each subclass builds the distribution before truncation, and may add a
-    technique that samples its family exactly. ``sample`` is the public API
-    and picks the technique; the base offers rejection sampling, which works
-    for any distribution. ``log_prob`` is not implemented: it needs the mass
-    of the set.
+    Wraps any torch distribution, including the ``delphi.exponential_family``
+    ones. ``sample`` is the public API over the sampling techniques; a
+    subclass may add one that samples its family exactly. ``log_prob`` is
+    not implemented: it needs the mass of the set.
 
     Attributes:
         dist: The distribution before truncation.
         phi: Set oracle, returning a boolean mask over a batch (n, d).
-        mass_: Estimated ``P(x in S)`` under dist from the last draw; None
-            before the first.
     """
 
     arg_constraints: dict = {}
 
-    @abc.abstractmethod
     def __init__(
         self,
         dist: torch.distributions.Distribution,
@@ -45,12 +40,17 @@ class Truncated(torch.distributions.Distribution, abc.ABC):
         """
         self.dist = dist
         self.phi = phi
-        self.mass_: Optional[float] = None
+        self._mass: Optional[float] = None
         super().__init__(
             batch_shape=dist.batch_shape,
             event_shape=dist.event_shape,
             validate_args=validate_args,
         )
+
+    @property
+    def mass(self) -> Optional[float]:
+        """Estimated ``P(x in S)`` under dist from the last draw, or None."""
+        return self._mass
 
     def sample(self, sample_shape: Sequence[int] = ()) -> ch.Tensor:
         """Draw samples from dist inside the set.
@@ -69,7 +69,7 @@ class Truncated(torch.distributions.Distribution, abc.ABC):
         return draws.reshape(*sample_shape, *draws.shape[1:])
 
     def rejection_sample(self, num_samples: int) -> ch.Tensor:
-        """Draw exactly num_samples samples by rejection, and set mass_.
+        """Draw exactly num_samples samples by rejection, and update mass.
 
         Args:
             num_samples: Number of samples to return.
@@ -78,5 +78,5 @@ class Truncated(torch.distributions.Distribution, abc.ABC):
             Samples shaped (num_samples, ...).
         """
         samples, mass = rejection.rejection_sample(self.dist, self.phi, num_samples)
-        self.mass_ = float(mass)
+        self._mass = float(mass)
         return samples[:num_samples]

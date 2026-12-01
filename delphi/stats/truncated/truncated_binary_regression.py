@@ -12,10 +12,10 @@ import torch as ch
 
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import latent_interval, projection_set
-from delphi.sampling.moments import latent as latent_moments
 from delphi.stats.truncated.truncated_classification import (
     TruncatedClassification,
 )
+from delphi.truncated import sampling
 
 
 class TruncatedBinaryRegression(
@@ -28,9 +28,9 @@ class TruncatedBinaryRegression(
     """
 
     defaults = classification.TruncatedBinaryRegressionConfig
-    noise: latent_moments.LatentNoise
-    sampler: latent_moments.LatentSampler
-    default_sampler = latent_moments.StratifiedLatentSampler
+    noise: sampling.LatentNoise
+    sampler: sampling.LatentSampler
+    default_sampler = sampling.StratifiedLatentSampler
 
     @staticmethod
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name

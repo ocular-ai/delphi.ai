@@ -7,9 +7,7 @@ from typing import Any, Optional, Union, cast
 import torch as ch
 import torch.distributions
 
-from delphi.sampling.moments import base as base_moments
-from delphi.sampling.moments import gaussian, gumbel
-from delphi.sampling.moments import latent as latent_moments
+from delphi.truncated import sampling
 
 
 class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-method
@@ -31,7 +29,7 @@ class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-me
         targ: ch.Tensor,
         phi: Callable,
         noise_var: Union[float, ch.Tensor],
-        sampler: gaussian.GaussianSampler,
+        sampler: sampling.GaussianSampler,
         eps: float = 1e-5,
     ) -> ch.Tensor:
         """Compute each sample's truncated NLL, summed over its outputs.
@@ -82,7 +80,7 @@ class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-me
         X: ch.Tensor,  # pylint: disable=invalid-name
         phi: Callable,
         noise_var: Union[float, ch.Tensor],
-        sampler: gaussian.GaussianSampler,
+        sampler: sampling.GaussianSampler,
         natural: bool = False,
     ) -> ch.Tensor:
         """Return the batch-mean Hessian of the NLL, per output.
@@ -156,7 +154,7 @@ class SwitchGrad(ch.autograd.Function):  # pylint: disable=abstract-method
         targ: ch.Tensor,
         phi: Callable,
         gamma: float,
-        sampler: gaussian.GaussianSampler,
+        sampler: sampling.GaussianSampler,
     ) -> tuple[ch.Tensor, ch.Tensor]:
         """Compute each sample's loss and its switched gradient.
 
@@ -193,7 +191,7 @@ class SwitchGrad(ch.autograd.Function):  # pylint: disable=abstract-method
 
 
 def _label_nll(
-    moments: base_moments.LabelMoments, pred: ch.Tensor, targ: ch.Tensor, eps: float
+    moments: sampling.LabelMoments, pred: ch.Tensor, targ: ch.Tensor, eps: float
 ) -> tuple[ch.Tensor, ch.Tensor]:
     """Return each sample's truncated label NLL and its gradient in pred."""
     label = targ.long()
@@ -207,7 +205,7 @@ def _label_nll(
     return loss.flatten().to(pred.dtype), grad.to(pred.dtype)
 
 
-def _label_fisher(moments: base_moments.LabelMoments, X: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
+def _label_fisher(moments: sampling.LabelMoments, X: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
     """Return the batch-mean Fisher information of the label NLL in the weight.
 
     For the weight of shape (d, q) flattened row-major, shaped (d q, d q).
@@ -250,7 +248,7 @@ class TruncatedProbitNLL(_TruncatedLabelNLL):  # pylint: disable=abstract-method
         pred: ch.Tensor,
         targ: ch.Tensor,
         phi: Callable,
-        sampler: latent_moments.LatentSampler,
+        sampler: sampling.LatentSampler,
         eps: float = 1e-5,
     ) -> ch.Tensor:
         """Compute each sample's truncated NLL.
@@ -266,17 +264,14 @@ class TruncatedProbitNLL(_TruncatedLabelNLL):  # pylint: disable=abstract-method
         Returns:
             The losses, shaped (n,).
         """
-        moments = sampler.label_moments(pred, latent_moments.GAUSSIAN_NOISE, phi)
+        moments = sampler.label_moments(pred, sampling.GAUSSIAN_NOISE, phi)
         loss, grad = _label_nll(moments, pred, targ, eps)
         ctx.save_for_backward(grad)
         return loss
 
     @staticmethod
     def hessian(  # pylint: disable=invalid-name
-        pred: ch.Tensor,
-        X: ch.Tensor,
-        phi: Callable,
-        sampler: latent_moments.LatentSampler,
+        pred: ch.Tensor, X: ch.Tensor, phi: Callable, sampler: sampling.LatentSampler
     ) -> ch.Tensor:
         """Return the batch-mean Fisher information in the weight.
 
@@ -293,7 +288,7 @@ class TruncatedProbitNLL(_TruncatedLabelNLL):  # pylint: disable=abstract-method
             The (d, d) information in float64.
         """
         with ch.no_grad():
-            moments = sampler.label_moments(pred, latent_moments.GAUSSIAN_NOISE, phi)
+            moments = sampler.label_moments(pred, sampling.GAUSSIAN_NOISE, phi)
             return _label_fisher(moments, X)
 
 
@@ -306,25 +301,22 @@ class TruncatedBCE(_TruncatedLabelNLL):  # pylint: disable=abstract-method
         pred: ch.Tensor,
         targ: ch.Tensor,
         phi: Callable,
-        sampler: latent_moments.LatentSampler,
+        sampler: sampling.LatentSampler,
         eps: float = 1e-5,
     ) -> ch.Tensor:
         """Compute each sample's truncated NLL; as ``TruncatedProbitNLL``."""
-        moments = sampler.label_moments(pred, latent_moments.LOGISTIC_NOISE, phi)
+        moments = sampler.label_moments(pred, sampling.LOGISTIC_NOISE, phi)
         loss, grad = _label_nll(moments, pred, targ, eps)
         ctx.save_for_backward(grad)
         return loss
 
     @staticmethod
     def hessian(  # pylint: disable=invalid-name
-        pred: ch.Tensor,
-        X: ch.Tensor,
-        phi: Callable,
-        sampler: latent_moments.LatentSampler,
+        pred: ch.Tensor, X: ch.Tensor, phi: Callable, sampler: sampling.LatentSampler
     ) -> ch.Tensor:
         """Return the Fisher information; as ``TruncatedProbitNLL.hessian``."""
         with ch.no_grad():
-            moments = sampler.label_moments(pred, latent_moments.LOGISTIC_NOISE, phi)
+            moments = sampler.label_moments(pred, sampling.LOGISTIC_NOISE, phi)
             return _label_fisher(moments, X)
 
 
@@ -343,7 +335,7 @@ class TruncatedCE(_TruncatedLabelNLL):  # pylint: disable=abstract-method
         pred: ch.Tensor,
         targ: ch.Tensor,
         phi: Callable,
-        sampler: gumbel.GumbelSampler,
+        sampler: sampling.GumbelSampler,
         eps: float = 1e-5,
     ) -> ch.Tensor:
         """Compute each sample's truncated NLL.
@@ -365,10 +357,7 @@ class TruncatedCE(_TruncatedLabelNLL):  # pylint: disable=abstract-method
 
     @staticmethod
     def hessian(  # pylint: disable=invalid-name
-        pred: ch.Tensor,
-        X: ch.Tensor,
-        phi: Callable,
-        sampler: gumbel.GumbelSampler,
+        pred: ch.Tensor, X: ch.Tensor, phi: Callable, sampler: sampling.GumbelSampler
     ) -> ch.Tensor:
         """Return the batch-mean Fisher information in the weight.
 
