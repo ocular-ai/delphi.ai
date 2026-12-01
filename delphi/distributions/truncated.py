@@ -7,6 +7,7 @@ from typing import Optional
 import torch as ch
 import torch.distributions
 
+from delphi.configs.sampling import rejection as rejection_configs
 from delphi.sampling import rejection
 
 
@@ -21,6 +22,7 @@ class Truncated(torch.distributions.Distribution):
     Attributes:
         dist: The distribution before truncation.
         phi: Set oracle, returning a boolean mask over a batch (n, d).
+        hyperparameters: The rejection sampling limits.
     """
 
     arg_constraints: dict = {}
@@ -29,6 +31,7 @@ class Truncated(torch.distributions.Distribution):
         self,
         dist: torch.distributions.Distribution,
         phi: Callable,
+        hyperparameters: Optional[dict] = None,
         validate_args: Optional[bool] = None,
     ):
         """Initialize the truncated distribution.
@@ -36,10 +39,14 @@ class Truncated(torch.distributions.Distribution):
         Args:
             dist: Distribution to truncate.
             phi: Set oracle, returning a boolean mask over a batch (n, d).
+            hyperparameters: Overrides of ``RejectionSamplingConfig``.
             validate_args: Whether to validate arguments, as in torch.
         """
         self.dist = dist
         self.phi = phi
+        self.hyperparameters = rejection_configs.RejectionSamplingConfig(
+            **(hyperparameters or {})
+        )
         self._mass: Optional[float] = None
         super().__init__(
             batch_shape=dist.batch_shape,
@@ -77,6 +84,8 @@ class Truncated(torch.distributions.Distribution):
         Returns:
             Samples shaped (num_samples, ...).
         """
-        samples, mass = rejection.rejection_sample(self.dist, self.phi, num_samples)
+        samples, mass = rejection.rejection_sample(
+            self.dist, self.phi, num_samples, self.hyperparameters
+        )
         self._mass = float(mass)
         return samples[:num_samples]
