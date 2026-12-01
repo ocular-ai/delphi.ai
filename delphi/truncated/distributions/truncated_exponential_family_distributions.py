@@ -46,10 +46,6 @@ MASS_DRAWS = 20000
 DEFAULT_TRUNCATION_SET_DEGREE = 4
 TRUNCATION_SET_MAX_TERMS = 250
 
-# Lower left the L1 fit at the constant 1 on a halved normal; higher let the
-# reference outweigh the positives inside the set.
-DEFAULT_TRUNCATION_SET_RHO = 0.4
-
 _T = TypeVar("_T")
 
 
@@ -379,7 +375,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             unlabeled = reference.sample(
                 (self.hyperparameters.truncation_set_num_samples or S.size(0),)
             )
-            rho = self.hyperparameters.truncation_set_rho or DEFAULT_TRUNCATION_SET_RHO
+            rho = self.hyperparameters.truncation_set_rho
             overrides = None
         self.truncation_set_ = delphi.truncation_set.learn_truncation_set(
             S,
