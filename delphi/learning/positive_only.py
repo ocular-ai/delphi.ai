@@ -50,10 +50,13 @@ import torch as ch
 import torch.distributions
 
 from delphi.configs.learning import positive_only as positive_only_configs
-from delphi.distributions.truncated import restricted
+from delphi.distributions import truncated
 from delphi.learning import l1_regression
 import delphi.oracle
 import delphi.torchnomials.polynomial
+
+# A reference distribution, or samples from it shaped (m, d).
+Reference = Union[torch.distributions.Distribution, ch.Tensor]
 
 
 class _Fit(NamedTuple):
@@ -169,6 +172,21 @@ def _shortfall(values: ch.Tensor) -> float:
     return float((1.0 - values).clamp_min(0.0).mean())
 
 
+def _sample(reference: Reference, num_samples: int) -> ch.Tensor:
+    """Draw from a reference distribution, or resample its rows if samples."""
+    if isinstance(reference, ch.Tensor):
+        index = ch.randint(reference.size(0), (num_samples,), device=reference.device)
+        return reference[index]
+    return reference.sample((num_samples,))
+
+
+def _restrict(reference: Reference, phi: delphi.oracle.Oracle) -> Reference:
+    """Condition a reference on the set phi."""
+    if isinstance(reference, ch.Tensor):
+        return reference[phi(reference)]
+    return truncated.Truncated(reference, phi)
+
+
 class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-instance-attributes
     """A set learned from positive samples against reference distributions.
 
@@ -221,18 +239,15 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
     def fit(
         self,
         positive: ch.Tensor,
-        reference: Union[
-            torch.distributions.Distribution,
-            Sequence[torch.distributions.Distribution],
-        ],
+        reference: Union[Reference, Sequence[Reference]],
     ) -> "PositiveOnlyLearner":
         """Learn the set from positives and one reference or a list of them.
 
         Args:
             positive: Samples from inside the set, shaped (n, d).
-            reference: The reference distribution; or a sequence of them,
-                at least one close to the positives' distribution. Samples
-                go in as ``delphi.distributions.empirical.Empirical``.
+            reference: The reference distribution, or samples from it shaped
+                (m, d), which are resampled by row; or a sequence of them,
+                at least one close to the positives' distribution.
 
         Returns:
             self.
@@ -246,7 +261,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
                 f"positive must be shaped (n, d) with n > 0; got {tuple(positive.shape)}."
             )
         positive = positive.to(ch.float64)
-        if isinstance(reference, torch.distributions.Distribution):
+        if isinstance(reference, (torch.distributions.Distribution, ch.Tensor)):
             self._fit_one(positive, reference)
         else:
             references = list(reference)
@@ -255,9 +270,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
             self._fit_list(positive, references)
         return self
 
-    def _fit_one(
-        self, positive: ch.Tensor, reference: torch.distributions.Distribution
-    ) -> None:
+    def _fit_one(self, positive: ch.Tensor, reference: Reference) -> None:
         """Run Iterative-Constrained-Regression against one reference."""
         hypotheses: list[delphi.oracle.Oracle] = []
         current = delphi.oracle.Intersection(hypotheses)
@@ -270,7 +283,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
                 break
             conditioned = reference
             if hypotheses:
-                conditioned = restricted.Restricted(reference, current)
+                conditioned = _restrict(reference, current)
             hypotheses.append(self._boosted(inside, conditioned))
             current = delphi.oracle.Intersection(hypotheses)
         self.hypotheses_ = hypotheses
@@ -282,7 +295,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         self.coverage_ = float(current(positive).double().mean())
 
     def _boosted(
-        self, positive: ch.Tensor, reference: torch.distributions.Distribution
+        self, positive: ch.Tensor, reference: Reference
     ) -> delphi.oracle.PolynomialThreshold:
         """Run Boosted-Constrained-Regression, keeping the sparsest fit.
 
@@ -290,7 +303,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         """
         draws = self.hyperparameters.reference_samples or positive.size(0)
         fits = [
-            self._fit_set(positive, reference.sample((draws,)))
+            self._fit_set(positive, _sample(reference, draws))
             for _ in range(self.hyperparameters.repetitions)
         ]
         if len(fits) == 1:
@@ -317,7 +330,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
     def _fit_list(
         self,
         positive: ch.Tensor,
-        references: list[torch.distributions.Distribution],
+        references: list[Reference],
     ) -> None:
         """Learn from a list of references, intersecting the good ones."""
         order = ch.randperm(positive.size(0), device=positive.device)
@@ -357,9 +370,9 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         )
         self.coverage_ = float(self._set(holdout).double().mean())
 
-    def _draw(self, reference: torch.distributions.Distribution) -> ch.Tensor:
+    def _draw(self, reference: Reference) -> ch.Tensor:
         """Return fresh reference draws for evaluation, in float64."""
-        return reference.sample((self.hyperparameters.evaluation_samples,)).to(
+        return _sample(reference, self.hyperparameters.evaluation_samples).to(
             ch.float64
         )
 
