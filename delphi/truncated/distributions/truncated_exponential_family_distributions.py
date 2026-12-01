@@ -506,7 +506,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             ``Cov[T(z)]`` over the truncated distribution, shaped (k, k).
 
         Raises:
-            sampling.SamplingBudgetExceeded: If theta puts almost no mass on
+            errors.SamplingBudgetExceeded: If theta puts almost no mass on
                 the truncation set.
         """
         theta = self.emp_theta if theta is None else theta
