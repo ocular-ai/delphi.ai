@@ -2,7 +2,6 @@
 """Rejection sampling from a distribution restricted to a set."""
 
 from collections.abc import Callable
-from typing import Optional
 
 import torch as ch
 import torch.distributions
@@ -67,40 +66,3 @@ def rejection_sample(
                 _MAX_BLOCK * num_samples,
             )
     return ch.cat(accepted_samples), ch.tensor([num_accepted / num_sampled])
-
-
-class RejectionSampler:
-    """Sampler strategy that rejection-samples a distribution onto a set.
-
-    Attributes:
-        mass_: Acceptance rate of the last call to sample, an estimate of
-            ``P(x in S)`` under the distribution; None before the first call.
-    """
-
-    def __init__(self):
-        """Initialize the sampler."""
-        self.mass_: Optional[float] = None
-
-    def sample(
-        self,
-        dist: torch.distributions.Distribution,
-        phi: Callable,
-        num_samples: int,
-    ) -> ch.Tensor:
-        """Draw exactly num_samples samples from dist inside the set.
-
-        Args:
-            dist: Distribution to draw from.
-            phi: Set oracle, returning a boolean mask per sample.
-            num_samples: Number of samples to return.
-
-        Returns:
-            Samples shaped (num_samples, ...).
-
-        Raises:
-            errors.SamplingBudgetExceeded: If dist puts almost no mass on
-                the set.
-        """
-        samples, mass = rejection_sample(dist, phi, num_samples)
-        self.mass_ = float(mass)
-        return samples[:num_samples]

@@ -1,9 +1,9 @@
 # Author: pstefanou12@
-"""Tests for delphi.sampling.empirical."""
+"""Tests for delphi.distributions.empirical."""
 
 import torch as ch
 
-from delphi.sampling import empirical
+from delphi.distributions import empirical
 
 
 def test_draws_come_from_the_samples():
