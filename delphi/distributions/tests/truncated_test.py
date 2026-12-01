@@ -5,6 +5,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.distributions import truncated
 from delphi.exponential_family import (
     multivariate_normal_known_covariance,
@@ -65,3 +66,12 @@ def test_validate_args_constructs_and_samples():
     dist = torch.distributions.Normal(0.0, 1.0)
     conditioned = truncated.Truncated(dist, lambda z: z > 0.0, validate_args=True)
     assert bool((conditioned.sample((10,)) > 0.0).all())
+
+
+def test_hyperparameters_reach_the_sampler():
+    dist = torch.distributions.Normal(0.0, 1.0)
+    conditioned = truncated.Truncated(
+        dist, lambda z: z > 3.0, hyperparameters={"min_acceptance": 1e-2}
+    )
+    with pytest.raises(errors.SamplingBudgetExceeded):
+        conditioned.sample((500,))
