@@ -50,9 +50,9 @@ import torch as ch
 import torch.distributions
 
 from delphi.configs.learning import positive_only as positive_only_configs
+from delphi.distributions.truncated import restricted
 from delphi.learning import l1_regression
 import delphi.oracle
-from delphi.sampling import truncated
 import delphi.torchnomials.polynomial
 
 
@@ -231,8 +231,8 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         Args:
             positive: Samples from inside the set, shaped (n, d).
             reference: The reference distribution; or a sequence of them,
-                at least one close to the positives' distribution. A pool
-                of draws goes in as ``empirical.Empirical(pool)``.
+                at least one close to the positives' distribution. Samples
+                go in as ``delphi.distributions.empirical.Empirical``.
 
         Returns:
             self.
@@ -268,10 +268,10 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
                 mass <= self.hyperparameters.gamma or inside.size(0) == 0
             ):
                 break
-            restricted = reference
+            conditioned = reference
             if hypotheses:
-                restricted = truncated.Truncated(reference, current)
-            hypotheses.append(self._boosted(inside, restricted))
+                conditioned = restricted.Restricted(reference, current)
+            hypotheses.append(self._boosted(inside, conditioned))
             current = delphi.oracle.Intersection(hypotheses)
         self.hypotheses_ = hypotheses
         self._set = current
