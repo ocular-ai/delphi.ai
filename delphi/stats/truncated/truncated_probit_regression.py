@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Truncated probit regression: Gaussian latent noise."""
 
-from delphi.sampling import moments
+from delphi.sampling.moments import latent
 from delphi.stats.truncated import losses
 from delphi.stats.truncated.truncated_binary_regression import (
     TruncatedBinaryRegression,
@@ -15,7 +15,7 @@ class TruncatedProbitRegression(TruncatedBinaryRegression):
     ``TruncatedBinaryRegression``.
     """
 
-    noise = moments.GAUSSIAN_NOISE
+    noise = latent.GAUSSIAN_NOISE
     loss = losses.TruncatedProbitNLL
 
     def __str__(self):
