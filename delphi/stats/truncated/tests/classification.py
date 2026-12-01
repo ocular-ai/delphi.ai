@@ -21,7 +21,7 @@ import torch.distributions
 import torch.nn.functional
 
 import delphi.oracle
-from delphi.sampling.moments import latent as latent_moments
+from delphi.truncated import sampling
 from delphi.utils import constants
 
 # Draws per block while collecting survivors.
@@ -62,9 +62,7 @@ class PiecewiseSurvival:
             return survival > 0.0
         return survival
 
-    def label_mass(
-        self, latent: ch.Tensor, noise: latent_moments.LatentNoise
-    ) -> ch.Tensor:
+    def label_mass(self, latent: ch.Tensor, noise: sampling.LatentNoise) -> ch.Tensor:
         """Return ``P(z in S, label c)`` for ``z = latent + e``, shaped (n, 2).
 
         Args:
@@ -216,7 +214,7 @@ def _margin_mass(
         start, end = max(low, 0.0), high
         if start < end:
             mass = mass + probability * _interval_mass(
-                start, end, location, latent_moments.LOGISTIC_NOISE
+                start, end, location, sampling.LOGISTIC_NOISE
             )
     return mass
 
@@ -378,7 +376,7 @@ def simulate(  # pylint: disable=too-many-arguments
     phi: PiecewiseSurvival,
     n: int,
     *,
-    noise: latent_moments.LatentNoise,
+    noise: sampling.LatentNoise,
     covariance: Optional[ch.Tensor] = None,
     seed: int = 0,
 ) -> Simulation:

@@ -25,7 +25,6 @@ from typing import Literal, Optional, Union
 import torch as ch
 import torch.distributions
 
-from delphi.distributions import empirical
 from delphi.learning import positive_only
 import delphi.oracle
 import delphi.torchnomials.polynomial
@@ -89,8 +88,7 @@ def learn_truncation_set(
         unlabeled: Draws from the reference distribution, shaped (m, d), or
             the distribution, whose draws are shaped (d,). The
             positive-unlabeled learner draws n from a distribution; the
-            constrained one resamples a tensor as
-            ``empirical.Empirical(unlabeled)``.
+            constrained one resamples a tensor by row.
         polynomial: The basis to regress over, in the samples' coordinates;
             best conditioned when orthonormal under the reference.
         learner: ``"pu"``, the positive-unlabeled reduction, or
@@ -110,17 +108,12 @@ def learn_truncation_set(
             neither ``"pu"`` nor ``"constrained"``.
     """
     if learner == "constrained":
-        reference = (
-            empirical.Empirical(unlabeled)
-            if isinstance(unlabeled, ch.Tensor)
-            else unlabeled
-        )
         overrides = dict(hyperparameters or {})
         if rho is not None:
             overrides["rho"] = rho
         return positive_only.PositiveOnlyLearner(
             polynomial, hyperparameters=overrides
-        ).fit(positive, reference)
+        ).fit(positive, unlabeled)
     if learner != "pu":
         raise ValueError(f"learner must be 'pu' or 'constrained'; got {learner!r}.")
     if not isinstance(unlabeled, ch.Tensor):
