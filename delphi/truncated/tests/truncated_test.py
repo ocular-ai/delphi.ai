@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""Tests for delphi.sampling.truncated."""
+"""Tests for delphi.truncated.truncated."""
 
 import torch as ch
 import torch.distributions
@@ -8,7 +8,8 @@ from delphi.exponential_family import (
     multivariate_normal_known_covariance,
     normal,
 )
-from delphi.sampling import rejection, truncated
+from delphi.sampling import rejection
+from delphi.truncated import truncated
 
 
 def _positive(z):
@@ -58,3 +59,9 @@ def test_rejection_sampler_records_mass():
     truncated.Truncated(base, lambda z: z > 1.0, sampler).sample((500,))
     assert sampler.mass_ is not None
     assert abs(sampler.mass_ - 0.1587) < 0.03
+
+
+def test_validate_args_constructs_and_samples():
+    base = torch.distributions.Normal(0.0, 1.0)
+    dist = truncated.Truncated(base, lambda z: z > 0.0, validate_args=True)
+    assert bool((dist.sample((10,)) > 0.0).all())

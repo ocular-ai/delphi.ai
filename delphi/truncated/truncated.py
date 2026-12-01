@@ -24,13 +24,14 @@ class Truncated(torch.distributions.Distribution):
         sampler: Strategy with ``sample(dist, phi, num_samples)``.
     """
 
-    has_rsample = False
+    arg_constraints: dict = {}
 
     def __init__(
         self,
         base: torch.distributions.Distribution,
         phi: Callable,
         sampler: Optional[rejection.RejectionSampler] = None,
+        validate_args: Optional[bool] = None,
     ):
         """Initialize the truncated distribution.
 
@@ -38,6 +39,7 @@ class Truncated(torch.distributions.Distribution):
             base: Distribution to truncate.
             phi: Set oracle, returning a boolean mask over a batch (n, d).
             sampler: Sampler strategy; defaults to ``RejectionSampler()``.
+            validate_args: Whether to validate arguments, as in torch.
         """
         self.base = base
         self.phi = phi
@@ -45,7 +47,7 @@ class Truncated(torch.distributions.Distribution):
         super().__init__(
             batch_shape=base.batch_shape,
             event_shape=base.event_shape,
-            validate_args=False,
+            validate_args=validate_args,
         )
 
     def sample(self, sample_shape: Sequence[int] = ()) -> ch.Tensor:

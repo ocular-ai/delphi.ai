@@ -5,6 +5,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.sampling import rejection
 
 
@@ -22,7 +23,7 @@ def test_returns_at_least_the_samples_asked_for():
 def test_gives_up_on_a_set_with_no_mass():
     # Rate 28 puts 1.8e-08 of a Poisson's mass on {3, 4}; this once ran for
     # 5.5e7 draws per accepted sample instead of failing.
-    with pytest.raises(rejection.SamplingBudgetExceeded, match="almost no mass"):
+    with pytest.raises(errors.SamplingBudgetExceeded, match="almost no mass"):
         rejection.rejection_sample(
             torch.distributions.Poisson(ch.tensor([28.0])),
             lambda z: ((z >= 3) & (z <= 4)).flatten(),

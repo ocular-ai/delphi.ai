@@ -6,12 +6,12 @@ import torch as ch
 from delphi.sampling import empirical
 
 
-def test_draws_come_from_the_pool():
+def test_draws_come_from_the_samples():
     ch.manual_seed(0)
-    pool = ch.arange(20.0).reshape(10, 2)
-    samples = empirical.Empirical(pool).sample((50,))
-    assert samples.shape == (50, 2)
-    assert bool((samples[:, None, :] == pool).all(-1).any(-1).all())
+    samples = ch.arange(20.0).reshape(10, 2)
+    draws = empirical.Empirical(samples).sample((50,))
+    assert draws.shape == (50, 2)
+    assert bool((draws[:, None, :] == samples).all(-1).any(-1).all())
 
 
 def test_shapes():
@@ -22,6 +22,11 @@ def test_shapes():
     assert dist.sample().shape == (3,)
 
 
-def test_device_follows_pool():
-    pool = ch.zeros(5, 2, device="meta")
-    assert empirical.Empirical(pool).sample((3,)).device == pool.device
+def test_device_follows_samples():
+    samples = ch.zeros(5, 2, device="meta")
+    assert empirical.Empirical(samples).sample((3,)).device == samples.device
+
+
+def test_validate_args_constructs_and_samples():
+    dist = empirical.Empirical(ch.zeros(10, 3), validate_args=True)
+    assert dist.sample((4,)).shape == (4, 3)

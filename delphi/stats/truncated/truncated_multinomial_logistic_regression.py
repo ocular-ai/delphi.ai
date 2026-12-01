@@ -20,7 +20,7 @@ import torch.nn.functional
 
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
-from delphi.sampling import moments
+from delphi.sampling.moments import gumbel
 from delphi.stats import linear_model
 from delphi.stats.truncated import losses
 from delphi.stats.truncated.truncated_classification import (
@@ -45,8 +45,8 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
 
     defaults = classification.TruncatedMultinomialLogisticRegressionConfig
     loss = losses.TruncatedCE
-    sampler: moments.GumbelSampler
-    default_sampler = moments.StratifiedGumbelSampler
+    sampler: gumbel.GumbelSampler
+    default_sampler = gumbel.StratifiedGumbelSampler
 
     def __str__(self):
         """Return a human-readable name for this model."""

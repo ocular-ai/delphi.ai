@@ -7,6 +7,8 @@ from typing import Optional
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
+
 # Floors the block estimate so a run of rejections cannot ask for an
 # unbounded draw, and caps any single block.
 _MIN_ACCEPTANCE_RATE = 1e-3
@@ -15,10 +17,6 @@ _MAX_BLOCK = 100
 # Below this acceptance rate the sampler gives up: a distribution putting so
 # little mass on the set would otherwise run for hours instead of failing.
 MIN_ACCEPTANCE = 1e-4
-
-
-class SamplingBudgetExceeded(ValueError):
-    """Raised when rejection sampling accepts too rarely to finish."""
 
 
 def rejection_sample(
@@ -42,8 +40,8 @@ def rejection_sample(
         ``P(x in S)`` under dist.
 
     Raises:
-        SamplingBudgetExceeded: If ``num_samples / MIN_ACCEPTANCE`` draws
-            pass without collecting ``num_samples``.
+        errors.SamplingBudgetExceeded: If ``num_samples / MIN_ACCEPTANCE``
+            draws pass without collecting ``num_samples``.
     """
     budget = num_samples / MIN_ACCEPTANCE
     accepted_samples = []
@@ -57,7 +55,7 @@ def rejection_sample(
         num_accepted += accepted.size(0)
         num_sampled += block
         if num_accepted < num_samples and num_sampled >= budget:
-            raise SamplingBudgetExceeded(
+            raise errors.SamplingBudgetExceeded(
                 f"accepted {num_accepted} of {num_sampled} draws, a rate of "
                 f"{num_accepted / num_sampled:.2e}, below {MIN_ACCEPTANCE:g}: "
                 "the distribution puts almost no mass on the truncation set."
@@ -100,7 +98,8 @@ class RejectionSampler:
             Samples shaped (num_samples, ...).
 
         Raises:
-            SamplingBudgetExceeded: If dist puts almost no mass on the set.
+            errors.SamplingBudgetExceeded: If dist puts almost no mass on
+                the set.
         """
         samples, mass = rejection_sample(dist, phi, num_samples)
         self.mass_ = float(mass)
