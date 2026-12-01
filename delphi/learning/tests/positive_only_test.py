@@ -11,8 +11,8 @@ import torch as ch
 import torch.distributions
 
 from delphi.configs.learning import positive_only as positive_only_configs
+from delphi.distributions import empirical
 from delphi.learning import positive_only
-from delphi.sampling import empirical
 from delphi.torchnomials import hermite
 
 
