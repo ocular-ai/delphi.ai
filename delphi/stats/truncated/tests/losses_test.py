@@ -18,11 +18,11 @@ import torch.distributions
 import torch.nn.functional
 
 import delphi.oracle
-from delphi.sampling import moments
+from delphi.sampling.moments import base, gaussian, gumbel, latent
 from delphi.stats.truncated import losses
 from delphi.stats.truncated.tests import classification
 
-_SAMPLER = moments.GaussianRejectionSampler(num_samples=200_000)
+_SAMPLER = gaussian.GaussianRejectionSampler(num_samples=200_000)
 _STANDARD = torch.distributions.Normal(0.0, 1.0)
 
 
@@ -72,7 +72,7 @@ def test_truncated_gaussian_nll_hessian_weights_the_design_by_the_variance():
 
 
 # The test's draws: a fixed number per sample, so the kept fraction is the mass.
-_TEST = moments.GaussianRejectionSampler(num_samples=200_000, min_accepted=0)
+_TEST = gaussian.GaussianRejectionSampler(num_samples=200_000, min_accepted=0)
 
 
 def test_switch_grad_switches_at_twice_gamma():
@@ -92,11 +92,11 @@ def test_switch_grad_switches_at_twice_gamma():
     assert ch.allclose(loss.detach(), expected, atol=5e-3), (loss, expected)
 
 
-class _PositiveHalfLine(moments.GaussianSampler):
+class _PositiveHalfLine(gaussian.GaussianSampler):
     """Exact mass and mean of unit-variance latents given ``z > 0``."""
 
     def moments(self, loc, noise_var, phi, second_moment=False):
-        return moments.ConditionalMoments(
+        return base.ConditionalMoments(
             mass=_STANDARD.cdf(loc), mean=(loc + _mills(loc)).double()
         )
 
@@ -187,7 +187,7 @@ def test_truncated_gaussian_nll_natural_hessian_scales_the_weight_block():
     ch.manual_seed(0)
     pred, design = ch.randn(8, 2), ch.randn(8, 3)
     noise_var = ch.tensor([0.5, 2.0])
-    sampler = moments.UntruncatedGaussianMoments()
+    sampler = gaussian.UntruncatedGaussianMoments()
     weight = losses.TruncatedGaussianNLL.hessian(
         pred, design, _positive, noise_var, sampler
     )
@@ -201,10 +201,10 @@ def test_truncated_gaussian_nll_natural_hessian_scales_the_weight_block():
 
 # The classifiers' latent is kept where z > -1; label 1 is z >= 0.
 _ABOVE_MINUS_ONE = classification.PiecewiseSurvival((-1.0, math.inf, 1.0))
-_LATENT_SAMPLER = moments.StratifiedLatentSampler(num_samples=100_000)
+_LATENT_SAMPLER = latent.StratifiedLatentSampler(num_samples=100_000)
 _LABEL_LOSSES = [
-    (losses.TruncatedProbitNLL, moments.GAUSSIAN_NOISE),
-    (losses.TruncatedBCE, moments.LOGISTIC_NOISE),
+    (losses.TruncatedProbitNLL, latent.GAUSSIAN_NOISE),
+    (losses.TruncatedBCE, latent.LOGISTIC_NOISE),
 ]
 
 
@@ -255,7 +255,7 @@ def test_truncated_label_nll_hessian_is_the_fisher_information(loss, noise):
     assert ch.allclose(hessian, expected, atol=5e-3), (hessian, expected)
 
 
-class _UntruncatedLogistic(moments.LatentSampler):
+class _UntruncatedLogistic(latent.LatentSampler):
     """Exact per-label moments of a logistic latent with nothing truncated.
 
     ``2 sigma(e) - 1`` given ``e >= -h`` averages to ``sigma(-h)``, and
@@ -264,7 +264,7 @@ class _UntruncatedLogistic(moments.LatentSampler):
 
     def label_moments(self, loc, noise, phi):
         loc = loc.double()
-        return moments.LabelMoments(
+        return base.LabelMoments(
             mass=ch.cat([ch.sigmoid(-loc), ch.sigmoid(loc)], dim=1),
             score=ch.stack([-ch.sigmoid(loc), ch.sigmoid(-loc)], dim=1),
         )
@@ -282,7 +282,7 @@ def test_truncated_bce_takes_any_sampler():
 _CLASS_ONE_ABOVE_MINUS_ONE = classification.ClassLatentSurvival(
     1, (-1.0, math.inf, 1.0)
 )
-_GUMBEL_SAMPLER = moments.StratifiedGumbelSampler(num_samples=100_000)
+_GUMBEL_SAMPLER = gumbel.StratifiedGumbelSampler(num_samples=100_000)
 _LOGITS = ch.tensor([[0.0, -1.0, 0.5], [0.0, 0.5, 2.0], [0.0, 1.5, -1.0]])
 _LABELS = ch.tensor([[0], [1], [2]])
 
@@ -354,7 +354,7 @@ def test_truncated_ce_hessian_is_the_fisher_information():
     )
 
 
-class _UntruncatedGumbel(moments.GumbelSampler):
+class _UntruncatedGumbel(gumbel.GumbelSampler):
     """Exact per-label moments of Gumbel latents with nothing truncated.
 
     Given label c the score averages to ``onehot(c) - softmax(h)``.
@@ -363,7 +363,7 @@ class _UntruncatedGumbel(moments.GumbelSampler):
     def label_moments(self, loc, phi):
         prob = ch.softmax(loc.double(), dim=1)
         eye = ch.eye(loc.size(1), dtype=ch.float64)
-        return moments.LabelMoments(mass=prob, score=eye - prob[:, None, :])
+        return base.LabelMoments(mass=prob, score=eye - prob[:, None, :])
 
 
 def test_truncated_ce_takes_any_sampler():

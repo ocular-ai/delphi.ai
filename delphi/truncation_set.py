@@ -25,9 +25,9 @@ from typing import Literal, Optional, Union
 import torch as ch
 import torch.distributions
 
+from delphi.distributions import empirical
 from delphi.learning import positive_only
 import delphi.oracle
-from delphi.sampling import empirical
 import delphi.torchnomials.polynomial
 
 # Weight of the unlabeled draws in the mixture. At 0.01, marking everything
