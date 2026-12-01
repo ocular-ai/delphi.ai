@@ -11,7 +11,6 @@ import torch as ch
 import torch.distributions
 
 from delphi.configs.learning import positive_only as positive_only_configs
-from delphi.distributions import empirical
 from delphi.learning import positive_only
 from delphi.torchnomials import hermite
 
@@ -169,10 +168,10 @@ def test_reference_mass_estimates_the_set_mass():
     assert abs(learner.reference_mass_ - truth) < 0.007
 
 
-def test_a_pool_of_draws_works_as_a_reference():
+def test_samples_work_as_a_reference():
     ch.manual_seed(0)
-    pool = _normal().sample((20000,))
-    _, error = _learn(_standard, _disc, empirical.Empirical(pool))
+    samples = _normal().sample((20000,))
+    _, error = _learn(_standard, _disc, samples)
     assert error <= 0.01
 
 
