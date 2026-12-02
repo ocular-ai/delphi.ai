@@ -21,8 +21,8 @@ from typing import Optional, cast
 import torch as ch
 import torch.distributions
 
-from delphi.learning import positive_only
 import delphi.oracle
+from delphi.pu_learning import positive_only
 import delphi.torchnomials.polynomial
 
 
