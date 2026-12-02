@@ -9,7 +9,7 @@ import torch as ch
 import torch.nn
 
 from delphi.configs.distributions.truncated import multivariate_normal
-from delphi.exponential_family import multivariate_normal_known_covariance
+from delphi.distributions.exponential_family import multivariate_normal_known_covariance
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 
 

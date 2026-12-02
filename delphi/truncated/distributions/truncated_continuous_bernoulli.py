@@ -9,7 +9,7 @@ import torch.nn
 from delphi.configs.distributions.truncated import (
     exponential_family as exponential_family_configs,
 )
-from delphi.exponential_family import continuous_bernoulli
+from delphi.distributions.exponential_family import continuous_bernoulli
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 
 

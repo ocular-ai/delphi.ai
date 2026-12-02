@@ -634,7 +634,7 @@ A model subclasses `DelphiModel` and supplies:
 
 The truncated distributions add two layers on top of this:
 
-- **`delphi/exponential_family/<family>.py`** wraps the torch distribution in
+- **`delphi/distributions/exponential_family/<family>.py`** wraps the torch distribution in
   natural parameters: its sufficient statistic `T(x)`, `to_natural`,
   `to_canonical` and `log_prob`.
 - **`delphi/truncated/distributions/truncated_<family>.py`** is the model. It
@@ -734,7 +734,7 @@ poly = transformed.Transformed(hermite.Hermite(4, prob=True, norm=True), log)
 
 ### Adding a distribution
 
-1. Write the family class in `delphi/exponential_family/`, and check
+1. Write the family class in `delphi/distributions/exponential_family/`, and check
    `<T(x), theta> + log h(x) - log_prob(x)` is constant across samples.
 2. Write the truncated model. If the untruncated MLE has a closed form,
    `_calc_emp_model` returns it. If not, it returns a rough start and the

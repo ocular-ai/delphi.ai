@@ -10,7 +10,7 @@ import torch.nn
 from delphi.configs.distributions.truncated import (
     multivariate_normal as multivariate_normal_configs,
 )
-from delphi.exponential_family import multivariate_normal
+from delphi.distributions.exponential_family import multivariate_normal
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 from delphi.utils import helpers
 
