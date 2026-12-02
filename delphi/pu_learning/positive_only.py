@@ -169,21 +169,6 @@ def _shortfall(values: ch.Tensor) -> float:
     return float((1.0 - values).clamp_min(0.0).mean())
 
 
-class _Intersection(delphi.oracle.Oracle):  # pylint: disable=too-few-public-methods
-    """The intersection of the learner's sets; of none, all of space."""
-
-    def __init__(self, oracles: Sequence[Callable[[ch.Tensor], ch.Tensor]]):
-        """Initialize with membership predicates, each returning a mask (n,)."""
-        self.oracles = list(oracles)
-
-    def __call__(self, x: ch.Tensor) -> ch.Tensor:
-        """Return membership in every set, a mask over the batch of x."""
-        inside = ch.ones(x.size(0), dtype=ch.bool, device=x.device)
-        for oracle in self.oracles:
-            inside &= oracle(x).reshape(-1)
-        return inside
-
-
 def _sample(
     reference: torch.distributions.Distribution,
     num_samples: int,
@@ -243,7 +228,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         self.rounds_: Union[int, tuple[int, ...]] = 0
         self.reference_mass_: Union[float, tuple[float, ...], None] = None
         self.coverage_: Optional[float] = None
-        self._set: Optional[_Intersection] = None
+        self._set: Optional[delphi.oracle.Intersection] = None
 
     def fit(
         self,
@@ -286,7 +271,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
     ) -> None:
         """Run Iterative-Constrained-Regression against one reference."""
         hypotheses: list[delphi.oracle.Oracle] = []
-        current = _Intersection(hypotheses)
+        current = delphi.oracle.Intersection(hypotheses)
         for _ in range(self.hyperparameters.rounds):
             mass = float(current(self._draw(reference)).double().mean())
             inside = positive[current(positive)]
@@ -297,7 +282,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
             hypotheses.append(
                 self._boosted(inside, reference, current if hypotheses else None)
             )
-            current = _Intersection(hypotheses)
+            current = delphi.oracle.Intersection(hypotheses)
         self.hypotheses_ = hypotheses
         self._set = current
         self.rounds_ = len(hypotheses)
@@ -378,7 +363,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         self.learners_ = learners
         self.kept_ = tuple(kept)
         self.hypotheses_ = [learners[i] for i in kept]
-        self._set = _Intersection(self.hypotheses_)
+        self._set = delphi.oracle.Intersection(self.hypotheses_)
         self.rounds_ = tuple(cast(int, learner.rounds_) for learner in learners)
         self.reference_mass_ = tuple(
             float(self._set(self._draw(reference)).double().mean())
