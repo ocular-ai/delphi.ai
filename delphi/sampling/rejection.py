@@ -5,19 +5,18 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.distributions
 
 from delphi.base import errors
 from delphi.configs.sampling import rejection as rejection_configs
 
 
 def rejection_sample(
-    dist: torch.distributions.Distribution,
+    propose: Callable[[ch.Size], ch.Tensor],
     phi: Callable,
     num_samples: int,
     config: Optional[rejection_configs.RejectionSamplingConfig] = None,
 ) -> tuple[ch.Tensor, ch.Tensor]:
-    """Draw from dist and keep whatever falls inside the truncation set.
+    """Draw proposals and keep whatever falls inside the truncation set.
 
     The expected cost is one draw per ``p(S)`` accepted samples, so this
     degrades exactly where truncation is severe. Each block is sized from the
@@ -26,14 +25,15 @@ def rejection_sample(
     accepted samples needs roughly 2700 draws rather than 10000.
 
     Args:
-        dist: Distribution to draw from.
+        propose: Draws untruncated samples of a given sample shape, such as
+            a distribution's ``sample``.
         phi: Truncation set oracle, returning a boolean mask per sample.
         num_samples: Minimum number of samples to return.
         config: The sampling limits; the defaults when None.
 
     Returns:
         Tuple of (samples, survival mass), where the mass estimates
-        ``P(x in S)`` under dist.
+        ``P(x in S)`` under the proposals.
 
     Raises:
         errors.SamplingBudgetExceeded: If ``num_samples / min_acceptance``
@@ -46,7 +46,7 @@ def rejection_sample(
     num_accepted = 0
     block = num_samples
     while num_accepted < num_samples:
-        drawn = dist.sample([block])
+        drawn = propose(ch.Size([block]))
         accepted = drawn[phi(drawn).nonzero()[:, 0]]
         accepted_samples.append(accepted)
         num_accepted += accepted.size(0)

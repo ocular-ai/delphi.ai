@@ -3,8 +3,9 @@
 
 A known truncation set is a predicate the caller supplies as a plain
 callable. The sets here carry state: ``Identity`` admits everything,
-``RecoveredSet`` is estimated from samples drawn inside it, and
-``PolynomialThreshold`` is learned from labeled samples.
+``Box`` admits an axis-aligned box, ``RecoveredSet`` is estimated from
+samples drawn inside it, and ``PolynomialThreshold`` is learned from labeled
+samples.
 """
 
 import abc
@@ -50,6 +51,52 @@ class Identity(Oracle):  # pylint: disable=too-few-public-methods
             Mask over the batch dims, all true.
         """
         return ch.ones(x.shape[:-1], dtype=ch.bool)
+
+
+class Box(Oracle):  # pylint: disable=too-few-public-methods
+    """Oracle admitting samples inside an axis-aligned box.
+
+    A truncated family with a CDF can sample a box exactly, by inverse CDF,
+    where an opaque set needs rejection.
+
+    Attributes:
+        lower: Lower corner, shaped as one event; ``-inf`` leaves a side open.
+        upper: Upper corner, shaped as lower; ``inf`` leaves a side open.
+    """
+
+    def __init__(self, lower: ch.Tensor, upper: ch.Tensor):
+        """Initialize the box.
+
+        Args:
+            lower: Lower corner, shaped as one event.
+            upper: Upper corner, shaped as lower.
+
+        Raises:
+            ValueError: If the corners differ in shape or lower exceeds upper.
+        """
+        if lower.shape != upper.shape:
+            raise ValueError(
+                f"lower and upper must share a shape; got {tuple(lower.shape)} "
+                f"and {tuple(upper.shape)}."
+            )
+        if bool((lower > upper).any()):
+            raise ValueError("lower must not exceed upper.")
+        self.lower = lower
+        self.upper = upper
+
+    def __call__(self, x: ch.Tensor) -> ch.Tensor:
+        """Return membership of each sample.
+
+        Args:
+            x: Samples shaped (..., *lower.shape).
+
+        Returns:
+            Mask over the batch dims.
+        """
+        inside = (x >= self.lower) & (x <= self.upper)
+        if self.lower.dim() == 0:
+            return inside
+        return inside.flatten(start_dim=inside.dim() - self.lower.dim()).all(-1)
 
 
 class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
