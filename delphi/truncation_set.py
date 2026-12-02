@@ -16,7 +16,7 @@ density inside the set, the mixture labels that region 0 too.
 The constrained learner (``learner="constrained"``) instead follows Lee,
 Mehrotra and Zampetakis (2026): the polynomial with the least L1 mass under
 the reference that still holds the positives, refit in rounds inside the
-intersection so far (``delphi.learning.positive_only``). It needs the
+intersection so far (``delphi.pu_learning.positive_only``). It needs the
 reference only smooth with respect to the truth, not close to it.
 """
 
@@ -25,8 +25,8 @@ from typing import Literal, Optional, Union
 import torch as ch
 import torch.distributions
 
-from delphi.learning import positive_only
 import delphi.oracle
+from delphi.pu_learning import positive_only
 import delphi.torchnomials.polynomial
 
 # Weight of the unlabeled draws in the mixture. At 0.01, marking everything
@@ -88,7 +88,7 @@ def learn_truncation_set(
         unlabeled: Draws from the reference distribution, shaped (m, d), or
             the distribution, whose draws are shaped (d,). The
             positive-unlabeled learner draws n from a distribution; the
-            constrained one resamples a tensor by row.
+            constrained one needs the distribution.
         polynomial: The basis to regress over, in the samples' coordinates;
             best conditioned when orthonormal under the reference.
         learner: ``"pu"``, the positive-unlabeled reduction, or
@@ -104,10 +104,16 @@ def learn_truncation_set(
         The learned set, as a membership oracle.
 
     Raises:
-        ValueError: As ``positive_unlabeled_sample``, or if learner is
-            neither ``"pu"`` nor ``"constrained"``.
+        ValueError: As ``positive_unlabeled_sample``; if learner is
+            neither ``"pu"`` nor ``"constrained"``; or if the constrained
+            learner is given draws instead of a distribution.
     """
     if learner == "constrained":
+        if isinstance(unlabeled, ch.Tensor):
+            raise ValueError(
+                "the constrained learner needs the reference distribution, "
+                "not draws from it."
+            )
         overrides = dict(hyperparameters or {})
         if rho is not None:
             overrides["rho"] = rho
