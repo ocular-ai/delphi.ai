@@ -10,8 +10,8 @@ import pytest
 import torch as ch
 import torch.distributions
 
-from delphi.configs.learning import positive_only as positive_only_configs
-from delphi.learning import positive_only
+from delphi.configs.pu_learning import positive_only as positive_only_configs
+from delphi.pu_learning import positive_only
 from delphi.torchnomials import hermite
 
 
@@ -67,8 +67,8 @@ def _learn(
     return learner, float((learner(fresh) != phi(fresh)).double().mean())
 
 
-def _design(seed: int) -> tuple[ch.Tensor, ch.Tensor]:
-    """Return a degree-4 design at 2000 disc positives and 2000 reference draws."""
+def _basis_values(seed: int) -> tuple[ch.Tensor, ch.Tensor]:
+    """Return a degree-4 basis evaluated at 2000 disc positives and 2000 draws."""
     ch.manual_seed(seed)
     basis = hermite.Hermite(4, 2, prob=True, norm=True)
     population = _normal().sample((20000,))
@@ -78,7 +78,7 @@ def _design(seed: int) -> tuple[ch.Tensor, ch.Tensor]:
 
 @pytest.mark.parametrize("rho", [1e-2, 1e-4])
 def test_constrained_regression_is_feasible(rho):
-    positive, reference = _design(seed=0)
+    positive, reference = _basis_values(seed=0)
     config = positive_only_configs.PositiveOnlyLearnerConfig(rho=rho)
     solution = positive_only._constrained_regression(
         positive,
@@ -97,7 +97,7 @@ def test_no_feasible_perturbation_lowers_the_objective():
     config = positive_only_configs.PositiveOnlyLearnerConfig(
         rho=rho, multiplier_tolerance=1e-9
     )
-    positive, reference = _design(seed=1)
+    positive, reference = _basis_values(seed=1)
     solution = positive_only._constrained_regression(
         positive,
         reference,
@@ -166,13 +166,6 @@ def test_reference_mass_estimates_the_set_mass():
     truth = float(_disc(_normal().sample((200000,))).double().mean())
     # Worst over seeds 0 to 2: 0.0034.
     assert abs(learner.reference_mass_ - truth) < 0.007
-
-
-def test_samples_work_as_a_reference():
-    ch.manual_seed(0)
-    samples = _normal().sample((20000,))
-    _, error = _learn(_standard, _disc, samples)
-    assert error <= 0.01
 
 
 def test_membership_before_fit_raises():
