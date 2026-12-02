@@ -55,8 +55,13 @@ def _error(
     ch.manual_seed(0)
     population = truth.sample((20 * samples,))
     positive = population[phi(population)][:samples]
+    unlabeled = (
+        reference
+        if kwargs.get("learner") == "constrained"
+        else reference.sample((samples,))
+    )
     learned = delphi.truncation_set.learn_truncation_set(
-        positive, reference.sample((samples,)), basis, **kwargs
+        positive, unlabeled, basis, **kwargs
     )
     fresh = truth.sample((200000,))
     return float((learned(fresh) != phi(fresh)).double().mean())
@@ -121,6 +126,13 @@ def test_constrained_learner_learns_a_gaussian_truncation_set(reference, toleran
     basis = hermite.Hermite(4, 2, prob=True, norm=True)
     error = _error(_normal(), reference, _disc, basis, 5000, learner="constrained")
     assert error <= tolerance
+
+
+def test_the_constrained_learner_rejects_draws():
+    with pytest.raises(ValueError, match="distribution"):
+        delphi.truncation_set.learn_truncation_set(
+            ch.ones(3, 2), ch.zeros(3, 2), hermite.Hermite(1, 2), learner="constrained"
+        )
 
 
 def test_an_unknown_learner_raises():
