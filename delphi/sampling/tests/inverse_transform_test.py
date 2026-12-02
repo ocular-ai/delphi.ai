@@ -18,14 +18,13 @@ def test_draws_lie_in_the_box_with_its_mass():
     config = inverse_transform_configs.InverseTransformSamplingConfig(
         lower=ch.tensor([-1.0, 0.0]), upper=ch.tensor([1.0, math.inf])
     )
-    samples, mass = inverse_transform.inverse_transform_sample(
-        dist.cdf, dist.icdf, ch.Size([1000, 2]), config
-    )
+    samples, mass = inverse_transform.inverse_transform_sample(dist, 1000, config)
+    assert samples.shape == (1000, 2)
     assert bool((samples[:, 0].abs() <= 1.0).all())
     assert bool((samples[:, 1] >= 0.0).all())
     # P(|z| <= 1) P(z >= 0) under a standard normal.
     assert float(mass) == pytest.approx(0.6827 * 0.5, abs=1e-4)
-    assert float(inverse_transform.box_mass(dist.cdf, config)) == float(mass)
+    assert float(inverse_transform.box_mass(dist, config)) == float(mass)
 
 
 def test_lower_above_upper_is_rejected():

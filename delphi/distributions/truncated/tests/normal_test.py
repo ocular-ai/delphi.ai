@@ -7,7 +7,7 @@ import pytest
 import torch as ch
 
 from delphi.base import errors
-from delphi.distributions.truncated import normal
+from delphi.distributions.truncated import normal, truncated
 
 # Natural parameter of a standard normal: [-1 / (2 variance), loc / variance].
 _STANDARD = ch.tensor([-0.5, 0.0])
@@ -15,25 +15,27 @@ _STANDARD = ch.tensor([-0.5, 0.0])
 
 def _half_normal():
     return normal.Normal(
-        _STANDARD, sampler="inverse_transform", hyperparameters={"lower": 0.0}
+        _STANDARD,
+        sampler=truncated.Sampler.INVERSE_TRANSFORM,
+        hyperparameters={"lower": 0.0},
     )
 
 
 def test_rejection_draws_lie_in_the_set_and_estimate_the_mass():
     ch.manual_seed(0)
-    truncated = normal.Normal(_STANDARD, lambda z: z > 1.0)
-    assert truncated.mass is None
-    samples = truncated.sample((2000,))
+    conditioned = normal.Normal(_STANDARD, lambda z: z > 1.0)
+    assert conditioned.mass is None
+    samples = conditioned.sample((2000,))
     assert bool((samples > 1.0).all())
     # P(z > 1) under a standard normal.
-    assert truncated.mass == pytest.approx(0.1587, abs=0.02)
+    assert conditioned.mass == pytest.approx(0.1587, abs=0.02)
 
 
 def test_inverse_transform_samples_its_box_exactly():
     ch.manual_seed(0)
-    truncated = _half_normal()
-    assert truncated.mass == 0.5
-    samples = truncated.sample((50000,))
+    conditioned = _half_normal()
+    assert conditioned.mass == 0.5
+    samples = conditioned.sample((50000,))
     assert bool((samples >= 0.0).all())
     # The half-normal's mean is sqrt(2 / pi).
     assert float(samples.mean()) == pytest.approx(math.sqrt(2 / math.pi), abs=0.01)
@@ -57,17 +59,17 @@ def test_log_prob_renormalizes_inside_the_set():
 
 def test_log_prob_estimates_an_unknown_mass_first():
     ch.manual_seed(0)
-    truncated = normal.Normal(_STANDARD, lambda z: z > 0.0)
-    truncated.log_prob(ch.tensor([[0.5]]))
-    assert truncated.mass == pytest.approx(0.5, abs=0.02)
+    conditioned = normal.Normal(_STANDARD, lambda z: z > 0.0)
+    conditioned.log_prob(ch.tensor([[0.5]]))
+    assert conditioned.mass == pytest.approx(0.5, abs=0.02)
 
 
 def test_hyperparameters_reach_the_rejection_sampler():
-    truncated = normal.Normal(
+    conditioned = normal.Normal(
         _STANDARD, lambda z: z > 3.0, hyperparameters={"min_acceptance": 1e-2}
     )
     with pytest.raises(errors.SamplingBudgetExceeded):
-        truncated.sample((500,))
+        conditioned.sample((500,))
 
 
 def test_rejection_needs_phi():
@@ -75,6 +77,13 @@ def test_rejection_needs_phi():
         normal.Normal(_STANDARD)
 
 
-def test_an_unsupported_sampler_raises():
-    with pytest.raises(ValueError, match="supports the samplers"):
+def test_an_unknown_sampler_raises():
+    with pytest.raises(ValueError, match="mcmc"):
         normal.Normal(_STANDARD, lambda z: z > 0.0, sampler="mcmc")
+
+
+def test_a_sampler_may_be_named_by_its_value():
+    truncated_normal = normal.Normal(
+        _STANDARD, sampler="inverse_transform", hyperparameters={"lower": 0.0}
+    )
+    assert truncated_normal.sampler is truncated.Sampler.INVERSE_TRANSFORM

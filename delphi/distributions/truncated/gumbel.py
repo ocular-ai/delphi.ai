@@ -7,16 +7,17 @@ from typing import Optional, Union
 import torch as ch
 
 from delphi.distributions.exponential_family import gumbel as exponential_family_gumbel
+from delphi.distributions.truncated import truncated
 from delphi.distributions.truncated.truncated import Truncated
 
 
 class Gumbel(Truncated, exponential_family_gumbel.Gumbel):
     """A Gumbel with known scale in natural parameterization, on a set.
 
-    Supports the ``"rejection"`` and ``"inverse_transform"`` samplers.
+    Supports rejection and inverse transform sampling.
     """
 
-    samplers = ("rejection", "inverse_transform")
+    samplers = (truncated.Sampler.REJECTION, truncated.Sampler.INVERSE_TRANSFORM)
 
     def __init__(
         self,
@@ -24,7 +25,7 @@ class Gumbel(Truncated, exponential_family_gumbel.Gumbel):
         theta: ch.Tensor,
         dims: int,
         phi: Optional[Callable] = None,
-        sampler: str = "rejection",
+        sampler: Union[truncated.Sampler, str] = truncated.Sampler.REJECTION,
         hyperparameters: Optional[dict] = None,
     ):
         """Initialize the truncated Gumbel.
@@ -34,8 +35,8 @@ class Gumbel(Truncated, exponential_family_gumbel.Gumbel):
             theta: Natural parameter ``-exp(loc / scale)``.
             dims: Dimension of a sample.
             phi: Set oracle, returning a boolean mask over a batch; None
-                with ``"inverse_transform"`` makes its box the set.
-            sampler: ``"rejection"`` or ``"inverse_transform"``.
+                with ``Sampler.INVERSE_TRANSFORM`` makes its box the set.
+            sampler: The sampler ``sample`` uses, from ``samplers``.
             hyperparameters: Overrides of the sampler's config.
         """
         super().__init__(

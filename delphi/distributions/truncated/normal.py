@@ -2,27 +2,28 @@
 """A normal distribution conditioned on a set."""
 
 from collections.abc import Callable
-from typing import Optional
+from typing import Optional, Union
 
 import torch as ch
 
 from delphi.distributions.exponential_family import normal as exponential_family_normal
+from delphi.distributions.truncated import truncated
 from delphi.distributions.truncated.truncated import Truncated
 
 
 class Normal(Truncated, exponential_family_normal.Normal):
     """A normal in natural parameterization, conditioned on a set.
 
-    Supports the ``"rejection"`` and ``"inverse_transform"`` samplers.
+    Supports rejection and inverse transform sampling.
     """
 
-    samplers = ("rejection", "inverse_transform")
+    samplers = (truncated.Sampler.REJECTION, truncated.Sampler.INVERSE_TRANSFORM)
 
     def __init__(
         self,
         theta: ch.Tensor,
         phi: Optional[Callable] = None,
-        sampler: str = "rejection",
+        sampler: Union[truncated.Sampler, str] = truncated.Sampler.REJECTION,
         hyperparameters: Optional[dict] = None,
     ):
         """Initialize the truncated normal.
@@ -30,8 +31,8 @@ class Normal(Truncated, exponential_family_normal.Normal):
         Args:
             theta: Natural parameter ``[-1 / (2 variance), loc / variance]``.
             phi: Set oracle, returning a boolean mask over a batch; None
-                with ``"inverse_transform"`` makes its box the set.
-            sampler: ``"rejection"`` or ``"inverse_transform"``.
+                with ``Sampler.INVERSE_TRANSFORM`` makes its box the set.
+            sampler: The sampler ``sample`` uses, from ``samplers``.
             hyperparameters: Overrides of the sampler's config.
         """
         super().__init__(phi, theta, sampler=sampler, hyperparameters=hyperparameters)

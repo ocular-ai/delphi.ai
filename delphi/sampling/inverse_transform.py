@@ -1,35 +1,34 @@
 # Author: pstefanou12@
 """Inverse transform sampling from a distribution restricted to a box."""
 
-from collections.abc import Callable
 from typing import Union
 
 import torch as ch
+import torch.distributions
 
 from delphi.configs.sampling import inverse_transform as inverse_transform_configs
 
 
 def box_mass(
-    cdf: Callable[[ch.Tensor], ch.Tensor],
+    dist: torch.distributions.Distribution,
     config: inverse_transform_configs.InverseTransformSamplingConfig,
 ) -> ch.Tensor:
     """Return the box's mass under a distribution with independent coordinates.
 
     Args:
-        cdf: The distribution's coordinatewise CDF.
+        dist: Distribution with a coordinatewise CDF.
         config: The box.
 
     Returns:
         The mass ``prod(F(upper) - F(lower))``, a scalar.
     """
-    low, high = _cdf_bounds(cdf, config)
+    low, high = _cdf_bounds(dist, config)
     return (high - low).prod()
 
 
 def inverse_transform_sample(
-    cdf: Callable[[ch.Tensor], ch.Tensor],
-    icdf: Callable[[ch.Tensor], ch.Tensor],
-    shape: ch.Size,
+    dist: torch.distributions.Distribution,
+    num_samples: int,
     config: inverse_transform_configs.InverseTransformSamplingConfig,
 ) -> tuple[ch.Tensor, ch.Tensor]:
     """Draw exactly from a box by inverting the CDF on ``[F(lower), F(upper)]``.
@@ -38,32 +37,33 @@ def inverse_transform_sample(
     coordinates must be independent.
 
     Args:
-        cdf: The distribution's coordinatewise CDF.
-        icdf: Its inverse.
-        shape: Shape of the draws, sample dims first.
+        dist: Distribution with a coordinatewise CDF and its inverse.
+        num_samples: Number of samples to return.
         config: The box.
 
     Returns:
-        Tuple of (samples shaped ``shape``, the box's mass).
+        Tuple of (samples shaped ``(num_samples,) + batch_shape +
+        event_shape``, the box's mass).
     """
-    low, high = _cdf_bounds(cdf, config)
+    low, high = _cdf_bounds(dist, config)
+    shape = ch.Size([num_samples]) + dist.batch_shape + dist.event_shape
     uniform = ch.rand(shape, dtype=low.dtype, device=low.device)
     # Families like the Gumbel reject the CDF's endpoints 0 and 1 themselves.
     finfo = ch.finfo(low.dtype)
     level = (low + (high - low) * uniform).clamp(finfo.tiny, 1.0 - finfo.eps)
-    return icdf(level), (high - low).prod()
+    return dist.icdf(level), (high - low).prod()
 
 
 def _cdf_bounds(
-    cdf: Callable[[ch.Tensor], ch.Tensor],
+    dist: torch.distributions.Distribution,
     config: inverse_transform_configs.InverseTransformSamplingConfig,
 ) -> tuple[ch.Tensor, ch.Tensor]:
     """Return the CDF at the box's corners."""
-    return _cdf_at(cdf, config.lower), _cdf_at(cdf, config.upper)
+    return _cdf_at(dist, config.lower), _cdf_at(dist, config.upper)
 
 
 def _cdf_at(
-    cdf: Callable[[ch.Tensor], ch.Tensor], bound: Union[ch.Tensor, float]
+    dist: torch.distributions.Distribution, bound: Union[ch.Tensor, float]
 ) -> ch.Tensor:
     """Return the CDF at a bound, 0 at ``-inf`` and 1 at ``inf``.
 
@@ -72,5 +72,5 @@ def _cdf_at(
     """
     bound = ch.as_tensor(bound, dtype=ch.get_default_dtype())
     finite = ch.isfinite(bound)
-    value = cdf(ch.where(finite, bound, ch.zeros_like(bound)))
+    value = dist.cdf(ch.where(finite, bound, ch.zeros_like(bound)))
     return ch.where(finite, value, (bound > 0).to(value.dtype))

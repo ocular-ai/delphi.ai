@@ -13,7 +13,7 @@ from delphi.sampling import rejection
 def test_returns_at_least_the_samples_asked_for():
     ch.manual_seed(0)
     samples, mass = rejection.rejection_sample(
-        torch.distributions.Normal(0.0, 1.0).sample, lambda z: z > 1.0, 500
+        torch.distributions.Normal(0.0, 1.0), lambda z: z > 1.0, 500
     )
     assert samples.size(0) >= 500
     assert bool((samples > 1.0).all())
@@ -26,7 +26,7 @@ def test_gives_up_on_a_set_with_no_mass():
     # 5.5e7 draws per accepted sample instead of failing.
     with pytest.raises(errors.SamplingBudgetExceeded, match="almost no mass"):
         rejection.rejection_sample(
-            torch.distributions.Poisson(ch.tensor([28.0])).sample,
+            torch.distributions.Poisson(ch.tensor([28.0])),
             lambda z: ((z >= 3) & (z <= 4)).flatten(),
             100,
         )
@@ -37,5 +37,5 @@ def test_min_acceptance_is_configurable():
     config = rejection_configs.RejectionSamplingConfig(min_acceptance=1e-2)
     with pytest.raises(errors.SamplingBudgetExceeded, match="below 0.01"):
         rejection.rejection_sample(
-            torch.distributions.Normal(0.0, 1.0).sample, lambda z: z > 3.0, 500, config
+            torch.distributions.Normal(0.0, 1.0), lambda z: z > 3.0, 500, config
         )
