@@ -11,7 +11,7 @@ import torch.nn
 from delphi.configs.distributions.truncated import (
     inverse_gaussian as inverse_gaussian_configs,
 )
-from delphi.exponential_family import inverse_gaussian
+from delphi.distributions.exponential_family import inverse_gaussian
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 
 

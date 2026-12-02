@@ -4,7 +4,7 @@
 import torch as ch
 import torch.distributions
 
-from delphi.exponential_family import beta
+from delphi.distributions.exponential_family import beta
 from delphi.truncated.distributions import truncated_beta, truncated_chi2
 from delphi.truncated.distributions.tests import helpers
 

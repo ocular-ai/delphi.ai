@@ -10,7 +10,7 @@ import torch.nn
 from delphi.configs.distributions.truncated import (
     gamma_unknown_concentration as gamma_unknown_concentration_configs,
 )
-from delphi.exponential_family import gamma_unknown_concentration
+from delphi.distributions.exponential_family import gamma_unknown_concentration
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 
 

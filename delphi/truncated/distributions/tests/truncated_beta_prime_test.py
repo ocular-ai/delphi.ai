@@ -7,7 +7,7 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
-from delphi.exponential_family import beta_prime
+from delphi.distributions.exponential_family import beta_prime
 import delphi.oracle
 from delphi.truncated.distributions import truncated_beta_prime
 from delphi.truncated.distributions.tests import helpers, truncation_sets

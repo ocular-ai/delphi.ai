@@ -9,7 +9,7 @@ import torch as ch
 import torch.nn
 
 from delphi.configs.distributions.truncated import gumbel as gumbel_configs
-from delphi.exponential_family import gumbel
+from delphi.distributions.exponential_family import gumbel
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 
 
