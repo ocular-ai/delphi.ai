@@ -1,15 +1,27 @@
 # Author: pstefanou12@
 """The base of distributions conditioned on a set."""
 
-from collections.abc import Callable, Sequence
-from typing import Any, Optional
+from collections.abc import Callable, Mapping, Sequence
+import math
+from typing import Any, Optional, Union, cast
 
 import torch as ch
 import torch.distributions
 
+from delphi.configs.sampling import inverse_transform as inverse_transform_configs
 from delphi.configs.sampling import rejection as rejection_configs
-import delphi.oracle
-from delphi.sampling import rejection
+from delphi.sampling import inverse_transform, rejection
+
+SamplerConfig = Union[
+    rejection_configs.RejectionSamplingConfig,
+    inverse_transform_configs.InverseTransformSamplingConfig,
+]
+
+# Each sampler's name and the config its hyperparameters override.
+SAMPLER_CONFIGS: Mapping[str, Callable[..., SamplerConfig]] = {
+    "rejection": rejection_configs.RejectionSamplingConfig,
+    "inverse_transform": inverse_transform_configs.InverseTransformSamplingConfig,
+}
 
 
 class Truncated(torch.distributions.Distribution):
@@ -17,48 +29,79 @@ class Truncated(torch.distributions.Distribution):
 
     A family subclasses Truncated and its untruncated class, in that order,
     so ``Normal(Truncated, exponential_family.normal.Normal)`` is a normal
-    conditioned on phi. ``sample`` is the public API: it picks a technique
-    through ``_technique``, rejection by default, which a family overrides
-    when it can sample a set exactly. The density, CDF and moments of the
-    truncated law need the set's mass, so they raise rather than return the
-    untruncated parent's.
+    conditioned on phi. ``sample`` draws with the sampler named at
+    construction, from those the family lists in ``samplers``:
+
+    - ``"rejection"``: any set; the mass is estimated from acceptance.
+    - ``"inverse_transform"``: an axis-aligned box given by the sampler's
+      config, for families with independent coordinates and a CDF; exact,
+      with an exact mass.
 
     Attributes:
+        samplers: The samplers the family supports.
         phi: Set oracle, returning a boolean mask over a batch of samples.
-        hyperparameters: The rejection sampling limits.
+        sampler: The sampler ``sample`` uses.
+        hyperparameters: The sampler's config.
     """
 
-    has_rsample = False
+    samplers: tuple[str, ...] = ("rejection",)
 
     def __init__(
         self,
-        phi: Callable,
+        phi: Optional[Callable],
         *args: Any,
+        sampler: str = "rejection",
         hyperparameters: Optional[dict] = None,
         **kwargs: Any,
     ):
         """Initialize the truncation, then the family with the rest.
 
         Args:
-            phi: Set oracle, returning a boolean mask over a batch of samples.
+            phi: Set oracle, returning a boolean mask over a batch of
+                samples. May be None with ``"inverse_transform"``, whose box
+                is then the set.
             *args: The family's arguments.
-            hyperparameters: Overrides of ``RejectionSamplingConfig``.
+            sampler: The sampler ``sample`` uses, one of ``samplers``.
+            hyperparameters: Overrides of the sampler's config.
             **kwargs: The family's keyword arguments.
+
+        Raises:
+            ValueError: If the family does not support sampler, or phi is
+                None for a sampler that needs it.
         """
-        self.phi = phi
-        self.hyperparameters = rejection_configs.RejectionSamplingConfig(
+        if sampler not in self.samplers:
+            raise ValueError(
+                f"{type(self).__name__} supports the samplers {self.samplers}; "
+                f"got {sampler!r}."
+            )
+        if phi is None and sampler != "inverse_transform":
+            raise ValueError(f"the {sampler!r} sampler needs phi.")
+        super().__init__(*args, **kwargs)
+        self.sampler = sampler
+        self.hyperparameters: SamplerConfig = SAMPLER_CONFIGS[sampler](
             **(hyperparameters or {})
         )
+        self.phi = phi or self._in_box
         self._mass: Optional[float] = None
-        super().__init__(*args, **kwargs)
+        if isinstance(
+            self.hyperparameters,
+            inverse_transform_configs.InverseTransformSamplingConfig,
+        ):
+            self._mass = float(
+                inverse_transform.box_mass(super().cdf, self.hyperparameters)
+            )
 
     @property
     def mass(self) -> Optional[float]:
-        """``P(x in S)`` under the untruncated family, from the last draw."""
+        """``P(x in S)`` under the untruncated family, or None if unknown.
+
+        Exact for ``"inverse_transform"``; for ``"rejection"``, estimated by
+        the last draw.
+        """
         return self._mass
 
     def sample(self, sample_shape: Sequence[int] = ()) -> ch.Tensor:
-        """Draw samples inside the set.
+        """Draw samples inside the set with the chosen sampler.
 
         Args:
             sample_shape: Leading shape of the draws.
@@ -70,17 +113,15 @@ class Truncated(torch.distributions.Distribution):
             errors.SamplingBudgetExceeded: If rejection sampling finds the
                 set has almost no mass.
         """
-        draws = self._technique()(ch.Size(sample_shape).numel())
+        num_samples = ch.Size(sample_shape).numel()
+        if self.sampler == "inverse_transform":
+            draws = self.inverse_transform_sample(num_samples)
+        else:
+            draws = self.rejection_sample(num_samples)
         return draws.reshape(*sample_shape, *draws.shape[1:])
-
-    def _technique(self) -> Callable[[int], ch.Tensor]:
-        """Return the technique ``sample`` uses for this set."""
-        return self.rejection_sample
 
     def rejection_sample(self, num_samples: int) -> ch.Tensor:
         """Draw from the untruncated family, keeping draws inside the set.
-
-        Works for any set and estimates the mass from the acceptance rate.
 
         Args:
             num_samples: Number of samples to return.
@@ -89,66 +130,70 @@ class Truncated(torch.distributions.Distribution):
             Samples shaped (num_samples, ...).
         """
         samples, mass = rejection.rejection_sample(
-            super().sample, self.phi, num_samples, self.hyperparameters
+            super().sample, self.phi, num_samples, self._rejection_config()
         )
         self._mass = float(mass)
         return samples[:num_samples]
 
-    def inverse_cdf_sample(self, num_samples: int) -> ch.Tensor:
-        """Draw exactly from a box by inverse CDF, and set the exact mass.
-
-        Needs phi to be a ``delphi.oracle.Box`` and a family whose
-        coordinates are independent, with a CDF and its inverse.
+    def inverse_transform_sample(self, num_samples: int) -> ch.Tensor:
+        """Draw exactly from the sampler's box by inverse CDF.
 
         Args:
             num_samples: Number of samples to return.
 
         Returns:
             Samples shaped (num_samples, ...).
-
-        Raises:
-            TypeError: If phi is not a ``delphi.oracle.Box``.
         """
-        if not isinstance(self.phi, delphi.oracle.Box):
-            raise TypeError(
-                f"inverse CDF sampling needs a delphi.oracle.Box; got {self.phi!r}."
-            )
-        low = super().cdf(self.phi.lower)
-        high = super().cdf(self.phi.upper)
-        uniform = ch.rand(
+        samples, mass = inverse_transform.inverse_transform_sample(
+            super().cdf,
+            super().icdf,
             self._extended_shape(ch.Size([num_samples])),
-            dtype=low.dtype,
-            device=low.device,
+            self._box(),
         )
-        self._mass = float((high - low).prod())
-        return super().icdf(low + (high - low) * uniform)
-
-    def rsample(self, sample_shape: Sequence[int] = ()) -> ch.Tensor:
-        """Raise: neither technique is reparameterized."""
-        raise NotImplementedError("a truncated distribution has no rsample.")
+        self._mass = float(mass)
+        return samples
 
     def log_prob(self, value: ch.Tensor) -> ch.Tensor:
-        """Raise: the truncated density needs the set's mass."""
-        raise NotImplementedError("log_prob of a truncated distribution.")
+        """Return the truncated log density: ``log p - log P(S)`` on the set.
 
-    def cdf(self, value: ch.Tensor) -> ch.Tensor:
-        """Raise: the truncated CDF needs the set's mass."""
-        raise NotImplementedError("cdf of a truncated distribution.")
+        Outside the set it is ``-inf``. With ``"rejection"`` and no draw yet,
+        the mass is first estimated from ``mass_samples`` accepted draws.
 
-    def icdf(self, value: ch.Tensor) -> ch.Tensor:
-        """Raise: the truncated inverse CDF needs the set's mass."""
-        raise NotImplementedError("icdf of a truncated distribution.")
+        Args:
+            value: Samples, shaped as the family's ``log_prob`` takes them.
 
-    def entropy(self) -> ch.Tensor:
-        """Raise: the truncated entropy needs the set's mass."""
-        raise NotImplementedError("entropy of a truncated distribution.")
+        Returns:
+            The log density, shaped as the family's.
+        """
+        if self._mass is None:
+            self.rejection_sample(self._rejection_config().mass_samples)
+        log_prob = super().log_prob(value)
+        inside = self.phi(value)
+        # phi masks per sample, and a family's log_prob may sum coordinates.
+        while inside.dim() > log_prob.dim():
+            inside = inside.all(-1)
+        return ch.where(inside, log_prob - math.log(cast(float, self._mass)), -math.inf)
 
-    @property
-    def mean(self) -> ch.Tensor:
-        """Raise: the truncated mean needs the set's mass."""
-        raise NotImplementedError("mean of a truncated distribution.")
+    def _rejection_config(self) -> rejection_configs.RejectionSamplingConfig:
+        """Return the rejection config, the default under another sampler."""
+        if isinstance(self.hyperparameters, rejection_configs.RejectionSamplingConfig):
+            return self.hyperparameters
+        return rejection_configs.RejectionSamplingConfig()
 
-    @property
-    def variance(self) -> ch.Tensor:
-        """Raise: the truncated variance needs the set's mass."""
-        raise NotImplementedError("variance of a truncated distribution.")
+    def _box(self) -> inverse_transform_configs.InverseTransformSamplingConfig:
+        """Return the inverse-transform box."""
+        if not isinstance(
+            self.hyperparameters,
+            inverse_transform_configs.InverseTransformSamplingConfig,
+        ):
+            raise TypeError("inverse transform sampling needs its sampler config.")
+        return self.hyperparameters
+
+    def _in_box(self, x: ch.Tensor) -> ch.Tensor:
+        """Return whether each sample lies in the inverse-transform box."""
+        box = self._box()
+        inside = (x >= ch.as_tensor(box.lower)) & (x <= ch.as_tensor(box.upper))
+        coordinates = len(self.batch_shape) + len(self.event_shape)
+        if coordinates == 0:
+            return inside
+        return inside.flatten(start_dim=inside.dim() - coordinates).all(-1)

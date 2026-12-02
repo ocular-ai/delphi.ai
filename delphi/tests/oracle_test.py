@@ -138,21 +138,3 @@ def test_a_stalled_regression_warns():
     )
     with pytest.warns(UserWarning, match="without converging"):
         learned.fit(points, (points[:, 0] > 0).double())
-
-
-def test_box_admits_its_interior_per_sample():
-    box = delphi.oracle.Box(ch.tensor([0.0, -1.0]), ch.tensor([1.0, 1.0]))
-    x = ch.tensor([[0.5, 0.0], [0.5, 2.0], [-0.1, 0.0]])
-    assert box(x).tolist() == [True, False, False]
-
-
-def test_a_scalar_box_masks_each_sample():
-    box = delphi.oracle.Box(ch.tensor(0.0), ch.tensor(float("inf")))
-    assert box(ch.tensor([-1.0, 0.0, 3.0])).tolist() == [False, True, True]
-
-
-def test_box_rejects_bad_corners():
-    with pytest.raises(ValueError, match="shape"):
-        delphi.oracle.Box(ch.zeros(2), ch.ones(3))
-    with pytest.raises(ValueError, match="exceed"):
-        delphi.oracle.Box(ch.ones(2), ch.zeros(2))

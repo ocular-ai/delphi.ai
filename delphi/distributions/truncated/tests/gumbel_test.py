@@ -6,25 +6,36 @@ import torch as ch
 import torch.distributions
 
 from delphi.distributions.truncated import gumbel
-import delphi.oracle
 
 # Natural parameter -exp(loc / scale) at scale 1: locs 0 and log 2.
 _THETA = ch.tensor([-1.0, -2.0])
 
 
-def test_a_box_is_sampled_exactly_by_inverse_cdf():
+def test_inverse_transform_samples_its_box_exactly():
     ch.manual_seed(0)
-    box = delphi.oracle.Box(ch.tensor([0.0, 0.0]), ch.tensor([1.0, 2.0]))
-    truncated = gumbel.Gumbel(1.0, _THETA, 2, box)
+    lower, upper = ch.tensor([0.0, 0.0]), ch.tensor([1.0, 2.0])
+    truncated = gumbel.Gumbel(
+        1.0,
+        _THETA,
+        2,
+        sampler="inverse_transform",
+        hyperparameters={"lower": lower, "upper": upper},
+    )
     samples = truncated.sample((1000,))
     assert samples.shape == (1000, 2)
-    assert bool(box(samples).all())
+    assert bool(((samples >= lower) & (samples <= upper)).all())
     untruncated = torch.distributions.Gumbel(ch.log(-_THETA), 1.0)
-    mass = untruncated.cdf(box.upper) - untruncated.cdf(box.lower)
-    assert truncated.mass == pytest.approx(float(mass.prod()), rel=1e-5)
+    mass = (untruncated.cdf(upper) - untruncated.cdf(lower)).prod()
+    assert truncated.mass == pytest.approx(float(mass), rel=1e-5)
 
 
-def test_any_other_set_is_sampled_by_rejection():
+def test_an_open_box_has_mass_one():
+    truncated = gumbel.Gumbel(1.0, _THETA, 2, sampler="inverse_transform")
+    assert truncated.mass == 1.0
+    assert truncated.sample((10,)).shape == (10, 2)
+
+
+def test_any_set_is_sampled_by_rejection():
     ch.manual_seed(0)
     truncated = gumbel.Gumbel(1.0, _THETA, 2, lambda z: (z > 0.0).all(-1))
     samples = truncated.sample((500,))
