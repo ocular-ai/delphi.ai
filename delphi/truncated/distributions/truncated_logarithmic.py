@@ -10,7 +10,7 @@ import torch.nn
 from delphi.configs.distributions.truncated import (
     exponential_family as exponential_family_configs,
 )
-from delphi.exponential_family import logarithmic
+from delphi.distributions.exponential_family import logarithmic
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 
 # Halvings of (0, 1) for the MLE, which leave an error below float64's.

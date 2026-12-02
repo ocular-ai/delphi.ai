@@ -14,7 +14,7 @@ from delphi.sampling import rejection
 class Truncated(torch.distributions.Distribution):
     """A distribution conditioned on a set.
 
-    Wraps any torch distribution, including the ``delphi.exponential_family``
+    Wraps any torch distribution, including the ``delphi.distributions.exponential_family``
     ones. ``sample`` is the public API over the sampling techniques; a
     subclass may add one that samples its family exactly. ``log_prob`` is
     not implemented: it needs the mass of the set.

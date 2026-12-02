@@ -7,7 +7,7 @@ import torch.distributions
 
 from delphi.base import errors
 from delphi.distributions import truncated
-from delphi.exponential_family import (
+from delphi.distributions.exponential_family import (
     multivariate_normal_known_covariance,
     normal,
 )

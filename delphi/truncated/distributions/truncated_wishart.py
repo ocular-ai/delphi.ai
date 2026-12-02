@@ -8,7 +8,7 @@ import torch as ch
 import torch.nn
 
 from delphi.configs.distributions.truncated import gamma_unknown_concentration
-from delphi.exponential_family import wishart
+from delphi.distributions.exponential_family import wishart
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 from delphi.utils import helpers
 

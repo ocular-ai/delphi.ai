@@ -11,7 +11,7 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
-from delphi.exponential_family import wishart
+from delphi.distributions.exponential_family import wishart
 import delphi.oracle
 from delphi.truncated.distributions import truncated_wishart
 from delphi.truncated.distributions.tests import helpers, truncation_sets
