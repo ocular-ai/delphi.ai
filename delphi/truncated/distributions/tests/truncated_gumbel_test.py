@@ -22,7 +22,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
-    known: bool = True,
+    known: helpers.Known = True,
     **unknown: Any,
 ) -> None:
     helpers.assert_family_recovers(
@@ -74,7 +74,18 @@ def test_two_dimensions(known):
 
 # Unknown truncation, rho 0.5: over seeds 0,1,2 the estimate's KL measured
 # 0.022 to 0.380 (ema), 0.019 to 0.381 (avg).
-@helpers.known_and_unknown(pytest.mark.long, ci=True)
+@helpers.known_and_unknown(
+    pytest.mark.long,
+    ci=True,
+    constrained_ci=False,
+    constrained_marks=(
+        pytest.mark.xfail(
+            reason=(
+                "constrained learner: the learned set errs on 0.75 of the population"
+            )
+        ),
+    ),
+)
 def test_two_dimensions_random_half_space(known):
     loc, scale = ch.tensor([1.0, -1.0]), ch.tensor([2.0, 0.5])
     calibrated = truncation_sets.calibrate(
