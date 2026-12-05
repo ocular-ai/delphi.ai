@@ -34,7 +34,6 @@ import torch as ch
 from delphi.configs.learning import (
     constrained_regression as constrained_regression_configs,
 )
-from delphi.configs.learning import l1_regression as l1_regression_configs
 from delphi.delphi import DelphiModel
 from delphi.learning import l1_regression
 import delphi.trainer
@@ -91,8 +90,9 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
     def fit(self, positive: ch.Tensor, reference: ch.Tensor) -> "ConstrainedRegression":
         """Solve the constrained regression.
 
-        The rows are solved in the config's dtype, float64, and ``coef_`` is
-        returned in it; the conversion is logged at debug level.
+        The rows are solved in the config's dtype, float64, with the
+        conversion logged at debug level; ``coef_`` is returned in the dtype
+        of positive, as ``L1Regression`` returns it in that of its features.
 
         Args:
             positive: The rows P, shaped (n, k).
@@ -103,13 +103,20 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             self.
 
         Raises:
-            ValueError: If positive and reference differ in columns.
+            ValueError: If either is not a nonempty matrix, or they differ in
+                columns.
         """
+        for name, rows in (("positive", positive), ("reference", reference)):
+            if rows.dim() != 2 or rows.size(0) == 0:
+                raise ValueError(
+                    f"{name} must be shaped (n, k) with n > 0; got {tuple(rows.shape)}."
+                )
         if positive.size(1) != reference.size(1):
             raise ValueError(
                 f"positive has {positive.size(1)} columns and reference "
                 f"{reference.size(1)}."
             )
+        dtype = positive.dtype
         if positive.dtype != self.dtype:
             logger.debug(f"solving in {self.dtype}; the rows are {positive.dtype}.")
         positive, reference = positive.to(self.dtype), reference.to(self.dtype)
@@ -141,6 +148,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         )
         self.procedure = trainer.train_model(None, None)
         self._finish()
+        self.coef_ = cast(ch.Tensor, self.coef_).to(dtype)
         return self
 
     def pre_phase_hook(self) -> None:
@@ -201,7 +209,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         )
         regression = l1_regression.L1Regression(
             hyperparameters=self.hyperparameters.model_dump(
-                include=set(l1_regression_configs.L1RegressionConfig.model_fields)
+                include=set(l1_regression.L1Regression.defaults.model_fields)
             )
         ).fit(self._features, self._targets, weights, self._quantiles)
         coefficients = cast(ch.Tensor, regression.coef_)

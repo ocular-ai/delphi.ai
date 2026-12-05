@@ -84,3 +84,24 @@ def test_l1_fields_reach_each_solve(monkeypatch):
         hyperparameters={"tolerance": 1e-6}
     ).fit(positive, reference)
     assert seen and all(tolerance == 1e-6 for tolerance in seen)
+
+
+@pytest.mark.parametrize(
+    "positive,reference,match",
+    [
+        (ch.ones(0, 2), ch.ones(4, 2), "positive"),
+        (ch.ones(4, 2), ch.ones(4), "reference"),
+    ],
+    ids=["empty", "vector"],
+)
+def test_bad_rows_raise(positive, reference, match):
+    with pytest.raises(ValueError, match=match):
+        constrained_regression.ConstrainedRegression().fit(positive, reference)
+
+
+def test_coefficients_keep_the_rows_dtype():
+    positive, reference = _basis_values(seed=0)
+    regression = constrained_regression.ConstrainedRegression(
+        hyperparameters={"rho": 1e-2}
+    ).fit(positive.float(), reference.float())
+    assert regression.coef_.dtype == ch.float32

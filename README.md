@@ -335,27 +335,27 @@ inside = model.truncation_set_(ch.tensor([[0.5], [2.0]]))
 ### Learning from positive samples
 
 `delphi.pu_learning.iterative_constrained_regression.IterativeConstrainedRegression`
-learns a set from samples
-inside it and reference distributions that can only be sampled, following
-Lee, Mehrotra and Zampetakis (2026), "Smoothed Analysis of Learning from
-Positive Samples". The reference need only be smooth with respect to the
-positives' distribution, and its support may be larger. Each fit solves
+learns a set from samples inside it and reference distributions that can only be
+sampled, following Lee, Mehrotra and Zampetakis (2026), "Smoothed Analysis of
+Learning from Positive Samples". The reference need only be smooth with respect
+to the positives' distribution, and its support may be larger. Each fit solves
 their constrained regression over polynomials of degree at most k,
 
 ```
 min_p  mean_U |p(u)|   s.t.  mean_P min(p(x), 1) >= 1 - rho,
 ```
 
-for positives P and reference draws U, and keeps `{p >= 1 - sqrt(rho)}`,
-which holds at least `1 - sqrt(rho)` of the positives. The program's
-Lagrangian is a weighted quantile regression, at level 1/2 on U and 1 on P,
-which the same interior point solver as the L1 regression solves; a search
-on the multiplier meets the constraint. That program is
-`delphi.learning.constrained_regression.ConstrainedRegression`. The learner runs this in rounds,
-each restricting the positives and the reference to the intersection of the
-sets so far, and returns the intersection. Given several references, at
-least one of them close to the positives' distribution, it learns against
-each, keeps those whose set holds held-out positives, and intersects them.
+for positives P and reference draws U, and keeps `{p >= 1 - sqrt(rho)}`, which
+holds at least `1 - sqrt(rho)` of the positives. The program's Lagrangian is a
+weighted quantile regression, at level 1/2 on U and 1 on P, which the same
+interior point solver as the L1 regression solves; a search on the multiplier
+meets the constraint. That program is
+`delphi.learning.constrained_regression.ConstrainedRegression`. The learner runs
+this in rounds, each restricting the positives and the reference to the
+intersection of the sets so far, and returns the intersection. Given several
+references, at least one of them close to the positives' distribution, it learns
+against each, keeps those whose set holds held-out positives, and intersects
+them.
 
 ```python
 import torch as ch

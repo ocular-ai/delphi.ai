@@ -135,8 +135,9 @@ def test_membership_before_fit_raises():
     [
         (ch.zeros(5), [_uniform(1.0)], "shaped"),
         (ch.zeros(5, 2), [], "empty"),
+        (ch.zeros(1, 2), [_uniform(1.0), _uniform(2.0)], "holdout"),
     ],
-    ids=["shape", "empty_list"],
+    ids=["shape", "empty_list", "no_training_positives"],
 )
 def test_bad_inputs_raise(positive, reference, match):
     learner = iterative_constrained_regression.IterativeConstrainedRegression(

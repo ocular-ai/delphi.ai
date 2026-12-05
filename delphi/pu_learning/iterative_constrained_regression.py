@@ -30,12 +30,7 @@ import warnings
 import torch as ch
 import torch.distributions
 
-from delphi.configs.learning import (
-    constrained_regression as constrained_regression_configs,
-)
-from delphi.configs.pu_learning import (
-    iterative_constrained_regression as iterative_constrained_regression_configs,
-)
+from delphi.configs.pu_learning import iterative_constrained_regression
 from delphi.learning import constrained_regression
 import delphi.oracle
 from delphi.sampling import rejection
@@ -47,13 +42,16 @@ def _fraction(inside: ch.Tensor) -> float:
     return int(inside.sum()) / inside.numel()
 
 
-class IterativeConstrainedRegression(delphi.oracle.Oracle):  # pylint: disable=too-many-instance-attributes
+class IterativeConstrainedRegression(  # pylint: disable=too-many-instance-attributes
+    delphi.oracle.Oracle
+):
     """A set learned from positive samples against reference distributions.
 
     Usage::
 
         reference = torch.distributions.MultivariateNormal(mean, covariance)
-        learner = IterativeConstrainedRegression(hermite.Hermite(4, 2, prob=True, norm=True))
+        basis = hermite.Hermite(4, 2, prob=True, norm=True)
+        learner = IterativeConstrainedRegression(basis)
         learner.fit(positive, [reference])
         inside = learner(points)
 
@@ -86,8 +84,10 @@ class IterativeConstrainedRegression(delphi.oracle.Oracle):  # pylint: disable=t
             hyperparameters: Overrides of ``IterativeConstrainedRegressionConfig``.
         """
         self.polynomial = polynomial
-        self.hyperparameters = iterative_constrained_regression_configs.IterativeConstrainedRegressionConfig(
-            **(hyperparameters or {})
+        self.hyperparameters = (
+            iterative_constrained_regression.IterativeConstrainedRegressionConfig(
+                **(hyperparameters or {})
+            )
         )
         self.hypotheses_: tuple[list[delphi.oracle.PolynomialThreshold], ...] = ()
         self.kept_: tuple[int, ...] = ()
@@ -116,12 +116,14 @@ class IterativeConstrainedRegression(delphi.oracle.Oracle):  # pylint: disable=t
             self.
 
         Raises:
-            ValueError: If positive is not shaped (n, d) with n > 0, or
-                references is empty.
+            ValueError: If positive is not shaped (n, d) with n > 0,
+                references is empty, or several references leave no
+                positives to train on after the holdout.
         """
         if positive.dim() != 2 or positive.size(0) == 0:
             raise ValueError(
-                f"positive must be shaped (n, d) with n > 0; got {tuple(positive.shape)}."
+                "positive must be shaped (n, d) with n > 0; got "
+                f"{tuple(positive.shape)}."
             )
         if not references:
             raise ValueError("references is empty.")
@@ -132,6 +134,11 @@ class IterativeConstrainedRegression(delphi.oracle.Oracle):  # pylint: disable=t
                 1, int(self.hyperparameters.holdout_fraction * positive.size(0))
             )
             holdout, train = positive[order[:split]], positive[order[split:]]
+            if train.size(0) == 0:
+                raise ValueError(
+                    f"{positive.size(0)} positive(s) leave none to train on "
+                    "after the holdout."
+                )
         self.hypotheses_ = tuple(
             self._rounds(train, reference) for reference in references
         )
@@ -207,7 +214,7 @@ class IterativeConstrainedRegression(delphi.oracle.Oracle):  # pylint: disable=t
             constrained_regression.ConstrainedRegression(
                 hyperparameters=self.hyperparameters.model_dump(
                     include=set(
-                        constrained_regression_configs.ConstrainedRegressionConfig.model_fields
+                        constrained_regression.ConstrainedRegression.defaults.model_fields
                     )
                 )
             )
