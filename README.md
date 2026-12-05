@@ -335,7 +335,7 @@ inside = model.truncation_set_(ch.tensor([[0.5], [2.0]]))
 ### Learning from positive samples
 
 `delphi.pu_learning.positive_only.PositiveOnlyLearner` learns a set from samples
-inside it and a reference distribution that can only be sampled, following
+inside it and reference distributions that can only be sampled, following
 Lee, Mehrotra and Zampetakis (2026), "Smoothed Analysis of Learning from
 Positive Samples". The reference need only be smooth with respect to the
 positives' distribution, and its support may be larger. Each fit solves
@@ -349,9 +349,10 @@ for positives P and reference draws U, and keeps `{p >= 1 - sqrt(rho)}`,
 which holds at least `1 - sqrt(rho)` of the positives. The program's
 Lagrangian is a weighted quantile regression, at level 1/2 on U and 1 on P,
 which the same interior point solver as the L1 regression solves; a search
-on the multiplier meets the constraint. The learner runs this in rounds,
+on the multiplier meets the constraint. That program is
+`delphi.learning.constrained_regression.ConstrainedRegression`. The learner runs this in rounds,
 each restricting the positives and the reference to the intersection of the
-sets so far, and returns the intersection. Given a list of references, at
+sets so far, and returns the intersection. Given several references, at
 least one of them close to the positives' distribution, it learns against
 each, keeps those whose set holds held-out positives, and intersects them.
 
@@ -375,7 +376,7 @@ reference = torch.distributions.MultivariateNormal(
 )
 learner = positive_only.PositiveOnlyLearner(
     hermite.Hermite(4, 2, prob=True, norm=True)
-).fit(positive, reference)
+).fit(positive, [reference])
 
 inside = learner(ch.tensor([[0.5, 0.0], [2.0, 2.0]]))
 # The learned set's mass under the reference, from fresh draws.
