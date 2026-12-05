@@ -34,6 +34,7 @@ import torch as ch
 from delphi.configs.learning import (
     constrained_regression as constrained_regression_configs,
 )
+from delphi.configs.learning import l1_regression as l1_regression_configs
 from delphi.delphi import DelphiModel
 from delphi.learning import l1_regression
 import delphi.trainer
@@ -131,7 +132,13 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             [self._features.new_full((m,), 0.5), self._features.new_ones(n)]
         )
         self._num_reference = m
-        trainer = delphi.trainer.Trainer(self, self.hyperparameters)
+        # The config's iterations cap each L1 solve's Newton steps.
+        trainer = delphi.trainer.Trainer(
+            self,
+            self.hyperparameters.model_copy(
+                update={"iterations": self.hyperparameters.max_solves}
+            ),
+        )
         self.procedure = trainer.train_model(None, None)
         self._finish()
         return self
@@ -159,7 +166,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         multiplier = (high.mass - low.mass) / (low.shortfall - high.shortfall)
         meeting = low.mass + multiplier * low.shortfall
         fit = self._solve(multiplier)
-        slack = self.hyperparameters.tolerance * (1.0 + abs(meeting))
+        slack = self.hyperparameters.multiplier_tolerance * (1.0 + abs(meeting))
         if fit.mass + multiplier * fit.shortfall >= meeting - slack:
             self._met = True
         elif fit.shortfall > self.hyperparameters.rho:
@@ -193,7 +200,9 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             ]
         )
         regression = l1_regression.L1Regression(
-            hyperparameters=self.hyperparameters.l1.model_dump()
+            hyperparameters=self.hyperparameters.model_dump(
+                include=set(l1_regression_configs.L1RegressionConfig.model_fields)
+            )
         ).fit(self._features, self._targets, weights, self._quantiles)
         coefficients = cast(ch.Tensor, regression.coef_)
         values = self._features @ coefficients

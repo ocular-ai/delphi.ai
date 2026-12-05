@@ -30,7 +30,12 @@ import warnings
 import torch as ch
 import torch.distributions
 
-from delphi.configs.pu_learning import positive_only as positive_only_configs
+from delphi.configs.learning import (
+    constrained_regression as constrained_regression_configs,
+)
+from delphi.configs.pu_learning import (
+    iterative_constrained_regression as iterative_constrained_regression_configs,
+)
 from delphi.learning import constrained_regression
 import delphi.oracle
 from delphi.sampling import rejection
@@ -42,13 +47,13 @@ def _fraction(inside: ch.Tensor) -> float:
     return int(inside.sum()) / inside.numel()
 
 
-class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-instance-attributes
+class IterativeConstrainedRegression(delphi.oracle.Oracle):  # pylint: disable=too-many-instance-attributes
     """A set learned from positive samples against reference distributions.
 
     Usage::
 
         reference = torch.distributions.MultivariateNormal(mean, covariance)
-        learner = PositiveOnlyLearner(hermite.Hermite(4, 2, prob=True, norm=True))
+        learner = IterativeConstrainedRegression(hermite.Hermite(4, 2, prob=True, norm=True))
         learner.fit(positive, [reference])
         inside = learner(points)
 
@@ -57,7 +62,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
 
     Attributes:
         polynomial: The basis; each fitted set holds its own copy.
-        hyperparameters: The ``PositiveOnlyLearnerConfig``.
+        hyperparameters: The ``IterativeConstrainedRegressionConfig``.
         hypotheses_: For each reference, the set of each of its rounds.
         kept_: The indices of the references whose sets are intersected.
         rounds_: The rounds run against each reference.
@@ -78,10 +83,10 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         Args:
             polynomial: The basis to fit over, in the samples' coordinates;
                 its span must hold the constants.
-            hyperparameters: Overrides of ``PositiveOnlyLearnerConfig``.
+            hyperparameters: Overrides of ``IterativeConstrainedRegressionConfig``.
         """
         self.polynomial = polynomial
-        self.hyperparameters = positive_only_configs.PositiveOnlyLearnerConfig(
+        self.hyperparameters = iterative_constrained_regression_configs.IterativeConstrainedRegressionConfig(
             **(hyperparameters or {})
         )
         self.hypotheses_: tuple[list[delphi.oracle.PolynomialThreshold], ...] = ()
@@ -95,7 +100,7 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         self,
         positive: ch.Tensor,
         references: Sequence[torch.distributions.Distribution],
-    ) -> "PositiveOnlyLearner":
+    ) -> "IterativeConstrainedRegression":
         """Learn the set from positives against one or more references.
 
         With one reference, the set is its rounds' intersection. With
@@ -200,12 +205,16 @@ class PositiveOnlyLearner(delphi.oracle.Oracle):  # pylint: disable=too-many-ins
         basis = hypothesis.polynomial
         basis.coefficients = (
             constrained_regression.ConstrainedRegression(
-                hyperparameters=self.hyperparameters.regression.model_dump()
+                hyperparameters=self.hyperparameters.model_dump(
+                    include=set(
+                        constrained_regression_configs.ConstrainedRegressionConfig.model_fields
+                    )
+                )
             )
             .fit(basis.basis(positive), basis.basis(reference))
             .coef_
         )
-        hypothesis.threshold = 1.0 - math.sqrt(self.hyperparameters.regression.rho)
+        hypothesis.threshold = 1.0 - math.sqrt(self.hyperparameters.rho)
         return hypothesis
 
     def _keep(

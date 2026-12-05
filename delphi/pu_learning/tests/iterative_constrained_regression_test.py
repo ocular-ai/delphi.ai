@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""Tests for learning a set from positive samples."""
+"""Tests for Iterative-Constrained-Regression."""
 
 # pylint: disable=protected-access
 
@@ -10,7 +10,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
-from delphi.pu_learning import positive_only
+from delphi.pu_learning import iterative_constrained_regression
 from delphi.torchnomials import hermite
 
 
@@ -53,12 +53,12 @@ def _learn(
     degree: int = 4,
     seed: int = 0,
     hyperparameters=None,
-) -> tuple[positive_only.PositiveOnlyLearner, float]:
+) -> tuple[iterative_constrained_regression.IterativeConstrainedRegression, float]:
     """Learn the set from 5000 positives; return it and its error under truth."""
     ch.manual_seed(seed)
     population = truth(100000)
     positive = population[phi(population)][:5000]
-    learner = positive_only.PositiveOnlyLearner(
+    learner = iterative_constrained_regression.IterativeConstrainedRegression(
         hermite.Hermite(degree, 2, prob=True, norm=True),
         hyperparameters=hyperparameters,
     ).fit(positive, references)
@@ -68,9 +68,7 @@ def _learn(
 
 def test_learned_set_keeps_the_positives():
     rho = 1e-4
-    learner, _ = _learn(
-        _standard, _disc, [_normal()], hyperparameters={"regression": {"rho": rho}}
-    )
+    learner, _ = _learn(_standard, _disc, [_normal()], hyperparameters={"rho": rho})
     assert learner.coverage_ >= 1.0 - learner.rounds_[0] * math.sqrt(rho)
 
 
@@ -98,7 +96,7 @@ def test_rounds_carve_a_reference_with_larger_support():
         _in_box,
         _half_plane,
         [_uniform(2.0)],
-        hyperparameters={"regression": {"rho": 1e-3}},
+        hyperparameters={"rho": 1e-3},
     )
     fresh = _in_box(200000)
     first_error = float(
@@ -125,7 +123,9 @@ def test_reference_mass_estimates_the_set_mass():
 
 
 def test_membership_before_fit_raises():
-    learner = positive_only.PositiveOnlyLearner(hermite.Hermite(2, 2))
+    learner = iterative_constrained_regression.IterativeConstrainedRegression(
+        hermite.Hermite(2, 2)
+    )
     with pytest.raises(RuntimeError, match="fit"):
         learner(ch.zeros(3, 2))
 
@@ -139,6 +139,8 @@ def test_membership_before_fit_raises():
     ids=["shape", "empty_list"],
 )
 def test_bad_inputs_raise(positive, reference, match):
-    learner = positive_only.PositiveOnlyLearner(hermite.Hermite(2, 2))
+    learner = iterative_constrained_regression.IterativeConstrainedRegression(
+        hermite.Hermite(2, 2)
+    )
     with pytest.raises(ValueError, match=match):
         learner.fit(positive, reference)

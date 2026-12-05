@@ -41,7 +41,7 @@ def test_no_feasible_perturbation_lowers_the_objective():
     rho = 1e-2
     positive, reference = _basis_values(seed=1)
     regression = constrained_regression.ConstrainedRegression(
-        hyperparameters={"rho": rho, "tolerance": 1e-9}
+        hyperparameters={"rho": rho, "multiplier_tolerance": 1e-9}
     ).fit(positive, reference)
     solution = regression.coef_
     best = float((reference @ solution).abs().mean())
@@ -70,7 +70,7 @@ def test_column_mismatch_raises():
         regression.fit(ch.ones(4, 3), ch.ones(4, 2))
 
 
-def test_l1_config_reaches_each_solve(monkeypatch):
+def test_l1_fields_reach_each_solve(monkeypatch):
     seen = []
     fit = l1_regression.L1Regression.fit
 
@@ -81,6 +81,6 @@ def test_l1_config_reaches_each_solve(monkeypatch):
     monkeypatch.setattr(l1_regression.L1Regression, "fit", recording_fit)
     positive, reference = _basis_values(seed=0)
     constrained_regression.ConstrainedRegression(
-        hyperparameters={"l1": {"tolerance": 1e-6}}
+        hyperparameters={"tolerance": 1e-6}
     ).fit(positive, reference)
     assert seen and all(tolerance == 1e-6 for tolerance in seen)

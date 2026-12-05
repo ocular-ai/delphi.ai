@@ -334,7 +334,8 @@ inside = model.truncation_set_(ch.tensor([[0.5], [2.0]]))
 
 ### Learning from positive samples
 
-`delphi.pu_learning.positive_only.PositiveOnlyLearner` learns a set from samples
+`delphi.pu_learning.iterative_constrained_regression.IterativeConstrainedRegression`
+learns a set from samples
 inside it and reference distributions that can only be sampled, following
 Lee, Mehrotra and Zampetakis (2026), "Smoothed Analysis of Learning from
 Positive Samples". The reference need only be smooth with respect to the
@@ -360,7 +361,7 @@ each, keeps those whose set holds held-out positives, and intersects them.
 import torch as ch
 import torch.distributions
 
-from delphi.pu_learning import positive_only
+from delphi.pu_learning import iterative_constrained_regression
 from delphi.torchnomials import hermite
 
 ch.manual_seed(0)
@@ -374,7 +375,7 @@ positive = population[(population - ch.tensor([0.5, 0.0])).norm(dim=1) <= 1.0]
 reference = torch.distributions.MultivariateNormal(
     ch.full((2,), 0.2), 1.3 * ch.eye(2)
 )
-learner = positive_only.PositiveOnlyLearner(
+learner = iterative_constrained_regression.IterativeConstrainedRegression(
     hermite.Hermite(4, 2, prob=True, norm=True)
 ).fit(positive, [reference])
 

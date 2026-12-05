@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""Configuration for learning a set from positive samples."""
+"""Configuration for Iterative-Constrained-Regression."""
 
 from typing import Optional
 
@@ -8,8 +8,13 @@ import pydantic
 from delphi.configs.learning import constrained_regression
 
 
-class PositiveOnlyLearnerConfig(pydantic.BaseModel):
-    """Configuration for ``PositiveOnlyLearner``.
+class IterativeConstrainedRegressionConfig(
+    constrained_regression.ConstrainedRegressionConfig
+):
+    """Configuration for ``IterativeConstrainedRegression``.
+
+    The inherited fields configure each round's ``ConstrainedRegression``;
+    the learned set keeps at least ``1 - sqrt(rho)`` of the positives.
 
     The defaults were measured on a Gaussian disc and half plane, 5000
     positives at degree 4, rather than set from the paper's worst-case
@@ -17,13 +22,9 @@ class PositiveOnlyLearnerConfig(pydantic.BaseModel):
     1e-4, 0.23% to 0.47% at 1e-3, and 0.9% to 1.8% at 1e-2, which cuts holes
     where the reference is dense. A second round always helped; a third
     changed nothing there but helped where the reference's support exceeds
-    the truth's. Three
-    repetitions matched one at three times the cost.
+    the truth's. Three repetitions matched one at three times the cost.
 
     Attributes:
-        regression: The Constrained Regression each fit solves; its ``rho``
-            is the tolerance, and the learned set keeps at least
-            ``1 - sqrt(rho)`` of the positives.
         rounds: Most rounds, each refitting inside the
             intersection so far.
         gamma: Rounds stop once the intersection holds at most this
@@ -40,11 +41,6 @@ class PositiveOnlyLearnerConfig(pydantic.BaseModel):
             may miss of the held-out positives and still be intersected.
     """
 
-    model_config = pydantic.ConfigDict(extra="forbid")
-
-    regression: constrained_regression.ConstrainedRegressionConfig = (
-        constrained_regression.ConstrainedRegressionConfig()
-    )
     rounds: int = pydantic.Field(default=3, ge=1)
     gamma: float = pydantic.Field(default=0.01, gt=0.0, lt=1.0)
     repetitions: int = pydantic.Field(default=1, ge=1)
