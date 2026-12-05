@@ -334,7 +334,7 @@ inside = model.truncation_set_(ch.tensor([[0.5], [2.0]]))
 
 ### Learning from positive samples
 
-`delphi.pu_learning.iterative_constrained_regression.IterativeConstrainedRegression`
+`delphi.pu_learning.iterative_constrained_regression.ConstrainedRegressionSet`
 learns a set from samples inside it and reference distributions that can only be
 sampled, following Lee, Mehrotra and Zampetakis (2026), "Smoothed Analysis of
 Learning from Positive Samples". The reference need only be smooth with respect
@@ -375,7 +375,7 @@ positive = population[(population - ch.tensor([0.5, 0.0])).norm(dim=1) <= 1.0]
 reference = torch.distributions.MultivariateNormal(
     ch.full((2,), 0.2), 1.3 * ch.eye(2)
 )
-learner = iterative_constrained_regression.IterativeConstrainedRegression(
+learner = iterative_constrained_regression.ConstrainedRegressionSet(
     hermite.Hermite(4, 2, prob=True, norm=True)
 ).fit(positive, [reference])
 

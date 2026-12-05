@@ -8,10 +8,10 @@ import pydantic
 from delphi.configs.learning import constrained_regression
 
 
-class IterativeConstrainedRegressionConfig(
+class ConstrainedRegressionSetConfig(
     constrained_regression.ConstrainedRegressionConfig
 ):
-    """Configuration for ``IterativeConstrainedRegression``.
+    """Configuration for ``ConstrainedRegressionSet``.
 
     The inherited fields configure each round's ``ConstrainedRegression``;
     the learned set keeps at least ``1 - sqrt(rho)`` of the positives.

@@ -42,25 +42,24 @@ def _fraction(inside: ch.Tensor) -> float:
     return int(inside.sum()) / inside.numel()
 
 
-class IterativeConstrainedRegression(  # pylint: disable=too-many-instance-attributes
+class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
     delphi.oracle.Oracle
 ):
-    """A set learned from positive samples against reference distributions.
+    """A set fit by Iterative-Constrained-Regression to positive samples.
 
     Usage::
 
         reference = torch.distributions.MultivariateNormal(mean, covariance)
         basis = hermite.Hermite(4, 2, prob=True, norm=True)
-        learner = IterativeConstrainedRegression(basis)
-        learner.fit(positive, [reference])
-        inside = learner(points)
+        phi = ConstrainedRegressionSet(basis).fit(positive, [reference])
+        inside = phi(points)
 
     The sets are evaluated in the samples' dtype; each Constrained Regression
     solves in its config's, float64.
 
     Attributes:
         polynomial: The basis; each fitted set holds its own copy.
-        hyperparameters: The ``IterativeConstrainedRegressionConfig``.
+        hyperparameters: The ``ConstrainedRegressionSetConfig``.
         hypotheses_: For each reference, the set of each of its rounds.
         kept_: The indices of the references whose sets are intersected.
         rounds_: The rounds run against each reference.
@@ -81,11 +80,11 @@ class IterativeConstrainedRegression(  # pylint: disable=too-many-instance-attri
         Args:
             polynomial: The basis to fit over, in the samples' coordinates;
                 its span must hold the constants.
-            hyperparameters: Overrides of ``IterativeConstrainedRegressionConfig``.
+            hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``.
         """
         self.polynomial = polynomial
         self.hyperparameters = (
-            iterative_constrained_regression.IterativeConstrainedRegressionConfig(
+            iterative_constrained_regression.ConstrainedRegressionSetConfig(
                 **(hyperparameters or {})
             )
         )
@@ -100,7 +99,7 @@ class IterativeConstrainedRegression(  # pylint: disable=too-many-instance-attri
         self,
         positive: ch.Tensor,
         references: Sequence[torch.distributions.Distribution],
-    ) -> "IterativeConstrainedRegression":
+    ) -> "ConstrainedRegressionSet":
         """Learn the set from positives against one or more references.
 
         With one reference, the set is its rounds' intersection. With

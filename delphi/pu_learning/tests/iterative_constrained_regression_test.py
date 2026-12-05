@@ -53,12 +53,12 @@ def _learn(
     degree: int = 4,
     seed: int = 0,
     hyperparameters=None,
-) -> tuple[iterative_constrained_regression.IterativeConstrainedRegression, float]:
+) -> tuple[iterative_constrained_regression.ConstrainedRegressionSet, float]:
     """Learn the set from 5000 positives; return it and its error under truth."""
     ch.manual_seed(seed)
     population = truth(100000)
     positive = population[phi(population)][:5000]
-    learner = iterative_constrained_regression.IterativeConstrainedRegression(
+    learner = iterative_constrained_regression.ConstrainedRegressionSet(
         hermite.Hermite(degree, 2, prob=True, norm=True),
         hyperparameters=hyperparameters,
     ).fit(positive, references)
@@ -123,7 +123,7 @@ def test_reference_mass_estimates_the_set_mass():
 
 
 def test_membership_before_fit_raises():
-    learner = iterative_constrained_regression.IterativeConstrainedRegression(
+    learner = iterative_constrained_regression.ConstrainedRegressionSet(
         hermite.Hermite(2, 2)
     )
     with pytest.raises(RuntimeError, match="fit"):
@@ -140,7 +140,7 @@ def test_membership_before_fit_raises():
     ids=["shape", "empty_list", "no_training_positives"],
 )
 def test_bad_inputs_raise(positive, reference, match):
-    learner = iterative_constrained_regression.IterativeConstrainedRegression(
+    learner = iterative_constrained_regression.ConstrainedRegressionSet(
         hermite.Hermite(2, 2)
     )
     with pytest.raises(ValueError, match=match):
