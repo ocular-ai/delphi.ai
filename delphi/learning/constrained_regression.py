@@ -192,9 +192,9 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
                 self._features.new_full((n,), multiplier / (2 * n)),
             ]
         )
-        regression = l1_regression.L1Regression().fit(
-            self._features, self._targets, weights, self._quantiles
-        )
+        regression = l1_regression.L1Regression(
+            hyperparameters=self.hyperparameters.l1.model_dump()
+        ).fit(self._features, self._targets, weights, self._quantiles)
         coefficients = cast(ch.Tensor, regression.coef_)
         values = self._features @ coefficients
         return _Fit(

@@ -7,7 +7,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
-from delphi.learning import constrained_regression
+from delphi.learning import constrained_regression, l1_regression
 from delphi.torchnomials import hermite
 
 
@@ -68,3 +68,19 @@ def test_column_mismatch_raises():
     regression = constrained_regression.ConstrainedRegression()
     with pytest.raises(ValueError, match="columns"):
         regression.fit(ch.ones(4, 3), ch.ones(4, 2))
+
+
+def test_l1_config_reaches_each_solve(monkeypatch):
+    seen = []
+    fit = l1_regression.L1Regression.fit
+
+    def recording_fit(self, *args):
+        seen.append(self.hyperparameters.tolerance)
+        return fit(self, *args)
+
+    monkeypatch.setattr(l1_regression.L1Regression, "fit", recording_fit)
+    positive, reference = _basis_values(seed=0)
+    constrained_regression.ConstrainedRegression(
+        hyperparameters={"l1": {"tolerance": 1e-6}}
+    ).fit(positive, reference)
+    assert seen and all(tolerance == 1e-6 for tolerance in seen)
