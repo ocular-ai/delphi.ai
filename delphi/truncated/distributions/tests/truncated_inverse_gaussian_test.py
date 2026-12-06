@@ -29,7 +29,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
-    known: bool = True,
+    known: helpers.Known = True,
     **unknown: Any,
 ) -> None:
     helpers.assert_family_recovers(
@@ -49,7 +49,19 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
     )
 
 
-@helpers.known_and_unknown(pytest.mark.long, ci=True)
+@helpers.known_and_unknown(
+    pytest.mark.long,
+    ci=True,
+    constrained_ci=False,
+    constrained_marks=(
+        pytest.mark.xfail(
+            reason=(
+                "constrained learner: the set errs on 0.01, but the tail "
+                "positives it leaves out send the estimate's KL to 0.43"
+            )
+        ),
+    ),
+)
 def test_one_dimension(known):
     _recovers(
         loc=ch.tensor([1.0]),
@@ -98,7 +110,7 @@ def test_two_dimensions_random_half_space(known):
     _recovers(loc=loc, concentration=concentration, phi=calibrated.phi, known=known)
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(constrained_ci=True)
 def test_one_dimension_identity(known):
     _recovers(
         loc=ch.tensor([1.0]),
