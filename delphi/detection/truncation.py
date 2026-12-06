@@ -14,31 +14,31 @@ only when nothing was truncated, so it is the test.
 The test reads ``Q(T')`` off fresh draws from the reference given, so it is
 exact for Q itself; for an approximate reference, its mass of T' stands in
 for Q's and must lie within about ``beta / 4`` of it.
+
+Usage::
+
+    detector = TruncationDetector(basis, beta=0.2)
+    detector.fit(sample, reference)
+    detector.truncated_
 """
 
-from typing import Optional, cast
+from typing import Optional
 
 import torch as ch
 import torch.distributions
 
 import delphi.oracle
-from delphi.pu_learning import positive_only
+from delphi.pu_learning import constrained_regression_set
 import delphi.torchnomials.polynomial
 
 
 class TruncationDetector:
     """Tests whether a sample from a distribution was truncated.
 
-    Usage::
-
-        detector = TruncationDetector(basis, beta=0.2)
-        detector.fit(sample, reference)
-        detector.truncated_
-
     Attributes:
         polynomial: The basis to learn the support over.
         beta: The least mass a truncation removes from Q, in (0, 1).
-        hyperparameters: Overrides of ``PositiveOnlyLearnerConfig``.
+        hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``.
         truncated_: Whether the sample was judged truncated.
         truncation_set_: The learned support of the sample, T'.
         reference_mass_: ``Q(T')``, estimated on fresh draws from the
@@ -57,7 +57,7 @@ class TruncationDetector:
         Args:
             polynomial: The basis to learn the support over.
             beta: The least mass a truncation removes from Q, in (0, 1).
-            hyperparameters: Overrides of ``PositiveOnlyLearnerConfig``.
+            hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``.
 
         Raises:
             ValueError: If beta lies outside (0, 1).
@@ -83,11 +83,11 @@ class TruncationDetector:
         Returns:
             self.
         """
-        learner = positive_only.PositiveOnlyLearner(
+        learned = constrained_regression_set.ConstrainedRegressionSet(
             self.polynomial, hyperparameters=self.hyperparameters
-        ).fit(sample, reference)
-        mass = cast(float, learner.reference_mass_)
-        self.truncation_set_ = learner
+        ).fit(sample, [reference])
+        mass = learned.reference_mass_[0]
+        self.truncation_set_ = learned
         self.reference_mass_ = mass
         self.truncated_ = mass <= 1.0 - self.beta / 2
         return self
