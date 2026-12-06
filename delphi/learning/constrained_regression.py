@@ -23,6 +23,11 @@ infeasible and feasible fits both minimize the same Lagrangian, on whose
 minimizers the objective and shortfall are affine, so the convex
 combination of the two meeting the constraint is optimal. The shortfall's
 convexity keeps that combination feasible regardless.
+
+Usage::
+
+    regression = ConstrainedRegression(hyperparameters={"rho": 1e-3})
+    regression.fit(positive, reference).coef_
 """
 
 import logging
@@ -53,11 +58,6 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
     DelphiModel[constrained_regression_configs.ConstrainedRegressionConfig]
 ):
     """L1 regression on U, constrained to fit P from above within rho.
-
-    Usage::
-
-        regression = ConstrainedRegression(hyperparameters={"rho": 1e-3})
-        regression.fit(positive, reference).coef_
 
     Attributes:
         coef_: The minimizer c, shaped (k,), set by fit.

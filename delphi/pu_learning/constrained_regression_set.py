@@ -19,6 +19,13 @@ in one round (their Figure 2). Given several references, one of them close
 to ``D*``, their algorithm for learning from positive samples and a list of
 unlabeled distributions learns against each, keeps those whose set holds a
 held-out share of P, and intersects them.
+
+Usage::
+
+    reference = torch.distributions.MultivariateNormal(mean, covariance)
+    basis = hermite.Hermite(4, 2, prob=True, norm=True)
+    phi = ConstrainedRegressionSet(basis).fit(positive, [reference])
+    inside = phi(points)
 """
 
 from collections.abc import Sequence
@@ -30,7 +37,7 @@ import warnings
 import torch as ch
 import torch.distributions
 
-from delphi.configs.pu_learning import iterative_constrained_regression
+from delphi.configs.pu_learning import constrained_regression_set
 from delphi.learning import constrained_regression
 import delphi.oracle
 from delphi.sampling import rejection
@@ -46,13 +53,6 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
     delphi.oracle.Oracle
 ):
     """A set fit by Iterative-Constrained-Regression to positive samples.
-
-    Usage::
-
-        reference = torch.distributions.MultivariateNormal(mean, covariance)
-        basis = hermite.Hermite(4, 2, prob=True, norm=True)
-        phi = ConstrainedRegressionSet(basis).fit(positive, [reference])
-        inside = phi(points)
 
     The sets are evaluated in the samples' dtype; each Constrained Regression
     solves in its config's, float64.
@@ -84,7 +84,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         """
         self.polynomial = polynomial
         self.hyperparameters = (
-            iterative_constrained_regression.ConstrainedRegressionSetConfig(
+            constrained_regression_set.ConstrainedRegressionSetConfig(
                 **(hyperparameters or {})
             )
         )

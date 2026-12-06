@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""Tests for Iterative-Constrained-Regression."""
+"""Tests for ConstrainedRegressionSet."""
 
 # pylint: disable=protected-access
 
@@ -10,7 +10,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
-from delphi.pu_learning import iterative_constrained_regression
+from delphi.pu_learning import constrained_regression_set
 from delphi.torchnomials import hermite
 
 
@@ -53,12 +53,12 @@ def _learn(
     degree: int = 4,
     seed: int = 0,
     hyperparameters=None,
-) -> tuple[iterative_constrained_regression.ConstrainedRegressionSet, float]:
+) -> tuple[constrained_regression_set.ConstrainedRegressionSet, float]:
     """Learn the set from 5000 positives; return it and its error under truth."""
     ch.manual_seed(seed)
     population = truth(100000)
     positive = population[phi(population)][:5000]
-    learner = iterative_constrained_regression.ConstrainedRegressionSet(
+    learner = constrained_regression_set.ConstrainedRegressionSet(
         hermite.Hermite(degree, 2, prob=True, norm=True),
         hyperparameters=hyperparameters,
     ).fit(positive, references)
@@ -123,9 +123,7 @@ def test_reference_mass_estimates_the_set_mass():
 
 
 def test_membership_before_fit_raises():
-    learner = iterative_constrained_regression.ConstrainedRegressionSet(
-        hermite.Hermite(2, 2)
-    )
+    learner = constrained_regression_set.ConstrainedRegressionSet(hermite.Hermite(2, 2))
     with pytest.raises(RuntimeError, match="fit"):
         learner(ch.zeros(3, 2))
 
@@ -140,8 +138,6 @@ def test_membership_before_fit_raises():
     ids=["shape", "empty_list", "no_training_positives"],
 )
 def test_bad_inputs_raise(positive, reference, match):
-    learner = iterative_constrained_regression.ConstrainedRegressionSet(
-        hermite.Hermite(2, 2)
-    )
+    learner = constrained_regression_set.ConstrainedRegressionSet(hermite.Hermite(2, 2))
     with pytest.raises(ValueError, match=match):
         learner.fit(positive, reference)

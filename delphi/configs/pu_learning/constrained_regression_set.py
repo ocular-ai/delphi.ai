@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""Configuration for Iterative-Constrained-Regression."""
+"""Configuration for ``ConstrainedRegressionSet``."""
 
 from typing import Optional
 
