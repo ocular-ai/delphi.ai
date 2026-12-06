@@ -46,6 +46,9 @@ class TruncatedExponentialFamilyDistributionNLL(  # pylint: disable=abstract-met
         D = dist(theta, dims)  # pylint: disable=invalid-name
         log_prob = D.log_prob(S)
 
+        # TODO: #81 - With a truncated family's other samplers, estimate only
+        # the survival mass here and draw the gradient's samples with the
+        # family's cheapest exact sampler instead of rejecting them all.
         z, p_hat = rejection.rejection_sample(D, phi, num_samples)
         if p_hat < 0.01:
             logger.warning(f"low acceptance rate: {p_hat.item()}")
@@ -104,6 +107,8 @@ class TruncatedExponentialFamilyDistributionNLL(  # pylint: disable=abstract-met
         # Autograd cannot produce this: backward() returns a constant built
         # from saved samples, hiding theta's effect on where they came from.
         with ch.no_grad():
+            # TODO: #81 - Any exact sampler of the truncated family serves
+            # here; rejection is the one that works for every family today.
             z, _ = rejection.rejection_sample(dist(theta, dims), phi, num_samples)
             # torch.cov returns a 0-d scalar for a single statistic, not a
             # 1 x 1 matrix.

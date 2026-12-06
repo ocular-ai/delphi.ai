@@ -9,7 +9,7 @@ import torch.distributions.transforms
 import torch.nn
 
 from delphi.configs.distributions.truncated import gamma_unknown_concentration
-from delphi.exponential_family import beta_prime
+from delphi.distributions.exponential_family import beta_prime
 from delphi.truncated.distributions import truncated_exponential_family_distributions
 
 
