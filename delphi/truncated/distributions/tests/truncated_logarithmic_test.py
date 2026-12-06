@@ -7,7 +7,7 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
-from delphi.exponential_family import logarithmic
+from delphi.distributions.exponential_family import logarithmic
 import delphi.oracle
 from delphi.truncated.distributions import truncated_logarithmic
 from delphi.truncated.distributions.tests import helpers, truncation_sets

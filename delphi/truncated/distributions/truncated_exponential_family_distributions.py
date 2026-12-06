@@ -21,7 +21,7 @@ import torch.distributions.transforms
 import torch.utils.data
 
 from delphi.configs.distributions.truncated import exponential_family
-from delphi.exponential_family import exponential_family_distribution
+from delphi.distributions.exponential_family import exponential_family_distribution
 from delphi.models.psgd import PSGDModel
 import delphi.oracle
 from delphi.projection_sets import sublevel

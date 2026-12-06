@@ -16,8 +16,8 @@ density inside the set, the mixture labels that region 0 too.
 The constrained learner (``learner="constrained"``) instead follows Lee,
 Mehrotra and Zampetakis (2026): the polynomial with the least L1 mass under
 the reference that still holds the positives, refit in rounds inside the
-intersection so far (``delphi.pu_learning.positive_only``). It needs the
-reference only smooth with respect to the truth, not close to it.
+intersection so far (``delphi.pu_learning.constrained_regression_set``). It
+needs the reference only smooth with respect to the truth, not close to it.
 """
 
 from typing import Literal, Optional, Union
@@ -26,7 +26,7 @@ import torch as ch
 import torch.distributions
 
 import delphi.oracle
-from delphi.pu_learning import positive_only
+from delphi.pu_learning import constrained_regression_set
 import delphi.torchnomials.polynomial
 
 # Weight of the unlabeled draws in the mixture. At 0.01, marking everything
@@ -92,12 +92,13 @@ def learn_truncation_set(
         polynomial: The basis to regress over, in the samples' coordinates;
             best conditioned when orthonormal under the reference.
         learner: ``"pu"``, the positive-unlabeled reduction, or
-            ``"constrained"``, ``positive_only.PositiveOnlyLearner``.
+            ``"constrained"``,
+            ``constrained_regression_set.ConstrainedRegressionSet``.
         rho: The positive-unlabeled mixture's reference weight, in (0, 1),
             ``DEFAULT_RHO`` when None; or the constrained learner's
             tolerance, its config's default when None.
         hyperparameters: Overrides of the L1 regression's config for
-            ``"pu"``, or of ``PositiveOnlyLearnerConfig`` for
+            ``"pu"``, or of ``ConstrainedRegressionSetConfig`` for
             ``"constrained"``.
 
     Returns:
@@ -117,9 +118,9 @@ def learn_truncation_set(
         overrides = dict(hyperparameters or {})
         if rho is not None:
             overrides["rho"] = rho
-        return positive_only.PositiveOnlyLearner(
+        return constrained_regression_set.ConstrainedRegressionSet(
             polynomial, hyperparameters=overrides
-        ).fit(positive, unlabeled)
+        ).fit(positive, [unlabeled])
     if learner != "pu":
         raise ValueError(f"learner must be 'pu' or 'constrained'; got {learner!r}.")
     if not isinstance(unlabeled, ch.Tensor):

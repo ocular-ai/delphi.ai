@@ -7,7 +7,7 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
-from delphi.exponential_family import inverse_gaussian
+from delphi.distributions.exponential_family import inverse_gaussian
 import delphi.oracle
 from delphi.truncated.distributions import truncated_inverse_gaussian
 from delphi.truncated.distributions.tests import helpers, truncation_sets

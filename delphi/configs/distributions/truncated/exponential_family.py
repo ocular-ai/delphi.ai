@@ -38,7 +38,7 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         truncation_set_learner: How the set is learned: ``"pu"``, the
             positive-unlabeled reduction (``delphi.truncation_set``), or
             ``"constrained"``, Constrained Regression
-            (``delphi.pu_learning.positive_only``).
+            (``delphi.pu_learning.constrained_regression_set``).
         truncation_set_rho: Weight of the reference draws in the
             positive-unlabeled mixture, for ``"pu"``.
         truncation_set_tolerance: Constrained Regression's tolerance rho,
