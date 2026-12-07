@@ -26,7 +26,6 @@ fails the run, so the docs never drift silently.
 
 from __future__ import annotations
 
-import argparse
 from collections.abc import Iterator, Mapping
 import dataclasses
 import enum
@@ -38,8 +37,9 @@ import pkgutil
 import re
 import sys
 import types
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
+import fire
 import pydantic
 from pydantic import alias_generators
 import tomllib
@@ -61,22 +61,14 @@ class _Schema(pydantic.BaseModel):
     )
 
 
-ParamKind = Literal[
-    "positional_only",
-    "positional_or_keyword",
-    "var_positional",
-    "keyword_only",
-    "var_keyword",
-]
+class ParamKind(str, enum.Enum):
+    """How a parameter binds, as ``inspect.Parameter.kind`` names it."""
 
-
-_PARAM_KINDS: Mapping[Any, ParamKind] = {
-    inspect.Parameter.POSITIONAL_ONLY: "positional_only",
-    inspect.Parameter.POSITIONAL_OR_KEYWORD: "positional_or_keyword",
-    inspect.Parameter.VAR_POSITIONAL: "var_positional",
-    inspect.Parameter.KEYWORD_ONLY: "keyword_only",
-    inspect.Parameter.VAR_KEYWORD: "var_keyword",
-}
+    POSITIONAL_ONLY = "positional_only"
+    POSITIONAL_OR_KEYWORD = "positional_or_keyword"
+    VAR_POSITIONAL = "var_positional"
+    KEYWORD_ONLY = "keyword_only"
+    VAR_KEYWORD = "var_keyword"
 
 
 class Param(_Schema):
@@ -298,7 +290,7 @@ def _params(function: Any, docs: Mapping[str, str]) -> list[Param]:
             name=param.name,
             type=_annotation(param.annotation),
             default=_source_text(param.default),
-            kind=_PARAM_KINDS[param.kind],
+            kind=ParamKind[param.kind.name],
             description=docs.get(param.name, ""),
         )
         for param in signature.parameters.values()
@@ -675,12 +667,13 @@ def _schema() -> dict[str, Any]:
     return schema
 
 
-def main() -> None:
-    """Write the manifest and its JSON Schema."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", required=True, type=pathlib.Path)
-    parser.add_argument("--schema", required=True, type=pathlib.Path)
-    args = parser.parse_args()
+def export(out: str, schema: str) -> None:
+    """Write the manifest and its JSON Schema.
+
+    Args:
+        out: Where to write the manifest, ``api.json``.
+        schema: Where to write its JSON Schema, ``api.schema.json``.
+    """
 
     root = pathlib.Path(__file__).resolve().parent.parent
     # Import this checkout's delphi, not whichever the environment installed.
@@ -688,13 +681,13 @@ def main() -> None:
     manifest = _Exporter(root).manifest()
 
     for path, payload in (
-        (args.out, manifest.model_dump(mode="json", by_alias=True)),
-        (args.schema, _schema()),
+        (pathlib.Path(out), manifest.model_dump(mode="json", by_alias=True)),
+        (pathlib.Path(schema), _schema()),
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, indent=1, ensure_ascii=False) + "\n")
-    print(f"wrote {len(manifest.classes)} classes to {args.out}")
+    print(f"wrote {len(manifest.classes)} classes to {out}")
 
 
 if __name__ == "__main__":
-    main()
+    fire.Fire(export)
