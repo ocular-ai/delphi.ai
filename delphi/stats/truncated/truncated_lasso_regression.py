@@ -21,9 +21,8 @@ import torch as ch
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
 from delphi.stats.linear import lasso
-from delphi.stats.truncated import losses
+from delphi.stats.truncated import losses, sampling
 from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
-from delphi.truncated import sampling
 
 # Scales the default step, the lr used unless the config sets one. At 1,
 # their 1 / sqrt(p N) for standard normal rows, the average of 20000 steps

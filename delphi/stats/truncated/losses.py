@@ -7,7 +7,7 @@ from typing import Any, Optional, Union, cast
 import torch as ch
 import torch.distributions
 
-from delphi.truncated import sampling
+from delphi.stats.truncated import sampling
 
 
 class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-method

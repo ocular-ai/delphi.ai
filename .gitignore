@@ -123,3 +123,6 @@ super.code-workspace
 
 # Claude Code worktrees and session state.
 .claude/
+
+# A CPython source tree unpacked to build the dev interpreter.
+Python-3.*/
