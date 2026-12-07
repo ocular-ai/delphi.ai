@@ -12,6 +12,7 @@ import warnings
 
 import pydantic
 
+from delphi.base import errors
 from delphi.configs.dataset import DatasetConfig
 from delphi.configs.optimizers import OptimizerConfig
 
@@ -220,7 +221,7 @@ def resolve(config_class: type[ModelT], hyperparameters: Hyperparameters) -> Mod
         A config_class instance the caller owns.
 
     Raises:
-        TypeError: If hyperparameters is any other type.
+        errors.InvalidArgumentError: If hyperparameters is any other type.
     """
     if hyperparameters is None:
         return config_class()
@@ -232,7 +233,7 @@ def resolve(config_class: type[ModelT], hyperparameters: Hyperparameters) -> Mod
         config_class, type(hyperparameters)
     ):
         return config_class(**hyperparameters.model_dump(exclude_unset=True))
-    raise TypeError(
+    raise errors.InvalidArgumentError(
         f"hyperparameters is type {type(hyperparameters).__name__}; expected "
         f"a mapping or a {config_class.__name__}."
     )

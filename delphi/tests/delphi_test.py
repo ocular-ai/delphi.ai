@@ -7,6 +7,7 @@ import pydantic
 import pytest
 import torch
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import regression
@@ -218,5 +219,5 @@ def test_a_config_instance_configures_like_its_dict() -> None:
 
 def test_a_config_of_another_model_raises() -> None:
     """A config the model's defaults cannot take is not guessed at."""
-    with pytest.raises(TypeError, match="TruncatedRegressionConfig"):
+    with pytest.raises(errors.InvalidArgumentError, match="TruncatedRegressionConfig"):
         Model(linear.LassoConfig())

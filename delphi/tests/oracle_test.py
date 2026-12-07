@@ -5,6 +5,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.configs.learning import l1_regression as l1_regression_configs
 from delphi.configs.stats import linear
 from delphi.learning import l1_regression
@@ -163,7 +164,7 @@ def test_a_threshold_config_instance_fits_like_its_dict_and_stays_unchanged():
 
 
 def test_a_threshold_rejects_another_config_at_construction():
-    with pytest.raises(TypeError, match="L1RegressionConfig"):
+    with pytest.raises(errors.InvalidArgumentError, match="L1RegressionConfig"):
         delphi.oracle.PolynomialThreshold(
             hermite.Hermite(2, 2), hyperparameters=linear.LassoConfig()
         )

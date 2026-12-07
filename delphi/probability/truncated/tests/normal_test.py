@@ -94,7 +94,7 @@ def test_a_sampler_config_instance_is_copied():
 
 
 def test_the_other_samplers_config_raises():
-    with pytest.raises(TypeError, match="RejectionSamplingConfig"):
+    with pytest.raises(errors.InvalidArgumentError, match="RejectionSamplingConfig"):
         normal.Normal(
             _STANDARD,
             lambda z: z > 0.0,

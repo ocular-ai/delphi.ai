@@ -4,6 +4,7 @@ Test suite for evaluating truncated lqr algorithm.
 
 import pytest
 
+from delphi.base import errors
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import lqr
 import delphi.oracle
@@ -135,5 +136,5 @@ def test_a_config_instance_configures_like_its_dict():
 
 
 def test_another_config_raises():
-    with pytest.raises(TypeError, match="TruncatedLQRConfig"):
+    with pytest.raises(errors.InvalidArgumentError, match="TruncatedLQRConfig"):
         truncated_lqr.TruncatedLQR(None, 2, 2, hyperparameters=linear.LassoConfig())
