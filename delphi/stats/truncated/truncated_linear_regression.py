@@ -34,11 +34,12 @@
 from collections.abc import Callable
 import dataclasses
 import math
-from typing import Optional, Union, cast
+from typing import ClassVar, Optional, Union, cast
 
 import torch as ch
 import torch.autograd.functional
 
+from delphi.base import papers
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
@@ -99,6 +100,11 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         survival_threshold: The s dividing dependent data's ``Sigma_0``; 1
             otherwise.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (
+        papers.DGTZ19,
+        papers.DSYZ21,
+    )
 
     # Created by register_buffer during fit; SON-SG's preconditioner.
     Sigma: ch.Tensor  # pylint: disable=invalid-name

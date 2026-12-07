@@ -33,7 +33,15 @@ class StopReason(StrEnum):
 
 
 class Estimator(StrEnum):
-    """The iterates a fit reports estimates at, as ``{estimator}_coef_``."""
+    """The iterates a fit reports estimates at, as ``{estimator}_coef_``.
+
+    Attributes:
+        AVG: Mean of the iterates after the burn-in. The one the guarantees
+            are about; use this.
+        EMA: Bias-corrected exponential moving average of the iterates.
+        FINAL: The last iterate.
+        BEST: The iterate with the lowest validation loss.
+    """
 
     AVG = "avg"
     EMA = "ema"

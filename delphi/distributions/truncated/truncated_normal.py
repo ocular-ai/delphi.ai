@@ -2,8 +2,9 @@
 """Truncated normal distribution with oracle access (known truncation set)."""
 
 from collections.abc import Callable
-from typing import Optional
+from typing import ClassVar, Optional
 
+from delphi.base import papers
 from delphi.distributions.truncated import known_truncated_multivariate_normal
 
 
@@ -11,6 +12,8 @@ class TruncatedNormal(
     known_truncated_multivariate_normal.KnownTruncationMultivariateNormal
 ):
     """Truncated normal distribution with unknown variance."""
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.KTZ19,)
 
     estimate_suffixes = ("loc_", "scale_")
 

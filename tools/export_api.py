@@ -345,14 +345,15 @@ class _Exporter:
         self.delphi_model: type = importlib.import_module("delphi.delphi").DelphiModel
         constants = importlib.import_module("delphi.utils.constants")
         self.estimators: list[str] = [member.value for member in constants.Estimator]
-        # A member documents itself only if its docstring is not the enum's.
+        # The enum's docstring describes each member under Attributes.
+        described = _parse_docstring(constants.Estimator.__doc__).sections.get(
+            "Attributes", {}
+        )
+        missing = [m.name for m in constants.Estimator if m.name not in described]
+        if missing:
+            sys.exit(f"constants.Estimator does not describe {missing}.")
         self.estimator_docs: Mapping[str, str] = {
-            member.value: (
-                ""
-                if member.__doc__ == constants.Estimator.__doc__
-                else _parse_docstring(member.__doc__).summary
-            )
-            for member in constants.Estimator
+            member.value: described[member.name] for member in constants.Estimator
         }
         self.configs: dict[str, Config] = {}
         self.references: dict[str, Reference] = {}
@@ -484,7 +485,13 @@ class _Exporter:
     def class_references(self, cls: type) -> list[str]:
         """Record the papers the class declares, its bases' included."""
         keys = []
-        for reference in getattr(cls, "references", ()):
+        # Each class in the MRO may cite papers of its own.
+        cited = [
+            reference
+            for klass in reversed(cls.__mro__)
+            for reference in vars(klass).get("references", ())
+        ]
+        for reference in dict.fromkeys(cited):
             record = Reference.model_validate(dataclasses.asdict(reference))
             self.references.setdefault(record.key, record)
             keys.append(record.key)

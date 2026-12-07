@@ -2,11 +2,12 @@
 """Truncated multivariate normal distribution with oracle access (known truncation set)."""
 
 from collections.abc import Callable
-from typing import Optional
+from typing import ClassVar, Optional
 
 import torch as ch
 import torch.nn
 
+from delphi.base import papers
 from delphi.configs.distributions.truncated import (
     multivariate_normal as multivariate_normal_configs,
 )
@@ -25,6 +26,8 @@ class KnownTruncationMultivariateNormal(
         emp_T: Empirical precision component, as a lower triangle.
         emp_v: Empirical natural mean component.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.DGTZ18,)
 
     # Created by register_parameter in _calc_emp_model, which mypy cannot see.
     # Holds the lower triangle, so descent moves dims * (dims + 1) / 2 numbers

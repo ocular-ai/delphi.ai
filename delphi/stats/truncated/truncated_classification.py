@@ -10,11 +10,12 @@ label; the classifiers differ in the latent's noise and labeling.
 import abc
 from collections.abc import Callable
 import math
-from typing import Generic, Optional, TypeVar
+from typing import ClassVar, Generic, Optional, TypeVar
 
 import torch as ch
 import torch.optim
 
+from delphi.base import papers
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
 from delphi.stats import linear_model
@@ -47,6 +48,8 @@ class TruncatedClassification(
     Attributes:
         sampler: Estimates the per-label masses and scores of the latent.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.IZD20,)
 
     loss: type[ch.autograd.Function]
     # Built with num_samples when the caller passes no sampler.
