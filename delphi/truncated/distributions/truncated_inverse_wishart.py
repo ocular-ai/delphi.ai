@@ -38,6 +38,7 @@ class TruncatedInverseWishart(
         alpha: Optional[float] = None,
         *,
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedInverseWishart.
 
@@ -46,8 +47,12 @@ class TruncatedInverseWishart(
                 the sample.
             alpha: Survival probability lower bound.
             hyperparameters: Hyperparameter dict.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
 
     @property
     def size(self) -> int:

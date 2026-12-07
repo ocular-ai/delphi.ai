@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Inverse transform sampling from a distribution restricted to a box."""
 
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -30,6 +30,7 @@ def inverse_transform_sample(
     dist: torch.distributions.Distribution,
     num_samples: int,
     config: inverse_transform_configs.InverseTransformSamplingConfig,
+    generator: Optional[ch.Generator] = None,
 ) -> tuple[ch.Tensor, ch.Tensor]:
     """Draw exactly from a box by inverting the CDF on ``[F(lower), F(upper)]``.
 
@@ -40,6 +41,8 @@ def inverse_transform_sample(
         dist: Distribution with a coordinatewise CDF and its inverse.
         num_samples: Number of samples to return.
         config: The box.
+        generator: The source of the draws; None draws from torch's default
+            generator.
 
     Returns:
         Tuple of (samples shaped ``(num_samples,) + batch_shape +
@@ -47,7 +50,7 @@ def inverse_transform_sample(
     """
     low, high = _cdf_bounds(dist, config)
     shape = ch.Size([num_samples]) + dist.batch_shape + dist.event_shape
-    uniform = ch.rand(shape, dtype=low.dtype, device=low.device)
+    uniform = ch.rand(shape, dtype=low.dtype, device=low.device, generator=generator)
     # Families like the Gumbel reject the CDF's endpoints 0 and 1 themselves.
     finfo = ch.finfo(low.dtype)
     level = (low + (high - low) * uniform).clamp(finfo.tiny, 1.0 - finfo.eps)

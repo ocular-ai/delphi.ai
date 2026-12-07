@@ -141,3 +141,44 @@ def test_bad_inputs_raise(positive, reference, match):
     learner = constrained_regression_set.ConstrainedRegressionSet(hermite.Hermite(2, 2))
     with pytest.raises(ValueError, match=match):
         learner.fit(positive, reference)
+
+
+def _seeded_learner(seed: int) -> constrained_regression_set.ConstrainedRegressionSet:
+    return constrained_regression_set.ConstrainedRegressionSet(
+        hermite.Hermite(2, 2, prob=True, norm=True),
+        hyperparameters={"rounds": 1, "evaluation_samples": 2000},
+        generator=ch.Generator().manual_seed(seed),
+    )
+
+
+def test_a_generator_repeats_the_fit_and_leaves_the_global_rng():
+    positive = _standard(4000)
+    positive = positive[_disc(positive)][:1000]
+    references = [_normal(), _normal((0.2, 0.0))]
+    state = ch.random.get_rng_state()
+    first = _seeded_learner(0).fit(positive, references)
+    second = _seeded_learner(0).fit(positive, references)
+    assert ch.equal(state, ch.random.get_rng_state())
+    assert first.reference_mass_ == second.reference_mass_
+    assert first.coverage_ == second.coverage_
+
+
+def test_repetitions_draw_fresh_references(monkeypatch):
+    references = []
+    fit_set = constrained_regression_set.ConstrainedRegressionSet._fit_set
+
+    def record(self, positive, reference):
+        references.append(reference)
+        return fit_set(self, positive, reference)
+
+    monkeypatch.setattr(
+        constrained_regression_set.ConstrainedRegressionSet, "_fit_set", record
+    )
+    positive = _standard(4000)
+    constrained_regression_set.ConstrainedRegressionSet(
+        hermite.Hermite(2, 2, prob=True, norm=True),
+        hyperparameters={"rounds": 1, "repetitions": 3, "reference_samples": 500},
+    ).fit(positive[_disc(positive)][:500], [_normal()])
+    assert len(references) == 3
+    # Each fit once reseeded the global RNG, so the second and third matched.
+    assert not ch.equal(references[1], references[2])

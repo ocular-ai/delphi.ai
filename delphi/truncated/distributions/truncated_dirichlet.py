@@ -31,6 +31,7 @@ class TruncatedDirichlet(
         alpha: Optional[float] = None,
         *,
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedDirichlet.
 
@@ -38,8 +39,12 @@ class TruncatedDirichlet(
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
             hyperparameters: Hyperparameter dict.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
 
     def _calc_emp_model(self):
         """Start at the moment estimate, refined by the warm start."""

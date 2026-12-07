@@ -27,6 +27,7 @@ import torch.distributions
 
 import delphi.oracle
 from delphi.pu_learning import constrained_regression_set
+from delphi.sampling import rng
 import delphi.torchnomials.polynomial
 
 # Weight of the unlabeled draws in the mixture. At 0.01, marking everything
@@ -80,6 +81,7 @@ def learn_truncation_set(
     learner: Literal["pu", "constrained"] = "pu",
     rho: Optional[float] = None,
     hyperparameters: Optional[dict] = None,
+    generator: Optional[ch.Generator] = None,
 ) -> delphi.oracle.Oracle:
     """Learn the truncation set as a polynomial threshold, or an intersection.
 
@@ -100,6 +102,8 @@ def learn_truncation_set(
         hyperparameters: Overrides of the L1 regression's config for
             ``"pu"``, or of ``ConstrainedRegressionSetConfig`` for
             ``"constrained"``.
+        generator: The source of the reference draws; None draws from
+            torch's default generator.
 
     Returns:
         The learned set, as a membership oracle.
@@ -119,12 +123,12 @@ def learn_truncation_set(
         if rho is not None:
             overrides["rho"] = rho
         return constrained_regression_set.ConstrainedRegressionSet(
-            polynomial, hyperparameters=overrides
+            polynomial, hyperparameters=overrides, generator=generator
         ).fit(positive, [unlabeled])
     if learner != "pu":
         raise ValueError(f"learner must be 'pu' or 'constrained'; got {learner!r}.")
     if not isinstance(unlabeled, ch.Tensor):
-        unlabeled = unlabeled.sample((positive.size(0),))
+        unlabeled = rng.sample(unlabeled, (positive.size(0),), generator)
     X, y, weights = positive_unlabeled_sample(  # pylint: disable=invalid-name
         positive, unlabeled, DEFAULT_RHO if rho is None else rho
     )

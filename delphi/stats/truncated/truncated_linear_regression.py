@@ -117,7 +117,8 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         sampler: Optional[sampling.GaussianSampler] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
-        rand_seed: int = 0,
+        rand_seed: Optional[int] = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedLinearRegression.
 
@@ -136,7 +137,9 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 Unused for dependent data, whose test draws a fixed number.
             fit_intercept: Whether to fit an intercept.
             emp_weight: Start in place of OLS; see ``TruncatedLinearModel``.
-            rand_seed: Seed applied at the start of every run.
+            rand_seed: Deprecated; pass generator instead.
+            generator: The source of the fit's randomness; None draws from
+                torch's default generator.
             hyperparameters: Hyperparameter dict.
 
         Raises:
@@ -155,6 +158,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             emp_weight,
             rand_seed,
             hyperparameters=hyperparameters,
+            generator=generator,
         )
         self.noise_var = None if noise_var is None else ch.as_tensor(noise_var)
         self.dependent = dependent
@@ -383,7 +387,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             smoothness = max(smoothness, float(self.weight.numel()))
         return mu, smoothness
 
-    def refine(self, train_loader, rand_seed: int = 0):
+    def refine(self, train_loader, rand_seed: Optional[int] = None):
         """Take the Newton steps, which carry their own curvature, unpreconditioned."""
         self._refining = True
         try:
@@ -468,8 +472,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             y[self._warmup_size :].split(rows),
             strict=True,
         )
-        with ch.no_grad(), ch.random.fork_rng():
-            ch.manual_seed(self.rand_seed)
+        with ch.no_grad(), self.fixed_draws():
             return {"loss": sum(self.compute_loss(pair) for pair in pairs)}
 
     def default_radius(self) -> float:
@@ -621,15 +624,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         The NLL's Hessian, which does not depend on y in w or in
         ``(v, lambda)``, so the observed information is the expected one.
         Rows go to the sampler in chunks of ``MAX_DRAWS_PER_ROUND`` draws,
-        and the same seed every call gives every interval the same draws.
+        and ``fixed_draws`` gives every interval the same draws.
         """
         draws = self._information_sampler.num_samples
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         weight = params.reshape(-1, linear_model.require_fitted(self.k, "k"))
         total = params.new_zeros(weight.numel(), weight.numel())
         chunk = max(sampling.MAX_DRAWS_PER_ROUND // draws, 1)
-        with ch.random.fork_rng():
-            ch.manual_seed(self.rand_seed)
+        with self.fixed_draws():
             for rows in X.to(params.dtype).split(chunk):
                 hessian = self._hessian(rows, weight, self._information_sampler)
                 total += rows.size(0) * hessian.to(params.dtype)

@@ -75,3 +75,33 @@ def test_one_dimension(known):
             emp_loc, target.covariance_matrix
         ),
     )
+
+
+def _half_line(x):
+    return (x > 0.0).prod(dim=-1, keepdim=True)
+
+
+# Learning the set takes the three fits to fifty seconds.
+@pytest.mark.parametrize(
+    "phi",
+    [_half_line, pytest.param(None, marks=pytest.mark.slow)],
+    ids=["known_set", "learned_set"],
+)
+def test_a_generator_repeats_the_fit_and_leaves_the_global_rng(phi):
+    ch.manual_seed(0)
+    draws = ch.randn(1000, 1)
+    sample = draws[draws[:, 0] > 0.0]
+
+    def fit(seed):
+        model = truncated_normal.TruncatedNormal(
+            phi,
+            hyperparameters={"iterations": 100},
+            generator=ch.Generator().manual_seed(seed),
+        )
+        return model.fit(sample).avg_loc_
+
+    state = ch.random.get_rng_state()
+    first = fit(1)
+    assert ch.equal(first, fit(1))
+    assert not ch.equal(first, fit(2))
+    assert ch.equal(state, ch.random.get_rng_state())

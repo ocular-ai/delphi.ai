@@ -222,6 +222,13 @@ analysis this follows gives an asymptotic distribution for the estimate.
 Estimates are reported in the coordinates the model was fit in, so after
 standardizing, map them back as in the Quickstart.
 
+**Randomness comes from a `torch.Generator`.** Every model that draws, from
+Monte Carlo losses to shuffles and validation splits, takes
+`generator=torch.Generator().manual_seed(0)`; the same seed gives the same
+estimates, and fitting leaves torch's global RNG as it was. Without one a
+model draws from the global RNG, so a fit is reproducible only after
+`torch.manual_seed`. `rand_seed` is deprecated.
+
 **Hyperparameters are a plain dict**, validated against a pydantic config.
 Keys the config does not declare are ignored with a warning, so a misspelled
 key is audible rather than silent.

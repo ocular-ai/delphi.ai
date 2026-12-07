@@ -25,6 +25,7 @@ class TruncatedNormalKnownVariance(
         alpha: Optional[float] = None,
         *,
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedNormalKnownVariance.
 
@@ -33,8 +34,16 @@ class TruncatedNormalKnownVariance(
             alpha: Survival probability lower bound.
             covariance_matrix: Known variance as a 1×1 matrix.
             hyperparameters: Hyperparameter dict.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, covariance_matrix, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi,
+            covariance_matrix,
+            alpha,
+            hyperparameters=hyperparameters,
+            generator=generator,
+        )
 
     def __str__(self):
         """Return a human-readable name for this distribution."""

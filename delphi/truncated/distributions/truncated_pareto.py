@@ -36,6 +36,7 @@ class TruncatedPareto(
         alpha: Optional[float] = None,
         *,
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize TruncatedPareto.
 
@@ -45,8 +46,12 @@ class TruncatedPareto(
             alpha: Survival probability lower bound. Unrelated to the tail
                 index, which the estimates call ``alpha_``.
             hyperparameters: Hyperparameter dict.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
         self.scale = scale
 
     def _build_distribution(self):

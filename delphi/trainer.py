@@ -6,12 +6,10 @@ import copy
 import dataclasses
 import logging
 import os
-import random
 from time import time
 from typing import Any, Optional, Union, cast
 
 from cox.store import Store
-import numpy as np
 import torch as ch
 import torch.optim.lr_scheduler
 import torch.utils.data
@@ -19,6 +17,7 @@ from tqdm import tqdm
 
 from delphi.configs import base
 import delphi.delphi
+from delphi.sampling import rng
 from delphi.utils import constants, helpers
 
 
@@ -127,8 +126,7 @@ class Stage:
     """What one run trains: its config and criterion.
 
     A criterion of None is the model's own; any other has its parameters
-    bound. ``pre_hook`` runs once the run is seeded, before it builds its
-    optimizer.
+    bound. ``pre_hook`` runs before the run builds its optimizer.
     """
 
     name: str
@@ -217,7 +215,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self,
         train_loader: Optional[torch.utils.data.DataLoader],
         val_loader: Optional[torch.utils.data.DataLoader],
-        rand_seed: int = 0,
+        rand_seed: Optional[int] = None,
         store: Optional[Store] = None,
         checkpoint: Optional[dict] = None,
     ) -> ProcedureResult:
@@ -234,10 +232,14 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         internally. Pass ``val_loader=None`` to use ``model.evaluate()``
         for validation.
 
+        The procedure draws from ``model.generator`` and leaves torch's global
+        RNG as it found it; without a generator it draws from the global RNG.
+
         Args:
             train_loader: DataLoader for the training set, or ``None``.
             val_loader: DataLoader for the validation set, or ``None``.
-            rand_seed: Random seed, applied at the start of every run.
+            rand_seed: Deprecated; set ``model.generator`` instead. Draws the
+                procedure from a generator with this seed.
             store: Optional cox store for logging epoch metrics.
             checkpoint: Optional checkpoint dict to resume the first phase from.
 
@@ -269,16 +271,19 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             # schema can include model-specific metric columns.
             helpers.setup_store_with_metadata(hp, store)
 
+        generator = rng.from_rand_seed(rand_seed, None) or self.model.generator
         started = time()
         warm_start = None
-        if has_warm_start:
-            warm_start = self._run_stage(
-                self._warm_start_stage(), train_loader, val_loader, rand_seed, store
+        # Criteria drawing from torch.distributions cannot take a generator.
+        with rng.fork(generator):
+            if has_warm_start:
+                warm_start = self._run_stage(
+                    self._warm_start_stage(), train_loader, val_loader, store
+                )
+                self.model.post_warm_start_hook(warm_start)
+            phases, reason = self._train_phases(
+                train_loader, val_loader, store, checkpoint
             )
-            self.model.post_warm_start_hook(warm_start)
-        phases, reason = self._train_phases(
-            train_loader, val_loader, rand_seed, store, checkpoint
-        )
         self.procedure = ProcedureResult(
             warm_start=warm_start,
             phases=phases,
@@ -310,7 +315,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self,
         train_loader: Optional[torch.utils.data.DataLoader],
         val_loader: Optional[torch.utils.data.DataLoader],
-        rand_seed: int,
         store: Optional[Store],
         checkpoint: Optional[dict],
     ) -> tuple[tuple[RunResult, ...], Optional[str]]:
@@ -326,9 +330,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 config=self.hyperparameters,
                 pre_hook=self.model.pre_phase_hook,
             )
-            run = self._run_stage(
-                stage, train_loader, val_loader, rand_seed, store, checkpoint
-            )
+            run = self._run_stage(stage, train_loader, val_loader, store, checkpoint)
             phases.append(run)
             checkpoint = None
             cap = self.hyperparameters.max_phases
@@ -343,7 +345,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         stage: Stage,
         train_loader: Optional[torch.utils.data.DataLoader],
         val_loader: Optional[torch.utils.data.DataLoader],
-        rand_seed: int,
         store: Optional[Store],
         checkpoint: Optional[dict] = None,
     ) -> RunResult:
@@ -356,7 +357,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             stage: What to train.
             train_loader: DataLoader for the training set, or ``None``.
             val_loader: DataLoader for the validation set, or ``None``.
-            rand_seed: Random seed for reproducibility.
             store: Optional cox store for logging epoch metrics.
             checkpoint: Optional checkpoint dict to resume from.
 
@@ -369,24 +369,21 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self.hyperparameters = self.model.hyperparameters = cast(Any, stage.config)
         try:
             self.logger.info(stage.name)
-            self._run_epochs(train_loader, val_loader, rand_seed, store, checkpoint)
+            self._run_epochs(train_loader, val_loader, store, checkpoint)
         finally:
             self.hyperparameters = self.model.hyperparameters = cast(Any, main)
             self._stage = None
         self.result = self._finish_run(stage)
         return self.result
 
-    def _run_epochs(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def _run_epochs(
         self,
         train_loader: Optional[torch.utils.data.DataLoader],
         val_loader: Optional[torch.utils.data.DataLoader],
-        rand_seed: int,
         store: Optional[Store],
         checkpoint: Optional[dict],
     ) -> None:
         """Run epochs of the current stage until a stop condition is met."""
-        self._set_rand_seed(rand_seed)
-
         # Move model to the configured device.
         self.model.to(self.hyperparameters.device)
 
@@ -478,21 +475,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                     f"total time: {self.procedure_duration:.2f} seconds"
                 )
                 break
-
-    def _set_rand_seed(self, rand_seed: int) -> None:
-        """Seed all RNGs for full reproducibility.
-
-        Seeds the Python, NumPy, and PyTorch (CPU and, when available, all
-        CUDA) random number generators.
-
-        Args:
-            rand_seed: Integer seed to apply to all RNGs.
-        """
-        random.seed(rand_seed)
-        np.random.seed(rand_seed)
-        ch.manual_seed(rand_seed)
-        if ch.cuda.is_available():
-            ch.cuda.manual_seed_all(rand_seed)
 
     def run_epoch(
         self,
@@ -1070,8 +1052,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         """Write a full training checkpoint to disk for resumability.
 
         Saves model weights, optimizer state, scheduler state, epoch
-        counter, and RNG states.  Written to ``checkpoint_dir`` (or
-        ``store.path``) as ``CKPT_NAME_LATEST``.
+        counter, and the model's generator state.  Written to
+        ``checkpoint_dir`` (or ``store.path``) as ``CKPT_NAME_LATEST``.
         """
         ckpt_dir = self._resolve_checkpoint_dir()
         if ckpt_dir is None:
@@ -1090,11 +1072,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 if self.model.schedule is not None
                 else None
             ),
-            constants.CheckpointKey.RANDOM_STATES: {
-                "python": random.getstate(),
-                "numpy": np.random.get_state(),
-                "pytorch": ch.get_rng_state(),
-            },
+            constants.CheckpointKey.RANDOM_STATES: (
+                {}
+                if self.model.generator is None
+                else {constants.GENERATOR_STATE: self.model.generator.get_state()}
+            ),
         }
         ckpt_path = os.path.join(ckpt_dir, constants.CKPT_NAME_LATEST)
         ch.save(checkpoint, ckpt_path)

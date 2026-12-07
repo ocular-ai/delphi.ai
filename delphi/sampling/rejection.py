@@ -9,6 +9,7 @@ import torch.distributions
 
 from delphi.base import errors
 from delphi.configs.sampling import rejection as rejection_configs
+from delphi.sampling import rng
 
 
 def rejection_sample(
@@ -16,6 +17,7 @@ def rejection_sample(
     phi: Callable,
     num_samples: int,
     config: Optional[rejection_configs.RejectionSamplingConfig] = None,
+    generator: Optional[ch.Generator] = None,
 ) -> tuple[ch.Tensor, ch.Tensor]:
     """Draw from dist and keep whatever falls inside the truncation set.
 
@@ -30,6 +32,8 @@ def rejection_sample(
         phi: Truncation set oracle, returning a boolean mask per sample.
         num_samples: Minimum number of samples to return.
         config: The sampling limits; the defaults when None.
+        generator: The source of the draws; None draws from torch's default
+            generator.
 
     Returns:
         Tuple of (samples, survival mass), where the mass estimates
@@ -46,7 +50,7 @@ def rejection_sample(
     num_accepted = 0
     block = num_samples
     while num_accepted < num_samples:
-        drawn = dist.sample([block])
+        drawn = rng.sample(dist, [block], generator)
         accepted = drawn[phi(drawn).nonzero()[:, 0]]
         accepted_samples.append(accepted)
         num_accepted += accepted.size(0)

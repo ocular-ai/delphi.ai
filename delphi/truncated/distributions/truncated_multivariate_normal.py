@@ -71,6 +71,7 @@ class TruncatedMultivariateNormal:
         covariance_matrix: Optional[ch.Tensor] = None,
         method: Method = "hermite",
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedMultivariateNormal.
 
@@ -85,6 +86,8 @@ class TruncatedMultivariateNormal:
                 polynomial regression, then fits as if it were known.
                 Ignored when phi is given.
             hyperparameters: Overrides of the selected estimator's config.
+            generator: The source of the fit's randomness; None draws from
+                torch's default generator.
 
         Raises:
             ValueError: If covariance_matrix is not square, or method is not
@@ -103,27 +106,34 @@ class TruncatedMultivariateNormal:
         self.phi = phi
         self.covariance_matrix = covariance_matrix
         self.method = method
-        self.estimator_: Estimator = self._select(alpha, hyperparameters)
+        self.estimator_: Estimator = self._select(alpha, hyperparameters, generator)
 
     def _select(
-        self, alpha: Optional[float], hyperparameters: Optional[dict]
+        self,
+        alpha: Optional[float],
+        hyperparameters: Optional[dict],
+        generator: Optional[ch.Generator],
     ) -> Estimator:
         """Return the estimator for what the caller knows."""
         phi, covariance = self.phi, self.covariance_matrix
         if (phi is not None or self.method == "l1") and covariance is not None:
             return known_mvn_known_cov.KnownTruncationMultivariateNormalKnownCovariance(
-                phi, covariance, alpha, hyperparameters=hyperparameters
+                phi,
+                covariance,
+                alpha,
+                hyperparameters=hyperparameters,
+                generator=generator,
             )
         if phi is not None or self.method == "l1":
             return known_mvn.KnownTruncationMultivariateNormal(
-                phi, alpha, hyperparameters=hyperparameters
+                phi, alpha, hyperparameters=hyperparameters, generator=generator
             )
         if covariance is not None:
             return unknown_mvn_known_cov.UnknownTruncationMultivariateNormalKnownCovariance(
-                covariance, alpha, hyperparameters=hyperparameters
+                covariance, alpha, hyperparameters=hyperparameters, generator=generator
             )
         return unknown_mvn.UnknownTruncationMultivariateNormal(
-            alpha, hyperparameters=hyperparameters
+            alpha, hyperparameters=hyperparameters, generator=generator
         )
 
     def fit(self, S: ch.Tensor) -> "TruncatedMultivariateNormal":  # pylint: disable=invalid-name

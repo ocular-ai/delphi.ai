@@ -30,14 +30,21 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         refinement: The refinement's record, or None if it did not run.
     """
 
-    def __init__(self, *, hyperparameters: Optional[dict] = None):
+    def __init__(
+        self,
+        *,
+        hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
+    ):
         """Initialize the model.
 
         Args:
             hyperparameters: Hyperparameter dict, validated by the subclass
                 ``defaults`` config.
+            generator: The source of the model's randomness; see
+                ``DelphiModel``.
         """
-        super().__init__(hyperparameters=hyperparameters)
+        super().__init__(hyperparameters=hyperparameters, generator=generator)
         self.refinement: Optional[delphi.trainer.ProcedureResult] = None
 
     def hessian(self, theta: Optional[ch.Tensor] = None) -> ch.Tensor:
@@ -61,7 +68,9 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         return record.final
 
     def refine(
-        self, train_loader: torch.utils.data.DataLoader, rand_seed: int = 0
+        self,
+        train_loader: torch.utils.data.DataLoader,
+        rand_seed: Optional[int] = None,
     ) -> Optional[delphi.trainer.ProcedureResult]:
         """Take ``newton_steps`` Newton steps on the full sample.
 
@@ -73,7 +82,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         Args:
             train_loader: The fit's training loader, whose dataset the steps
                 take in one batch.
-            rand_seed: Seed applied at the start of the refinement.
+            rand_seed: Deprecated; set ``generator`` instead.
 
         Returns:
             The refinement's record, or None when ``newton_steps`` is 0.

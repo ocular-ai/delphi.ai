@@ -73,6 +73,7 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
         fit_intercept: bool = True,
         *,
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize the linear model.
 
@@ -81,8 +82,10 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
             fit_intercept: Whether to fit an intercept.
             hyperparameters: Hyperparameter dict, validated and stored as
                 ``self.hyperparameters`` via the subclass ``defaults`` config.
+            generator: The source of the model's randomness; see
+                ``DelphiModel``.
         """
-        super().__init__(hyperparameters=hyperparameters)
+        super().__init__(hyperparameters=hyperparameters, generator=generator)
         self.logger = logging.getLogger(type(self).__module__)
         self.register_buffer("emp_weight", emp_weight)
         self.fit_intercept = fit_intercept

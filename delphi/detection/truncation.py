@@ -39,6 +39,7 @@ class TruncationDetector:
         polynomial: The basis to learn the support over.
         beta: The least mass a truncation removes from Q, in (0, 1).
         hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``.
+        generator: The source of the learner's draws, or None.
         truncated_: Whether the sample was judged truncated.
         truncation_set_: The learned support of the sample, T'.
         reference_mass_: ``Q(T')``, estimated on fresh draws from the
@@ -51,6 +52,7 @@ class TruncationDetector:
         *,
         beta: float,
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize an unfit detector.
 
@@ -58,6 +60,8 @@ class TruncationDetector:
             polynomial: The basis to learn the support over.
             beta: The least mass a truncation removes from Q, in (0, 1).
             hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``.
+            generator: The source of the learner's draws; None draws from
+                torch's default generator.
 
         Raises:
             ValueError: If beta lies outside (0, 1).
@@ -67,6 +71,7 @@ class TruncationDetector:
         self.polynomial = polynomial
         self.beta = beta
         self.hyperparameters = hyperparameters
+        self.generator = generator
         self.truncated_: Optional[bool] = None
         self.truncation_set_: Optional[delphi.oracle.Oracle] = None
         self.reference_mass_: Optional[float] = None
@@ -84,7 +89,9 @@ class TruncationDetector:
             self.
         """
         learned = constrained_regression_set.ConstrainedRegressionSet(
-            self.polynomial, hyperparameters=self.hyperparameters
+            self.polynomial,
+            hyperparameters=self.hyperparameters,
+            generator=self.generator,
         ).fit(sample, [reference])
         mass = learned.reference_mass_[0]
         self.truncation_set_ = learned

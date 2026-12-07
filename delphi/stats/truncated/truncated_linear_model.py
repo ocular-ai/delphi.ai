@@ -9,6 +9,7 @@ and the report live here.
 
 import abc
 from collections.abc import Callable
+import contextlib
 import math
 from typing import Generic, Optional, TypeVar
 
@@ -19,6 +20,7 @@ import torch.utils.data
 from delphi.configs.stats.truncated import linear
 from delphi.models.psgd import PSGDModel
 from delphi.projection_sets import projection_set
+from delphi.sampling import rng
 from delphi.stats import linear_model
 import delphi.trainer
 from delphi.truncated.distributions import summary
@@ -52,7 +54,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             mask or a survival probability.
         alpha: Survival probability of the truncation set, or None if
             unknown.
-        rand_seed: Seed applied at the start of every run.
+        generator: The source of the fit's randomness, or None.
     """
 
     # The covariates are correlated, so the Hessian's off-diagonal entries
@@ -65,9 +67,10 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         alpha: Optional[float] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
-        rand_seed: int = 0,
+        rand_seed: Optional[int] = None,
         *,
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize the truncated linear model.
 
@@ -78,11 +81,14 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             emp_weight: Start for the descent in place of OLS, shaped
                 (d + 1, k) with the intercept as its last row, in the data's
                 units.
-            rand_seed: Seed applied at the start of every run.
+            rand_seed: Deprecated; pass generator instead.
             hyperparameters: Hyperparameter dict.
+            generator: The source of the fit's randomness; None draws from
+                torch's default generator.
 
         Raises:
-            ValueError: If alpha lies outside (0, 1].
+            ValueError: If alpha lies outside (0, 1], or both rand_seed and
+                generator are given.
         """
         if alpha is not None and not 0.0 < alpha <= 1.0:
             raise ValueError(f"alpha must lie in (0, 1]; got {alpha}.")
@@ -90,12 +96,14 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             emp_weight=emp_weight,
             fit_intercept=fit_intercept,
             hyperparameters=hyperparameters,
+            generator=rng.from_rand_seed(rand_seed, generator, stacklevel=4),
         )
         self.phi = phi
         self.alpha = alpha
         # alpha bounds the radius that holds the truth, so one phase runs.
         self.fixed_radius = alpha is not None
-        self.rand_seed = rand_seed
+        # Seeds the draws that must repeat on every call, as evaluate's.
+        self._fixed_seed = rng.draw_seed(self.generator)
         self.trainer: Optional[delphi.trainer.Trainer] = None
         self._data: Optional[tuple[ch.Tensor, ch.Tensor]] = None
 
@@ -196,10 +204,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.projection_set, self.radius = None, None
         self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
         train_loader, val_loader = self._loaders(X, y, self.hyperparameters)
-        self.procedure = self.trainer.train_model(
-            train_loader, val_loader, rand_seed=self.rand_seed
-        )
-        self.refine(train_loader, rand_seed=self.rand_seed)
+        self.procedure = self.trainer.train_model(train_loader, val_loader)
+        self.refine(train_loader)
         return self
 
     @staticmethod
@@ -224,12 +230,13 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         ``evaluate`` scores the iterates on the training set instead.
         """
         if config.val > 0.0:
-            return datasets.make_train_and_val(config, X, y)
+            return datasets.make_train_and_val(config, X, y, self.generator)
         batch_size = X.size(0) if config.batch_size == -1 else config.batch_size
         train_loader = torch.utils.data.DataLoader(
             torch.utils.data.TensorDataset(X, y),
             batch_size=batch_size,
             shuffle=config.shuffle,
+            generator=self.generator,
         )
         return train_loader, None
 
@@ -267,9 +274,12 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         than Monte Carlo draws, and evaluation leaves the training RNG alone.
         """
         X, y = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
-        with ch.no_grad(), ch.random.fork_rng():
-            ch.manual_seed(self.rand_seed)
+        with ch.no_grad(), self.fixed_draws():
             return {"loss": self.compute_loss((X, y)).sum()}
+
+    def fixed_draws(self) -> contextlib.AbstractContextManager:
+        """Return a block that draws the same noise on every entry."""
+        return rng.seeded(self._fixed_seed)
 
     @property
     def emp_coef_(self) -> Optional[ch.Tensor]:
@@ -291,7 +301,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         weight = self.weight.detach() if theta is None else theta
         k = linear_model.require_fitted(self.k, "k")
-        return self._hessian(X, weight.reshape(-1, k))
+        with rng.fork(self.generator):
+            return self._hessian(X, weight.reshape(-1, k))
 
     @abc.abstractmethod
     def _hessian(self, X: ch.Tensor, weight: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name

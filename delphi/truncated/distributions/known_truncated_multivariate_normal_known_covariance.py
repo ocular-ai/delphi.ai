@@ -32,6 +32,7 @@ class KnownTruncationMultivariateNormalKnownCovariance(
         alpha: Optional[float] = None,
         *,
         hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize KnownTruncationMultivariateNormalKnownCovariance.
 
@@ -40,8 +41,12 @@ class KnownTruncationMultivariateNormalKnownCovariance(
             alpha: Survival probability lower bound.
             covariance_matrix: Known covariance matrix.
             hyperparameters: Hyperparameter dict.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
         self.covariance_matrix = covariance_matrix
 
     def _build_distribution(self):
