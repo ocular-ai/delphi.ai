@@ -1,12 +1,23 @@
 name: Release
 
-# Publishing a GitHub release whose tag is the version in pyproject.toml
-# (v0.3.0 or 0.3.0) builds delphi-ai and uploads it to PyPI. Running it by
-# hand uploads to TestPyPI instead, to check a release before making it.
+# Pushing a version tag (v0.3.0) builds delphi-ai and uploads it to PyPI, so a
+# release needs no pull request; `just release` tags master and pushes it.
+# Running the workflow by hand uploads any branch to the index its
+# environment names: release (PyPI) or release-test (TestPyPI), which
+# `just release-test` does for the current branch.
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
+    inputs:
+      environment:
+        description: "release (PyPI) or release-test (TestPyPI)"
+        type: choice
+        options:
+          - release-test
+          - release
+        default: release-test
 
 jobs:
   build:
@@ -28,11 +39,10 @@ jobs:
         uses: extractions/setup-just@v2
 
       - name: Check the tag matches the version
-        if: github.event_name == 'release'
+        if: github.ref_type == 'tag'
         run: |
           version="$(poetry version --short)"
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$tag" != "$version" ]; then
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
             echo "tag $GITHUB_REF_NAME does not match pyproject version $version"
             exit 1
           fi
@@ -46,13 +56,13 @@ jobs:
           name: dist
           path: dist/
 
-  # Trusted publishing: PyPI accepts this job's OIDC token in place of an API
-  # token, for the publisher registered on the delphi-ai project.
+  # Trusted publishing: the index accepts this job's OIDC token in place of an
+  # API token, for the publisher registered with this environment's name.
   publish:
     needs: build
     runs-on: ubuntu-latest
     environment:
-      name: ${{ github.event_name == 'release' && 'pypi' || 'testpypi' }}
+      name: ${{ inputs.environment || 'release' }}
     permissions:
       id-token: write
 
@@ -63,12 +73,7 @@ jobs:
           name: dist
           path: dist/
 
-      - name: Publish to PyPI
-        if: github.event_name == 'release'
-        uses: pypa/gh-action-pypi-publish@release/v1
-
-      - name: Publish to TestPyPI
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload to the index
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          repository-url: https://test.pypi.org/legacy/
+          repository-url: ${{ (inputs.environment || 'release') == 'release' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}

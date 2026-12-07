@@ -9,9 +9,9 @@ orthogonal polynomials and fitted coordinate changes, each usable on its own.
 
 | Package | What it holds |
 |---|---|
-| `delphi.truncated` | Fitting truncated distributions, with a known or unknown truncation set |
+| `delphi.distributions` | Fitting truncated distributions, with a known or unknown truncation set |
 | `delphi.stats` | Linear models and the Lasso; truncated linear, Lasso, logistic, probit and multinomial logistic regression, and truncated LQR |
-| `delphi.distributions` | Distributions to sample from: exponential families, and truncated normal and Gumbel |
+| `delphi.probability` | Distributions to sample from: exponential families, and truncated normal and Gumbel |
 | `delphi.pu_learning` | Learning a set from positive samples and reference distributions |
 | `delphi.detection` | Testing whether a sample was truncated |
 | `delphi.learning` | L1 (quantile) regression and constrained regression |
@@ -97,7 +97,7 @@ asdf has plugins for Poetry and just as well (`asdf plugin add poetry`,
 ## Truncated Distributions
 
 Each model is fit by projected stochastic gradient descent on the truncated
-negative log-likelihood. All live in `delphi.truncated.distributions`.
+negative log-likelihood. All live in `delphi.distributions.truncated`.
 Families whose sufficient statistics are strongly correlated on the
 truncation set, such as the inverse Gaussian's `x` and `1 / x` or the
 two-parameter Gamma's `log x` and `x`, set `precondition`: each step of the
@@ -107,39 +107,39 @@ truth.
 
 | Model | Module | Example |
 |---|---|---|
-| `TruncatedMultivariateNormal` | [`truncated_multivariate_normal`](delphi/truncated/distributions/truncated_multivariate_normal.py) | [Quickstart](#quickstart), [Unknown truncation](#unknown-truncation) |
-| `TruncatedNormal` | [`truncated_normal`](delphi/truncated/distributions/truncated_normal.py) | |
-| `TruncatedNormalKnownVariance` | [`truncated_normal_known_variance`](delphi/truncated/distributions/truncated_normal_known_variance.py) | |
-| `TruncatedExponential` | [`truncated_exponential`](delphi/truncated/distributions/truncated_exponential.py) | [Learning the truncation set](#learning-the-truncation-set) |
-| `TruncatedPoisson` | [`truncated_poisson`](delphi/truncated/distributions/truncated_poisson.py) | |
-| `TruncatedWeibull` | [`truncated_weibull`](delphi/truncated/distributions/truncated_weibull.py) | |
-| `TruncatedBooleanProduct` | [`truncated_boolean_product`](delphi/truncated/distributions/truncated_boolean_product.py) | |
-| `TruncatedGamma` | [`truncated_gamma`](delphi/truncated/distributions/truncated_gamma.py) | |
-| `TruncatedPareto` | [`truncated_pareto`](delphi/truncated/distributions/truncated_pareto.py) | |
-| `TruncatedBeta` | [`truncated_beta`](delphi/truncated/distributions/truncated_beta.py) | |
-| `TruncatedLogNormal` | [`truncated_log_normal`](delphi/truncated/distributions/truncated_log_normal.py) | |
-| `TruncatedBinomial` | [`truncated_binomial`](delphi/truncated/distributions/truncated_binomial.py) | |
-| `TruncatedGeometric` | [`truncated_geometric`](delphi/truncated/distributions/truncated_geometric.py) | |
-| `TruncatedNegativeBinomial` | [`truncated_negative_binomial`](delphi/truncated/distributions/truncated_negative_binomial.py) | |
-| `TruncatedLaplace` | [`truncated_laplace`](delphi/truncated/distributions/truncated_laplace.py) | |
-| `TruncatedChi2` | [`truncated_chi2`](delphi/truncated/distributions/truncated_chi2.py) | |
-| `TruncatedContinuousBernoulli` | [`truncated_continuous_bernoulli`](delphi/truncated/distributions/truncated_continuous_bernoulli.py) | |
-| `TruncatedVonMises` | [`truncated_von_mises`](delphi/truncated/distributions/truncated_von_mises.py) | |
-| `TruncatedDirichlet` | [`truncated_dirichlet`](delphi/truncated/distributions/truncated_dirichlet.py) | |
-| `TruncatedHalfNormal` | [`truncated_half_normal`](delphi/truncated/distributions/truncated_half_normal.py) | |
-| `TruncatedInverseGamma` | [`truncated_inverse_gamma`](delphi/truncated/distributions/truncated_inverse_gamma.py) | |
-| `TruncatedMultinomial` | [`truncated_multinomial`](delphi/truncated/distributions/truncated_multinomial.py) | |
-| `TruncatedRayleigh` | [`truncated_rayleigh`](delphi/truncated/distributions/truncated_rayleigh.py) | |
-| `TruncatedInverseGaussian` | [`truncated_inverse_gaussian`](delphi/truncated/distributions/truncated_inverse_gaussian.py) | |
-| `TruncatedGammaUnknownConcentration` | [`truncated_gamma_unknown_concentration`](delphi/truncated/distributions/truncated_gamma_unknown_concentration.py) | |
-| `TruncatedWishart` | [`truncated_wishart`](delphi/truncated/distributions/truncated_wishart.py) | |
-| `TruncatedMaxwell` | [`truncated_maxwell`](delphi/truncated/distributions/truncated_maxwell.py) | |
-| `TruncatedGumbel` | [`truncated_gumbel`](delphi/truncated/distributions/truncated_gumbel.py) | |
-| `TruncatedLevy` | [`truncated_levy`](delphi/truncated/distributions/truncated_levy.py) | |
-| `TruncatedLogarithmic` | [`truncated_logarithmic`](delphi/truncated/distributions/truncated_logarithmic.py) | |
-| `TruncatedBetaPrime` | [`truncated_beta_prime`](delphi/truncated/distributions/truncated_beta_prime.py) | |
-| `TruncatedInverseGammaUnknownConcentration` | [`truncated_inverse_gamma_unknown_concentration`](delphi/truncated/distributions/truncated_inverse_gamma_unknown_concentration.py) | |
-| `TruncatedInverseWishart` | [`truncated_inverse_wishart`](delphi/truncated/distributions/truncated_inverse_wishart.py) | |
+| `TruncatedMultivariateNormal` | [`truncated_multivariate_normal`](delphi/distributions/truncated/truncated_multivariate_normal.py) | [Quickstart](#quickstart), [Unknown truncation](#unknown-truncation) |
+| `TruncatedNormal` | [`truncated_normal`](delphi/distributions/truncated/truncated_normal.py) | |
+| `TruncatedNormalKnownVariance` | [`truncated_normal_known_variance`](delphi/distributions/truncated/truncated_normal_known_variance.py) | |
+| `TruncatedExponential` | [`truncated_exponential`](delphi/distributions/truncated/truncated_exponential.py) | [Learning the truncation set](#learning-the-truncation-set) |
+| `TruncatedPoisson` | [`truncated_poisson`](delphi/distributions/truncated/truncated_poisson.py) | |
+| `TruncatedWeibull` | [`truncated_weibull`](delphi/distributions/truncated/truncated_weibull.py) | |
+| `TruncatedBooleanProduct` | [`truncated_boolean_product`](delphi/distributions/truncated/truncated_boolean_product.py) | |
+| `TruncatedGamma` | [`truncated_gamma`](delphi/distributions/truncated/truncated_gamma.py) | |
+| `TruncatedPareto` | [`truncated_pareto`](delphi/distributions/truncated/truncated_pareto.py) | |
+| `TruncatedBeta` | [`truncated_beta`](delphi/distributions/truncated/truncated_beta.py) | |
+| `TruncatedLogNormal` | [`truncated_log_normal`](delphi/distributions/truncated/truncated_log_normal.py) | |
+| `TruncatedBinomial` | [`truncated_binomial`](delphi/distributions/truncated/truncated_binomial.py) | |
+| `TruncatedGeometric` | [`truncated_geometric`](delphi/distributions/truncated/truncated_geometric.py) | |
+| `TruncatedNegativeBinomial` | [`truncated_negative_binomial`](delphi/distributions/truncated/truncated_negative_binomial.py) | |
+| `TruncatedLaplace` | [`truncated_laplace`](delphi/distributions/truncated/truncated_laplace.py) | |
+| `TruncatedChi2` | [`truncated_chi2`](delphi/distributions/truncated/truncated_chi2.py) | |
+| `TruncatedContinuousBernoulli` | [`truncated_continuous_bernoulli`](delphi/distributions/truncated/truncated_continuous_bernoulli.py) | |
+| `TruncatedVonMises` | [`truncated_von_mises`](delphi/distributions/truncated/truncated_von_mises.py) | |
+| `TruncatedDirichlet` | [`truncated_dirichlet`](delphi/distributions/truncated/truncated_dirichlet.py) | |
+| `TruncatedHalfNormal` | [`truncated_half_normal`](delphi/distributions/truncated/truncated_half_normal.py) | |
+| `TruncatedInverseGamma` | [`truncated_inverse_gamma`](delphi/distributions/truncated/truncated_inverse_gamma.py) | |
+| `TruncatedMultinomial` | [`truncated_multinomial`](delphi/distributions/truncated/truncated_multinomial.py) | |
+| `TruncatedRayleigh` | [`truncated_rayleigh`](delphi/distributions/truncated/truncated_rayleigh.py) | |
+| `TruncatedInverseGaussian` | [`truncated_inverse_gaussian`](delphi/distributions/truncated/truncated_inverse_gaussian.py) | |
+| `TruncatedGammaUnknownConcentration` | [`truncated_gamma_unknown_concentration`](delphi/distributions/truncated/truncated_gamma_unknown_concentration.py) | |
+| `TruncatedWishart` | [`truncated_wishart`](delphi/distributions/truncated/truncated_wishart.py) | |
+| `TruncatedMaxwell` | [`truncated_maxwell`](delphi/distributions/truncated/truncated_maxwell.py) | |
+| `TruncatedGumbel` | [`truncated_gumbel`](delphi/distributions/truncated/truncated_gumbel.py) | |
+| `TruncatedLevy` | [`truncated_levy`](delphi/distributions/truncated/truncated_levy.py) | |
+| `TruncatedLogarithmic` | [`truncated_logarithmic`](delphi/distributions/truncated/truncated_logarithmic.py) | |
+| `TruncatedBetaPrime` | [`truncated_beta_prime`](delphi/distributions/truncated/truncated_beta_prime.py) | |
+| `TruncatedInverseGammaUnknownConcentration` | [`truncated_inverse_gamma_unknown_concentration`](delphi/distributions/truncated/truncated_inverse_gamma_unknown_concentration.py) | |
+| `TruncatedInverseWishart` | [`truncated_inverse_wishart`](delphi/distributions/truncated/truncated_inverse_wishart.py) | |
 
 `TruncatedMultivariateNormal` covers every case of the normal: pass `phi`
 when the set can be queried, leave it out when it cannot (see
@@ -149,8 +149,8 @@ has its own models:
 
 | Model | Module | Example |
 |---|---|---|
-| `UnknownTruncationNormal` | [`unknown_truncated_normal`](delphi/truncated/distributions/unknown_truncated_normal.py) | |
-| `UnknownTruncationNormalKnownVariance` | [`unknown_truncated_normal_known_variance`](delphi/truncated/distributions/unknown_truncated_normal_known_variance.py) | |
+| `UnknownTruncationNormal` | [`unknown_truncated_normal`](delphi/distributions/truncated/unknown_truncated_normal.py) | |
+| `UnknownTruncationNormalKnownVariance` | [`unknown_truncated_normal_known_variance`](delphi/distributions/truncated/unknown_truncated_normal_known_variance.py) | |
 
 ### Quickstart
 
@@ -160,7 +160,7 @@ A correlated Gaussian, observed only where `x0 + x1 > 1`:
 import torch as ch
 import torch.distributions
 
-from delphi.truncated.distributions import truncated_multivariate_normal
+from delphi.distributions.truncated import truncated_multivariate_normal
 
 ch.manual_seed(0)
 
@@ -274,7 +274,7 @@ Leave out `phi`:
 import torch as ch
 import torch.distributions
 
-from delphi.truncated.distributions import truncated_multivariate_normal
+from delphi.distributions.truncated import truncated_multivariate_normal
 
 ch.manual_seed(0)
 
@@ -337,7 +337,7 @@ the Hermite expansion.
 import torch as ch
 import torch.distributions
 
-from delphi.truncated.distributions import truncated_exponential
+from delphi.distributions.truncated import truncated_exponential
 
 ch.manual_seed(0)
 
@@ -691,10 +691,10 @@ A model subclasses `DelphiModel` and supplies:
 
 The truncated distributions add two layers on top of this:
 
-- **`delphi/distributions/exponential_family/<family>.py`** wraps the torch distribution in
+- **`delphi/probability/exponential_family/<family>.py`** wraps the torch distribution in
   natural parameters: its sufficient statistic `T(x)`, `to_natural`,
   `to_canonical` and `log_prob`.
-- **`delphi/truncated/distributions/truncated_<family>.py`** is the model. It
+- **`delphi/distributions/truncated/truncated_<family>.py`** is the model. It
   subclasses `TruncatedExponentialFamilyDistribution`, which supplies the
   truncated NLL, its Hessian and the NLL's sublevel set (`SublevelSet`) as
   its projection set. The family adds its starting point
@@ -791,7 +791,7 @@ poly = transformed.Transformed(hermite.Hermite(4, prob=True, norm=True), log)
 
 ### Adding a distribution
 
-1. Write the family class in `delphi/distributions/exponential_family/`, and check
+1. Write the family class in `delphi/probability/exponential_family/`, and check
    `<T(x), theta> + log h(x) - log_prob(x)` is constant across samples.
 2. Write the truncated model. If the untruncated MLE has a closed form,
    `_calc_emp_model` returns it. If not, it returns a rough start and the

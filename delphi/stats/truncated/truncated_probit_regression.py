@@ -1,11 +1,10 @@
 # Author: pstefanou12@
 """Truncated probit regression: Gaussian latent noise."""
 
-from delphi.stats.truncated import losses
+from delphi.stats.truncated import losses, sampling
 from delphi.stats.truncated.truncated_binary_regression import (
     TruncatedBinaryRegression,
 )
-from delphi.truncated import sampling
 
 
 class TruncatedProbitRegression(TruncatedBinaryRegression):

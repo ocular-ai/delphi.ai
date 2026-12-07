@@ -1,9 +1,9 @@
 # Contributing to delphi
 
-Thanks for helping. This page covers how to set up, what a pull request
-needs, and how releases go out. The coding conventions (style, imports,
-docstrings, naming) are in [AGENTS.md](AGENTS.md); they apply to people
-and coding agents alike.
+Thanks for helping. This page covers how to set up, the code style, what a
+pull request needs, and how releases go out. [AGENTS.md](AGENTS.md) holds
+the full conventions, with examples; they apply to people and coding
+agents alike.
 
 ## Setting up
 
@@ -21,6 +21,37 @@ just hooks      # pre-push hooks that run the static checks
 
 Run everything through `just` or `poetry run`, so your environment matches
 CI's.
+
+## Code style
+
+delphi follows the
+[Google Python Style Guide](https://google.github.io/styleguide/pyguide.html).
+`just lint` and `just fmt` (ruff) enforce the formatting and import order;
+the rest is up to you and review. The points that come up most:
+
+- **Files** start with an author line, `# Author: <github-handle>@`, then a
+  module docstring.
+- **Lines** are at most 80 characters, joined inside parentheses rather
+  than with backslashes.
+- **Imports** name modules, not the names in them: `import delphi.trainer`
+  then `delphi.trainer.Trainer`, and
+  `from delphi.utils import helpers` then `helpers.vech`. Never import
+  relatively. Package `__init__.py` files import nothing.
+- **Docstrings** are Google style (`Args:`, `Returns:`, `Raises:`) on
+  every public module, class and function, with a one-line summary under
+  80 characters. Usage examples go in the module docstring.
+- **Comments** say why, not what, in a line or two of full sentences.
+- **Names** are `lower_with_under` for modules, functions and variables,
+  `CapWords` for classes, and `UPPER_WITH_UNDER` for constants. A module
+  is named after the class it defines.
+- **Types** annotate every public signature, with `Optional[X]` rather
+  than `X | None` and `collections.abc` types (`Sequence`, `Mapping`) for
+  arguments.
+- **Tensors** are built with `ch.tensor(...)`, never `ch.Tensor(...)`.
+- **Errors** raise a specific exception with a message saying what was
+  wrong; `assert` is only for tests.
+- **Hyperparameters** live in pydantic configs under `delphi/configs`, one
+  module per model, not in constructor arguments.
 
 ## Making a change
 
@@ -79,17 +110,35 @@ README entry.
 
 ## Releasing
 
-delphi is published to PyPI as `delphi-ai`.
+delphi is published to PyPI as `delphi-ai` by the **Release** workflow,
+driven by three `just` recipes. You need the [GitHub CLI](https://cli.github.com)
+signed in for `release-test`.
 
-1. Bump `version` in `pyproject.toml` (and in `CITATION.cff` and the README's
-   BibTeX) in a pull request, and merge it.
-2. Optionally, run the **Release** workflow by hand from the Actions tab: it
-   builds from `master` and uploads to TestPyPI, so you can check
-   `pip install -i https://test.pypi.org/simple/ delphi-ai`. TestPyPI
-   rejects a version it already has, so this works once per version.
-3. Publish a GitHub release tagged with the version (`v0.3.0` or `0.3.0`).
-   The Release workflow checks the tag matches `pyproject.toml`, builds the
-   sdist and wheel, and uploads them to PyPI.
+1. Set the new version, which updates `pyproject.toml`, `CITATION.cff` and
+   the README's BibTeX, then commit it and merge it to `master`:
+
+   ```bash
+   just bump 0.3.1
+   ```
+
+2. Optionally, try the build on TestPyPI first, from any pushed branch:
+
+   ```bash
+   just release-test
+   pip install -i https://test.pypi.org/simple/ delphi-ai
+   ```
+
+   An index rejects a version it already has, so bump again to retry.
+
+3. Release from an up-to-date, clean `master`:
+
+   ```bash
+   just release
+   ```
+
+   This tags the head `v<version>` and pushes the tag. The workflow checks
+   the tag matches `pyproject.toml`, builds the sdist and wheel, and
+   uploads them to PyPI. `gh run watch` follows it.
 
 ## Reporting a problem
 

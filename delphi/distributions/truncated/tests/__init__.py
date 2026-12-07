@@ -1,2 +1,2 @@
 # Author: pstefanou12@
-"""Tests for delphi.distributions.truncated."""
+"""Tests for the truncated distribution models."""
