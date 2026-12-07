@@ -319,11 +319,6 @@ def _title(cls: type, package: str) -> str:
     return " ".join(words)
 
 
-def _snake(name: str) -> str:
-    """Return a CamelCase name in snake_case, as its module would be named."""
-    return "_".join(word.lower() for word in _words(name))
-
-
 def _package_of(module: str) -> str:
     """Return a module's package, as the docs place it."""
     return module.rsplit(".", 1)[0]
@@ -391,7 +386,11 @@ class _Exporter:
             and not name.startswith("_")
             and not issubclass(value, pydantic.BaseModel)
         ]
-        namesake = next((cls for cls in public if _snake(cls.__name__) == leaf), None)
+        # Underscores are compared away, so L1Regression names l1_regression.
+        namesake = next(
+            (cls for cls in public if cls.__name__.lower() == leaf.replace("_", "")),
+            None,
+        )
         if namesake is None:
             return
         yield from (cls for cls in public if issubclass(cls, namesake))
