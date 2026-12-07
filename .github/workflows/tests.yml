@@ -44,6 +44,18 @@ jobs:
       - name: Static checks
         run: just check
 
+      # The docs site reads this manifest from each release, so a public
+      # class the exporter cannot document fails here, not in the docs.
+      - name: Export the docs API
+        run: just docs-api
+
+      - name: Upload the docs API
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-api
+          path: build/api/
+
   quick:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
