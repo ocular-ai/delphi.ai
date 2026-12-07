@@ -15,7 +15,7 @@ class Distribution(DelphiModel[base.ConfigT], Generic[base.ConfigT]):  # pylint:
     def __init__(
         self,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize the distribution model.

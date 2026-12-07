@@ -101,30 +101,27 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
     def __init__(
         self,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize DelphiModel.
 
         Args:
             hyperparameters: Overrides of the ``defaults`` config's fields,
-                validated and stored as ``self.hyperparameters``; None keeps
-                every default.
+                as a mapping or a config instance (see ``base.resolve``),
+                stored as ``self.hyperparameters``; None keeps every default.
             generator: The source of the model's randomness; None draws from
                 torch's default generator, so a fit is then reproducible
                 only under ``torch.manual_seed``.
 
         Raises:
-            TypeError: If hyperparameters is neither None nor a dict.
+            TypeError: If hyperparameters is neither None, a mapping, nor a
+                config ``base.resolve`` accepts.
         """
         super().__init__()
-        if hyperparameters is None:
-            hyperparameters = {}
-        if not isinstance(hyperparameters, dict):
-            raise TypeError(
-                f"hyperparameters is type {type(hyperparameters).__name__}; expected a dict."
-            )
-        self.hyperparameters: base.ConfigT = self.defaults(**hyperparameters)
+        self.hyperparameters: base.ConfigT = base.resolve(
+            self.defaults, hyperparameters
+        )
         if (
             self.defaults.model_fields["dtype"].default == "float64"
             and self.hyperparameters.dtype == "float32"

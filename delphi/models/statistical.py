@@ -11,6 +11,7 @@ from typing import Generic, Optional, TypeVar
 import torch as ch
 import torch.utils.data
 
+from delphi.configs import base
 from delphi.configs.models import statistical
 from delphi.delphi import DelphiModel
 import delphi.trainer
@@ -33,7 +34,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
     def __init__(
         self,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize the model.

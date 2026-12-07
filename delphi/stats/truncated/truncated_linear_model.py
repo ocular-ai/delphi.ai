@@ -17,6 +17,7 @@ import torch as ch
 import torch.nn
 import torch.utils.data
 
+from delphi.configs import base
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
 from delphi.models.psgd import PSGDModel
@@ -69,7 +70,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         emp_weight: Optional[ch.Tensor] = None,
         rand_seed: Optional[int] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize the truncated linear model.
@@ -82,7 +83,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
                 (d + 1, k) with the intercept as its last row, in the data's
                 units.
             rand_seed: Deprecated; pass generator instead.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
             generator: The source of the fit's randomness; None draws from
                 torch's default generator.
 

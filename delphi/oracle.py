@@ -17,6 +17,7 @@ import warnings
 import torch as ch
 import torch.distributions
 
+from delphi.configs import base
 from delphi.learning import l1_regression
 from delphi.torchnomials import hermite
 import delphi.torchnomials.polynomial
@@ -254,6 +255,7 @@ class PolynomialThreshold(Oracle):  # pylint: disable=too-few-public-methods
 
     Attributes:
         polynomial: The basis, whose coefficients fit sets.
+        hyperparameters: The L1 regression's config.
         threshold: tau, set by fit.
         regression: The fitted L1 regression, set by fit.
     """
@@ -262,17 +264,20 @@ class PolynomialThreshold(Oracle):  # pylint: disable=too-few-public-methods
         self,
         polynomial: delphi.torchnomials.polynomial.Polynomial,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize an unfit threshold over a polynomial basis.
 
         Args:
             polynomial: The basis to regress over; fit overwrites its
                 coefficients.
-            hyperparameters: Overrides of the L1 regression's config.
+            hyperparameters: Overrides of the L1 regression's config, as a
+                mapping or a config.
         """
         self.polynomial = polynomial
-        self.hyperparameters = hyperparameters
+        self.hyperparameters = base.resolve(
+            l1_regression.L1Regression.defaults, hyperparameters
+        )
         self.threshold: Optional[float] = None
         self.regression: Optional[l1_regression.L1Regression] = None
 

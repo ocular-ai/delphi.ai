@@ -10,6 +10,7 @@ from typing import ClassVar, Generic, Optional, TypeVar
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.configs.models import psgd
 from delphi.models.statistical import StatisticalModel
 from delphi.projection_sets import projection_set
@@ -43,7 +44,7 @@ class PSGDModel(StatisticalModel[_PSGDConfigT], Generic[_PSGDConfigT], abc.ABC):
     def __init__(
         self,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize the model.

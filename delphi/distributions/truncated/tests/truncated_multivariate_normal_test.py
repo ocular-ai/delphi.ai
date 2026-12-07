@@ -12,6 +12,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.configs.distributions.truncated import multivariate_normal
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal as known_mvn,
 )
@@ -196,6 +197,25 @@ def test_l1_truncation_set_is_learned():
     model.fit(_sample(_half_plane))
     assert isinstance(model.truncation_set(), delphi.oracle.PolynomialThreshold)
     assert model.truncation_set() is model.estimator_.phi
+
+
+def test_a_config_instance_reaches_the_estimator_as_a_copy():
+    given = multivariate_normal.TruncatedMultivariateNormalConfig(
+        **_KNOWN_HYPERPARAMETERS
+    )
+    model = truncated_multivariate_normal.TruncatedMultivariateNormal(
+        phi=_half_plane, hyperparameters=given
+    )
+    expected = _model(_half_plane, None).estimator_.hyperparameters
+    assert model.estimator_.hyperparameters == expected
+    assert model.estimator_.hyperparameters is not given
+
+
+def test_the_other_estimators_config_raises():
+    with pytest.raises(TypeError, match="UnknownTruncationMultivariateNormalConfig"):
+        truncated_multivariate_normal.TruncatedMultivariateNormal(
+            hyperparameters=multivariate_normal.TruncatedMultivariateNormalConfig()
+        )
 
 
 def test_unknown_method_raises():

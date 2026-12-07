@@ -305,3 +305,47 @@ def test_configs_construct_nothing() -> None:
             if isinstance(node, ast.Attribute):
                 name = _dotted(node)
                 assert "optim" not in name.split("."), f"{path} references {name}"
+
+
+def test_resolve_builds_defaults_and_mappings() -> None:
+    """None gives every default; a mapping overrides as keyword arguments."""
+    config_class = regression_configs.TruncatedRegressionConfig
+    assert base.resolve(config_class, None) == config_class()
+    assert base.resolve(config_class, {"lr": 0.5}) == config_class(lr=0.5)
+
+
+def test_resolve_copies_an_instance() -> None:
+    """The caller's instance is never the one a model goes on to mutate."""
+    given = regression_configs.TruncatedRegressionConfig(lr=0.5)
+    resolved = base.resolve(regression_configs.TruncatedRegressionConfig, given)
+    assert resolved == given
+    assert resolved is not given
+    resolved.lr = 0.1
+    assert given.lr == 0.5
+
+
+def test_resolve_keeps_a_subclass_instance() -> None:
+    """A subclass declares every field the requested config does."""
+    given = regression_configs.TruncatedUnknownVarianceRegressionConfig(lr=0.5)
+    resolved = base.resolve(regression_configs.TruncatedRegressionConfig, given)
+    assert resolved == given
+
+
+def test_resolve_lifts_a_parent_instance() -> None:
+    """A parent's set fields override; the rest take the child's defaults."""
+    parent = regression_configs.TruncatedRegressionConfig(lr=0.5)
+    child = regression_configs.TruncatedLinearDynamicalSystemConfig
+    resolved = base.resolve(child, parent)
+    assert resolved == child(lr=0.5)
+    assert resolved.shuffle is False
+
+
+@pytest.mark.parametrize(
+    "hyperparameters",
+    [linear.LassoConfig(), [("lr", 0.5)]],
+    ids=["unrelated_config", "sequence"],
+)
+def test_resolve_rejects_other_types(hyperparameters) -> None:
+    """Neither an unrelated config nor a non-mapping is guessed at."""
+    with pytest.raises(TypeError, match="TruncatedRegressionConfig"):
+        base.resolve(regression_configs.TruncatedRegressionConfig, hyperparameters)

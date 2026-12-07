@@ -7,6 +7,11 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.configs.pu_learning import (
+    constrained_regression_set as constrained_regression_set_configs,
+)
+import delphi.oracle
+from delphi.pu_learning import constrained_regression_set
 from delphi.torchnomials import hermite, laguerre, polynomial
 import delphi.truncation_set
 
@@ -175,3 +180,29 @@ def test_rho_outside_the_unit_interval_raises(rho):
 def test_mismatched_samples_raise(positive, unlabeled, match):
     with pytest.raises(ValueError, match=match):
         delphi.truncation_set.positive_unlabeled_sample(positive, unlabeled)
+
+
+def test_constrained_learner_leaves_a_config_instance_unchanged():
+    overrides = {"rounds": 1, "evaluation_samples": 2000}
+    config_class = constrained_regression_set_configs.ConstrainedRegressionSetConfig
+    given = config_class(**overrides)
+
+    def learn(hyperparameters) -> delphi.oracle.Oracle:
+        ch.manual_seed(0)
+        positive = _normal().sample((2000,))
+        return delphi.truncation_set.learn_truncation_set(
+            positive[_disc(positive)],
+            _normal(),
+            hermite.Hermite(2, 2, prob=True, norm=True),
+            learner="constrained",
+            rho=1e-3,
+            hyperparameters=hyperparameters,
+        )
+
+    from_instance = learn(given)
+    assert isinstance(
+        from_instance, constrained_regression_set.ConstrainedRegressionSet
+    )
+    assert from_instance.hyperparameters == config_class(**overrides, rho=1e-3)
+    assert from_instance.reference_mass_ == learn(overrides).reference_mass_
+    assert given == config_class(**overrides)

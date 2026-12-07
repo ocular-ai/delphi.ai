@@ -13,6 +13,7 @@ from cox.store import Store
 import numpy as np
 import torch as ch
 
+from delphi.configs import base
 from delphi.configs.stats.truncated import lqr, regression
 from delphi.sampling import rng
 from delphi.stats import linear_model
@@ -42,7 +43,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         m: int,  # pylint: disable=invalid-name
         rand_seed: Optional[int] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedLQR.
@@ -52,11 +53,12 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             d (int): state dimension of matrix A
             m (int): input dimension of matrix B; must satisfy m >= d
             rand_seed: Deprecated; pass generator instead.
-            hyperparameters: hyperparameter dict
+            hyperparameters: overrides of TruncatedLQRConfig, as a mapping or
+                a config
             generator: The source of the regressions' randomness; None draws
                 from torch's default generator.
         """
-        self.hyperparameters = lqr.TruncatedLQRConfig(**(hyperparameters or {}))
+        self.hyperparameters = base.resolve(lqr.TruncatedLQRConfig, hyperparameters)
         assert m >= d, f"m must be greater than or equal to d; d: {d} and m: {m}"
         assert (
             self.hyperparameters.target_thickness != float("inf")

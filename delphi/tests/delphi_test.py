@@ -7,6 +7,8 @@ import pydantic
 import pytest
 import torch
 
+from delphi.configs import base
+from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import regression
 import delphi.delphi
 from delphi.delphi import DelphiModel
@@ -19,7 +21,7 @@ class Model(DelphiModel[regression.TruncatedRegressionConfig]):
 
     defaults = regression.TruncatedRegressionConfig
 
-    def __init__(self, hyperparameters: dict):
+    def __init__(self, hyperparameters: base.Hyperparameters):
         super().__init__(hyperparameters=hyperparameters)
         self.linear = torch.nn.Linear(2, 1)
 
@@ -34,7 +36,7 @@ class SiblingModel(DelphiModel[regression.TruncatedRegressionConfig]):
 
     defaults = regression.TruncatedRegressionConfig
 
-    def __init__(self, hyperparameters: dict):
+    def __init__(self, hyperparameters: base.Hyperparameters):
         super().__init__(hyperparameters=hyperparameters)
         self.linear = torch.nn.Linear(2, 1)
 
@@ -203,3 +205,18 @@ def test_sections_are_module_level_not_model_state() -> None:
         issubclass(section, pydantic.BaseModel)
         for _, section in delphi.delphi.OPTIMIZER_SECTIONS.values()
     )
+
+
+def test_a_config_instance_configures_like_its_dict() -> None:
+    """The model holds a copy, so its edits never reach the caller's."""
+    given = regression.TruncatedRegressionConfig(lr=0.5, epochs=3)
+    model = Model(given)
+    assert model.hyperparameters == Model({"lr": 0.5, "epochs": 3}).hyperparameters
+    model.hyperparameters.lr = 0.1
+    assert given.lr == 0.5
+
+
+def test_a_config_of_another_model_raises() -> None:
+    """A config the model's defaults cannot take is not guessed at."""
+    with pytest.raises(TypeError, match="TruncatedRegressionConfig"):
+        Model(linear.LassoConfig())

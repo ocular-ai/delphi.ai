@@ -20,6 +20,7 @@ import torch.distributions.constraints
 import torch.distributions.transforms
 import torch.utils.data
 
+from delphi.configs import base as base_configs
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
 from delphi.models.psgd import PSGDModel
@@ -161,7 +162,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         phi: Optional[Callable],
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base_configs.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedExponentialFamilyDistribution.
@@ -170,7 +171,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability in (0, 1]; estimated from phi at the
                 empirical initialization when omitted.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
             generator: The source of the fit's randomness; None draws from
                 torch's default generator.
 

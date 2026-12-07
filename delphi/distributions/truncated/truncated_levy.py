@@ -9,6 +9,7 @@ import torch as ch
 import torch.distributions.transforms
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     exponential_family as exponential_family_configs,
 )
@@ -34,7 +35,7 @@ class TruncatedLevy(
         loc: ch.Tensor,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize TruncatedLevy.
@@ -43,7 +44,7 @@ class TruncatedLevy(
             phi: Truncation set oracle; None learns it from the sample.
             loc: Known location, one per coordinate.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
             generator: The source of the fit's randomness; None draws
                 from torch's default generator.
         """

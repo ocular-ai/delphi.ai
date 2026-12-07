@@ -8,6 +8,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.distributions.truncated import unknown_truncated_multivariate_normal
 
 
@@ -22,14 +23,14 @@ class UnknownTruncationNormal(
         self,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize UnknownTruncationNormal.
 
         Args:
             alpha: Survival mass of the set in (0, 1), if known.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
             generator: The source of the fit's randomness; None draws
                 from torch's default generator.
         """

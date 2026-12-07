@@ -37,6 +37,7 @@ import warnings
 import torch as ch
 import torch.distributions
 
+from delphi.configs import base
 from delphi.configs.pu_learning import constrained_regression_set
 from delphi.learning import constrained_regression
 import delphi.oracle
@@ -74,7 +75,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         self,
         polynomial: delphi.torchnomials.polynomial.Polynomial,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize an unfit learner.
@@ -82,16 +83,16 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         Args:
             polynomial: The basis to fit over, in the samples' coordinates;
                 its span must hold the constants.
-            hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``.
+            hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``,
+                as a mapping or a config.
             generator: The source of the holdout split and reference draws;
                 None draws from torch's default generator.
         """
         self.polynomial = polynomial
         self.generator = generator
-        self.hyperparameters = (
-            constrained_regression_set.ConstrainedRegressionSetConfig(
-                **(hyperparameters or {})
-            )
+        self.hyperparameters = base.resolve(
+            constrained_regression_set.ConstrainedRegressionSetConfig,
+            hyperparameters,
         )
         self.hypotheses_: tuple[list[delphi.oracle.PolynomialThreshold], ...] = ()
         self.kept_: tuple[int, ...] = ()

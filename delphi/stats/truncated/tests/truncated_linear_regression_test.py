@@ -28,6 +28,7 @@ import torch as ch
 import torch.autograd.functional
 import torch.nn.functional
 
+from delphi.configs.stats.truncated import regression as regression_configs
 import delphi.oracle
 from delphi.stats.truncated import truncated_linear_regression
 from delphi.stats.truncated.tests import regression
@@ -724,6 +725,32 @@ def test_dependent_step_is_an_online_newton_step():
     expected = start - eta * ch.linalg.solve(sigma, x @ (x.T @ start - y.T))  # pylint: disable=not-callable
     assert ch.allclose(model.Sigma, sigma)
     assert ch.allclose(model.weight.detach(), expected, atol=1e-5)
+
+
+def test_a_config_instance_configures_like_its_dict_and_stays_unchanged():
+    """Dependent data overwrites lr on its config, never on the caller's.
+
+    The instance is the generic regression config, a parent of the
+    dynamical-system one the model needs.
+    """
+    given = regression_configs.TruncatedRegressionConfig(lr=0.5, num_samples=50)
+
+    def build(hyperparameters):
+        return truncated_linear_regression.TruncatedLinearRegression(
+            delphi.oracle.Identity(),
+            0.5,
+            noise_var=1.0,
+            dependent=True,
+            hyperparameters=hyperparameters,
+        )
+
+    from_instance = build(given).hyperparameters
+    assert from_instance == build({"lr": 0.5, "num_samples": 50}).hyperparameters
+    assert isinstance(
+        from_instance, regression_configs.TruncatedLinearDynamicalSystemConfig
+    )
+    assert from_instance.lr != 0.5
+    assert given == regression_configs.TruncatedRegressionConfig(lr=0.5, num_samples=50)
 
 
 def _log_survival_mass(

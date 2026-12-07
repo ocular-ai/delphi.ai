@@ -39,6 +39,7 @@ import torch.distributions
 import torch.nn
 import torch.utils.data
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
 )
@@ -95,14 +96,14 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize the estimator.
 
         Args:
             alpha: Survival mass of the set in (0, 1), if known.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
             generator: The source of the fit's randomness; None draws from
                 torch's default generator.
 
