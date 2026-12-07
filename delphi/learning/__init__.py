@@ -1,2 +1,2 @@
 # Author: pstefanou12@
-"""Learning routines the truncated estimators build on."""
+"""Learners that other estimators build on."""

@@ -88,6 +88,35 @@ check: fmt-check lint-check pylint typecheck
 # Full gate: the static checks plus the test suite.
 ci: check test
 
+# Build the sdist and wheel into dist/, checking that they ship py.typed
+# and no tests.
+build:
+    rm -rf dist
+    poetry build
+    unzip -l dist/*.whl | grep -q 'delphi/py.typed'
+    ! unzip -l dist/*.whl | grep -qE '/tests/|_test\.py'
+
+# The current branch must be pushed first.
+# Upload the current branch's build to TestPyPI.
+release-test:
+    gh workflow run release.yml --ref "$(git branch --show-current)" -f environment=release-test
+    @echo "Follow it with: gh run watch"
+
+# Pushing the tag runs the Release workflow. Refuses a dirty tree, a branch
+# other than master, or a master that differs from origin's.
+# Tag master's head with pyproject.toml's version and release it to PyPI.
+release:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(poetry version --short)"
+    [ "$(git branch --show-current)" = master ] || { echo "release from master"; exit 1; }
+    [ -z "$(git status --porcelain)" ] || { echo "commit or drop your changes first"; exit 1; }
+    git fetch -q origin master
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ] || { echo "master differs from origin/master"; exit 1; }
+    git tag -a "v$version" -m "delphi $version"
+    git push origin "v$version"
+    echo "Pushed v$version; follow it with: gh run watch"
+
 # Remove tool caches.
 clean:
     rm -rf .mypy_cache .pytest_cache .ruff_cache

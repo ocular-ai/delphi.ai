@@ -1,0 +1,64 @@
+# Author: pstefanou12@
+"""Truncated Dirichlet distribution."""
+
+from collections.abc import Callable
+from typing import Optional
+
+import torch as ch
+import torch.nn
+
+from delphi.configs.distributions.truncated import (
+    exponential_family as exponential_family_configs,
+)
+from delphi.distributions.truncated import truncated_exponential_family_distributions
+from delphi.probability.exponential_family import dirichlet
+
+
+class TruncatedDirichlet(
+    truncated_exponential_family_distributions.TruncatedExponentialFamilyDistribution
+):
+    """Model for truncated Dirichlet distributions."""
+
+    family = dirichlet.Dirichlet
+    defaults = exponential_family_configs.WarmStartedExponentialFamilyDistributionConfig
+    estimate_suffixes = ("concentration_",)
+    # The categories share one normalizer, so they are coupled.
+    independent_coordinates = False
+
+    def __init__(
+        self,
+        phi: Optional[Callable],
+        alpha: Optional[float] = None,
+        *,
+        hyperparameters: Optional[dict] = None,
+        generator: Optional[ch.Generator] = None,
+    ):
+        """Initialize TruncatedDirichlet.
+
+        Args:
+            phi: Truncation set oracle; None learns it from the sample.
+            alpha: Survival probability lower bound.
+            hyperparameters: Hyperparameter dict.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
+        """
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
+
+    def _calc_emp_model(self):
+        """Start at the moment estimate, refined by the warm start."""
+        dataset_s = self.train_loader_.dataset.S
+        mean, var = dataset_s.mean(0), dataset_s.var(0)
+        # Every category gives the total concentration; average them.
+        total = (mean * (1 - mean) / var - 1).mean()
+        self.emp_theta = dirichlet.Dirichlet.to_natural((mean * total).clamp(min=1e-3))
+        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+
+    def _constraints(self, theta):
+        """Clamp theta above -1, so every concentration is positive."""
+        return ch.clamp(theta, min=-1.0 + 1e-6)
+
+    def __str__(self):
+        """Return a human-readable name for this distribution."""
+        return "truncated dirichlet distribution"

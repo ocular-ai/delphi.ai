@@ -1,0 +1,79 @@
+name: Release
+
+# Pushing a version tag (v0.3.0) builds delphi-ai and uploads it to PyPI, so a
+# release needs no pull request; `just release` tags master and pushes it.
+# Running the workflow by hand uploads any branch to the index its
+# environment names: release (PyPI) or release-test (TestPyPI), which
+# `just release-test` does for the current branch.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "release (PyPI) or release-test (TestPyPI)"
+        type: choice
+        options:
+          - release-test
+          - release
+        default: release-test
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install poetry
+        uses: snok/install-poetry@v1
+
+      - name: Install just
+        uses: extractions/setup-just@v2
+
+      - name: Check the tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(poetry version --short)"
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match pyproject version $version"
+            exit 1
+          fi
+
+      - name: Build
+        run: just build
+
+      - name: Upload the distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  # Trusted publishing: the index accepts this job's OIDC token in place of an
+  # API token, for the publisher registered with this environment's name.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment || 'release' }}
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download the distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Upload to the index
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: ${{ (inputs.environment || 'release') == 'release' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}

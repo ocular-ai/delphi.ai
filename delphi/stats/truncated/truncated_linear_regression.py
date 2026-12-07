@@ -40,12 +40,11 @@ import torch as ch
 import torch.autograd.functional
 
 from delphi.configs.stats.truncated import regression
+from delphi.distributions.truncated import summary
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
 from delphi.stats import linear_model
-from delphi.stats.truncated import losses
+from delphi.stats.truncated import losses, sampling
 from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
-from delphi.truncated import sampling
-from delphi.truncated.distributions import summary
 from delphi.utils import constants, helpers
 
 

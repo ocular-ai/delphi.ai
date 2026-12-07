@@ -1,11 +1,11 @@
 cff-version: 1.2.0
 message: "If you use delphi in your work, please cite it as below."
-title: "delphi: statistical estimation from truncated samples"
+title: "delphi: statistics and machine learning in PyTorch"
 type: software
 authors:
   - family-names: Stefanou
     given-names: Patroklos
-version: 0.2.1.9
+version: 0.3.0
 license: MIT
-url: "https://github.com/pstefanou12/delphi.ai"
-repository-code: "https://github.com/pstefanou12/delphi.ai"
+url: "https://github.com/ocular-ai/delphi.ai"
+repository-code: "https://github.com/ocular-ai/delphi.ai"

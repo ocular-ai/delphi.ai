@@ -93,7 +93,7 @@ from typing import Iterable
   from delphi.configs.stats.truncated.regression import TruncatedRegressionConfig
   ```
 
-- **Models** (`delphi.stats.*`, `delphi.truncated.distributions.*`): import
+- **Models** (`delphi.stats.*`, `delphi.distributions.truncated.*`): import
   the module that defines the model.
 
   ```python
