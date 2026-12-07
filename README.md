@@ -255,9 +255,10 @@ model draws from the global RNG, so a fit is reproducible only after
 generator's state, but a fit resumed from one is not bit-identical to one run
 without stopping: the training block's draws were seeded when it began.
 
-**Hyperparameters are a plain dict**, validated against a pydantic config.
-Keys the config does not declare are ignored with a warning, so a misspelled
-key is audible rather than silent.
+**Hyperparameters are a dict or a config instance.** A dict is validated
+against the model's pydantic config, and keys the config does not declare
+are ignored with a warning, so a misspelled key is audible rather than
+silent. A config instance is copied, so the model never changes yours.
 
 **Logging is off until you turn it on.** delphi logs through the standard
 library under the `delphi` logger and installs no handler:
