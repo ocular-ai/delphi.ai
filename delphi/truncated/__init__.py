@@ -1,2 +1,2 @@
 # Author: pstefanou12@
-"""Truncated distribution and regression models subpackage for delphi."""
+"""Fitting truncated distributions, with a known or unknown truncation set."""

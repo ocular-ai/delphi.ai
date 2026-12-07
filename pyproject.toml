@@ -1,18 +1,32 @@
 [tool.poetry]
 name = "delphi-ai"
-version = "0.2.1.9"
-description = "Package for Robust Statistics"
+version = "0.3.0"
+description = "Statistics and machine learning in PyTorch: truncated and censored estimation, learning sets from positive samples, and L1 and constrained regression."
 authors = ["Patroklos Stefanou <patstefanou@gmail.com>"]
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/pstefanou12/delphi"
+homepage = "https://github.com/ocular-ai/delphi.ai"
+repository = "https://github.com/ocular-ai/delphi.ai"
+documentation = "https://pstefanou12.github.io/delphi/"
+keywords = ["statistics", "machine-learning", "pytorch", "truncated-statistics", "pu-learning"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "Programming Language :: Python :: 3",
+    "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
 ]
 packages = [{ include = "delphi" }]
+# The tests sit beside the modules they cover; users need none of them.
+exclude = ["delphi/**/tests/**", "delphi/tests/**"]
 
 [tool.poetry.dependencies]
 python = ">=3.10,<3.15"

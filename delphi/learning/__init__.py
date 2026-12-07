@@ -1,2 +1,2 @@
 # Author: pstefanou12@
-"""Learning routines the truncated estimators build on."""
+"""Regression routines: L1 (quantile) regression and constrained regression."""

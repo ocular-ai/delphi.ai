@@ -1,9 +1,25 @@
 # delphi
 
-Statistical estimation from **truncated** samples: data where every
-observation outside some set is missing entirely, so the sample is a biased
-view of the distribution that produced it. Given a membership oracle for that
-set, delphi recovers the distribution as it was before truncation.
+Statistics and machine learning in PyTorch. delphi's largest area is
+estimation from **truncated** samples: data where every observation outside
+some set is missing entirely, so the sample is a biased view of the
+distribution that produced it. Around that it has learning sets from
+positive samples, detecting truncation, L1 and constrained regression,
+orthogonal polynomials and fitted coordinate changes, each usable on its own.
+
+| Package | What it holds |
+|---|---|
+| `delphi.truncated` | Fitting truncated distributions, with a known or unknown truncation set |
+| `delphi.stats` | Linear models and the Lasso; truncated linear, Lasso, logistic, probit and multinomial logistic regression, and truncated LQR |
+| `delphi.distributions` | Distributions to sample from: exponential families, and truncated normal and Gumbel |
+| `delphi.pu_learning` | Learning a set from positive samples and reference distributions |
+| `delphi.detection` | Testing whether a sample was truncated |
+| `delphi.learning` | L1 (quantile) regression and constrained regression |
+| `delphi.torchnomials` | Orthogonal polynomial bases: Hermite, Laguerre, orthonormal under any distribution |
+| `delphi.transformations` | Coordinate changes fit to data, such as standardization |
+| `delphi.sampling` | Rejection and inverse-transform sampling |
+| `delphi.oracle`, `delphi.truncation_set` | Membership oracles, and learning one from samples |
+| `delphi.trainer` | The training loop every model runs through |
 
 ## Table of Contents
 
@@ -29,8 +45,16 @@ set, delphi recovers the distribution as it was before truncation.
 
 ## Install
 
-delphi needs Python 3.10 to 3.14, [Poetry](https://python-poetry.org) and
-[`just`](https://github.com/casey/just). None of the three needs a version
+delphi needs Python 3.10 to 3.14. From PyPI:
+
+```bash
+pip install delphi-ai
+```
+
+The distribution is `delphi-ai`; the package it installs is `delphi`.
+
+To develop delphi, you also need [Poetry](https://python-poetry.org) and
+[`just`](https://github.com/casey/just). None of them needs a version
 manager, but [asdf](#python-through-asdf) can supply them.
 
 ```bash
@@ -44,7 +68,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -
 Then clone and install delphi:
 
 ```bash
-git clone https://github.com/pstefanou12/delphi.ai.git
+git clone https://github.com/ocular-ai/delphi.ai.git
 cd delphi.ai
 just install    # poetry install --with dev
 just hooks      # pre-push hooks running just check
@@ -780,6 +804,9 @@ poly = transformed.Transformed(hermite.Hermite(4, prob=True, norm=True), log)
 
 ## Development
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the pull request flow and
+releases, and [AGENTS.md](AGENTS.md) for the coding conventions.
+
 ```bash
 just check                 # ruff format, ruff check, pylint --errors-only, mypy
 just test                  # tests affected by your changes
@@ -797,9 +824,9 @@ If you use delphi in your work, please cite it:
 ```bibtex
 @software{stefanou_delphi,
   author  = {Stefanou, Patroklos},
-  title   = {delphi: statistical estimation from truncated samples},
-  url     = {https://github.com/pstefanou12/delphi.ai},
-  version = {0.2.1.9},
+  title   = {delphi: statistics and machine learning in PyTorch},
+  url     = {https://github.com/ocular-ai/delphi.ai},
+  version = {0.3.0},
   year    = {2026},
 }
 ```

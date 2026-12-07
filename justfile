@@ -88,6 +88,14 @@ check: fmt-check lint-check pylint typecheck
 # Full gate: the static checks plus the test suite.
 ci: check test
 
+# Build the sdist and wheel into dist/, checking that they ship py.typed
+# and no tests.
+build:
+    rm -rf dist
+    poetry build
+    unzip -l dist/*.whl | grep -q 'delphi/py.typed'
+    ! unzip -l dist/*.whl | grep -qE '/tests/|_test\.py'
+
 # Remove tool caches.
 clean:
     rm -rf .mypy_cache .pytest_cache .ruff_cache
