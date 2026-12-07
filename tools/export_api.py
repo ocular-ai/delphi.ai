@@ -220,6 +220,10 @@ class ApiManifest(_Schema):
     )
     configs: dict[str, Config]
     references: dict[str, Reference]
+    modules: list[str] = pydantic.Field(
+        description="Every module of the package, tests excepted, so prose "
+        "can be checked for paths that no longer exist."
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -567,7 +571,9 @@ class _Exporter:
         """Document every public class."""
         classes: dict[str, ClassDoc] = {}
         failures = []
+        modules = []
         for module in self.modules():
+            modules.append(module.__name__)
             for cls in self.documented(module):
                 try:
                     record = self.document(cls)
@@ -593,6 +599,7 @@ class _Exporter:
             classes=dict(sorted(classes.items())),
             configs=dict(sorted(self.configs.items())),
             references=dict(sorted(self.references.items())),
+            modules=sorted(modules),
         )
 
 
