@@ -19,6 +19,7 @@ import pytest
 import torch
 
 import delphi
+from delphi.base import errors
 from delphi.configs import base, dataset, optimizers, schedulers
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.configs.stats import linear
@@ -347,5 +348,5 @@ def test_resolve_lifts_a_parent_instance() -> None:
 )
 def test_resolve_rejects_other_types(hyperparameters) -> None:
     """Neither an unrelated config nor a non-mapping is guessed at."""
-    with pytest.raises(TypeError, match="TruncatedRegressionConfig"):
+    with pytest.raises(errors.InvalidArgumentError, match="TruncatedRegressionConfig"):
         base.resolve(regression_configs.TruncatedRegressionConfig, hyperparameters)

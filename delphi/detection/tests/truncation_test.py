@@ -7,6 +7,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
@@ -102,7 +103,9 @@ def test_a_config_instance_is_copied_at_construction():
 
 
 def test_another_config_raises_at_construction():
-    with pytest.raises(TypeError, match="ConstrainedRegressionSetConfig"):
+    with pytest.raises(
+        errors.InvalidArgumentError, match="ConstrainedRegressionSetConfig"
+    ):
         delphi.detection.truncation.TruncationDetector(
             _gaussian_basis(), beta=BETA, hyperparameters=linear.LassoConfig()
         )

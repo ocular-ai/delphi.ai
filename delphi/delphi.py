@@ -109,8 +109,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 stored as ``self.hyperparameters``; None keeps every default.
 
         Raises:
-            TypeError: If hyperparameters is neither None, a mapping, nor a
-                config ``base.resolve`` accepts.
+            errors.InvalidArgumentError: If hyperparameters is neither None,
+                a mapping, nor a config ``base.resolve`` accepts.
         """
         super().__init__()
         self.hyperparameters: base.ConfigT = base.resolve(
