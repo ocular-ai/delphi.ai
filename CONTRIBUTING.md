@@ -111,15 +111,11 @@ README entry.
 ## Releasing
 
 delphi is published to PyPI as `delphi-ai` by the **Release** workflow,
-driven by three `just` recipes. You need the [GitHub CLI](https://cli.github.com)
+driven by two `just` recipes. You need the [GitHub CLI](https://cli.github.com)
 signed in for `release-test`.
 
-1. Set the new version, which updates `pyproject.toml`, `CITATION.cff` and
-   the README's BibTeX, then commit it and merge it to `master`:
-
-   ```bash
-   just bump 0.3.1
-   ```
+1. Set the new version by hand in `pyproject.toml`, `CITATION.cff` and the
+   README's BibTeX, and merge that change to `master`.
 
 2. Optionally, try the build on TestPyPI first, from any pushed branch:
 
@@ -128,7 +124,7 @@ signed in for `release-test`.
    pip install -i https://test.pypi.org/simple/ delphi-ai
    ```
 
-   An index rejects a version it already has, so bump again to retry.
+   An index rejects a version it already has, so raise the version to retry.
 
 3. Release from an up-to-date, clean `master`:
 

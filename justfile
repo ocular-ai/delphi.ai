@@ -96,13 +96,6 @@ build:
     unzip -l dist/*.whl | grep -q 'delphi/py.typed'
     ! unzip -l dist/*.whl | grep -qE '/tests/|_test\.py'
 
-# Set the version in pyproject.toml, CITATION.cff and the README's BibTeX.
-bump VERSION:
-    poetry version "$1"
-    sed -i -E "s/^version: .*/version: $1/" CITATION.cff
-    sed -i -E "s/^(  version = \{)[^}]*(\},)/\1$1\2/" README.md
-    git diff --stat -- pyproject.toml CITATION.cff README.md
-
 # The current branch must be pushed first.
 # Upload the current branch's build to TestPyPI.
 release-test:
