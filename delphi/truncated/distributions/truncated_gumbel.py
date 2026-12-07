@@ -8,6 +8,7 @@ from typing import Optional
 import torch as ch
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import gumbel as gumbel_configs
 from delphi.distributions.exponential_family import gumbel
 from delphi.truncated.distributions import truncated_exponential_family_distributions
@@ -31,7 +32,7 @@ class TruncatedGumbel(
         scale: ch.Tensor,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize TruncatedGumbel.
 
@@ -39,7 +40,7 @@ class TruncatedGumbel(
             phi: Truncation set oracle; None learns it from the sample.
             scale: Known scale, one per coordinate.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, alpha, hyperparameters=hyperparameters)
         self.scale = scale

@@ -100,25 +100,22 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
     # taking Newton steps does, needs no optimizer; the trainer builds none.
     owns_updates: ClassVar[bool] = False
 
-    def __init__(self, *, hyperparameters: Optional[dict] = None):
+    def __init__(self, *, hyperparameters: base.Hyperparameters = None):
         """Initialize DelphiModel.
 
         Args:
             hyperparameters: Overrides of the ``defaults`` config's fields,
-                validated and stored as ``self.hyperparameters``; None keeps
-                every default.
+                as a mapping or a config instance (see ``base.resolve``),
+                stored as ``self.hyperparameters``; None keeps every default.
 
         Raises:
-            TypeError: If hyperparameters is neither None nor a dict.
+            TypeError: If hyperparameters is neither None, a mapping, nor a
+                config ``base.resolve`` accepts.
         """
         super().__init__()
-        if hyperparameters is None:
-            hyperparameters = {}
-        if not isinstance(hyperparameters, dict):
-            raise TypeError(
-                f"hyperparameters is type {type(hyperparameters).__name__}; expected a dict."
-            )
-        self.hyperparameters: base.ConfigT = self.defaults(**hyperparameters)
+        self.hyperparameters: base.ConfigT = base.resolve(
+            self.defaults, hyperparameters
+        )
         if (
             self.defaults.model_fields["dtype"].default == "float64"
             and self.hyperparameters.dtype == "float32"

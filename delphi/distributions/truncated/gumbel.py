@@ -6,6 +6,7 @@ from typing import Optional, Union
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.distributions.exponential_family import gumbel as exponential_family_gumbel
 from delphi.distributions.truncated import truncated
 from delphi.distributions.truncated.truncated import Truncated
@@ -26,7 +27,7 @@ class Gumbel(Truncated, exponential_family_gumbel.Gumbel):
         dims: int,
         phi: Optional[Callable] = None,
         sampler: Union[truncated.Sampler, str] = truncated.Sampler.REJECTION,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize the truncated Gumbel.
 

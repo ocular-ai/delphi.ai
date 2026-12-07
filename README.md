@@ -665,6 +665,14 @@ A model subclasses `DelphiModel` and supplies:
 | `post_warm_start_hook`, `post_training_hook` | adopt the warm start's result; finish after the whole procedure |
 | `step_post_hook`, `run_metrics` | act after each step (e.g. project); report facts about a run |
 
+`hyperparameters` may be a dict of overrides or an instance of the model's
+config class; the model keeps its own copy, so the instance can be reused:
+
+```python
+config = regression.TruncatedRegressionConfig(iterations=5000)
+model = truncated_linear_regression.TruncatedLinearRegression(phi, alpha, hyperparameters=config)
+```
+
 The truncated distributions add two layers on top of this:
 
 - **`delphi/distributions/exponential_family/<family>.py`** wraps the torch distribution in

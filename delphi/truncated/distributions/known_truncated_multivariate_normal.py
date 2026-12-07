@@ -7,6 +7,7 @@ from typing import Optional
 import torch as ch
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     multivariate_normal as multivariate_normal_configs,
 )
@@ -45,14 +46,14 @@ class KnownTruncationMultivariateNormal(
         phi: Optional[Callable],
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize KnownTruncationMultivariateNormal.
 
         Args:
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, alpha, hyperparameters=hyperparameters)
         self.eigenvalue_lower_bound = self.hyperparameters.eigenvalue_lower_bound

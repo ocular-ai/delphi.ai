@@ -20,6 +20,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.configs.stats import linear
 from delphi.delphi import DelphiModel
 import delphi.trainer
@@ -57,7 +58,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         l1: float = 1.0,
         fit_intercept: bool = True,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize an unfit solver.
 

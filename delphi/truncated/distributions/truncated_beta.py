@@ -7,6 +7,7 @@ from typing import Optional
 import torch as ch
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     exponential_family as exponential_family_configs,
 )
@@ -31,14 +32,14 @@ class TruncatedBeta(
         phi: Optional[Callable],
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedBeta.
 
         Args:
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, alpha, hyperparameters=hyperparameters)
 

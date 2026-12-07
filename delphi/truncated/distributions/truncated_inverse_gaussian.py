@@ -8,6 +8,7 @@ import torch as ch
 import torch.distributions.transforms
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     inverse_gaussian as inverse_gaussian_configs,
 )
@@ -32,14 +33,14 @@ class TruncatedInverseGaussian(
         phi: Optional[Callable],
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedInverseGaussian.
 
         Args:
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, alpha, hyperparameters=hyperparameters)
 

@@ -6,6 +6,7 @@ from typing import Optional, Union
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.distributions.exponential_family import normal as exponential_family_normal
 from delphi.distributions.truncated import truncated
 from delphi.distributions.truncated.truncated import Truncated
@@ -24,7 +25,7 @@ class Normal(Truncated, exponential_family_normal.Normal):
         theta: ch.Tensor,
         phi: Optional[Callable] = None,
         sampler: Union[truncated.Sampler, str] = truncated.Sampler.REJECTION,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize the truncated normal.
 

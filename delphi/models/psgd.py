@@ -10,6 +10,7 @@ from typing import ClassVar, Generic, Optional, TypeVar
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.configs.models import psgd
 from delphi.models.statistical import StatisticalModel
 from delphi.projection_sets import projection_set
@@ -40,7 +41,7 @@ class PSGDModel(StatisticalModel[_PSGDConfigT], Generic[_PSGDConfigT], abc.ABC):
     # The stop reason when a phase never projected.
     not_binding_reason: ClassVar[str] = "radius_not_binding"
 
-    def __init__(self, *, hyperparameters: Optional[dict] = None):
+    def __init__(self, *, hyperparameters: base.Hyperparameters = None):
         """Initialize the model.
 
         Args:

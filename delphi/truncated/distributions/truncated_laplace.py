@@ -8,6 +8,7 @@ from typing import Optional
 import torch as ch
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     exponential_family as exponential_family_configs,
 )
@@ -33,7 +34,7 @@ class TruncatedLaplace(
         loc: ch.Tensor,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize TruncatedLaplace.
 
@@ -41,7 +42,7 @@ class TruncatedLaplace(
             phi: Truncation set oracle; None learns it from the sample.
             loc: Known location, one per coordinate.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, alpha, hyperparameters=hyperparameters)
         self.loc = loc

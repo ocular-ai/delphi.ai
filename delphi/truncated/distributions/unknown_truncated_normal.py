@@ -8,6 +8,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.truncated.distributions import unknown_truncated_multivariate_normal
 
 
@@ -19,13 +20,16 @@ class UnknownTruncationNormal(
     estimate_suffixes = ("loc_", "scale_")
 
     def __init__(
-        self, alpha: Optional[float] = None, *, hyperparameters: Optional[dict] = None
+        self,
+        alpha: Optional[float] = None,
+        *,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize UnknownTruncationNormal.
 
         Args:
             alpha: Survival mass of the set in (0, 1), if known.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(alpha, hyperparameters=hyperparameters)
 

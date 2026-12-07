@@ -15,6 +15,7 @@ from typing import Generic, Optional, TypeVar
 import torch as ch
 import torch.optim
 
+from delphi.configs import base
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
 from delphi.stats import linear_model
@@ -57,7 +58,7 @@ class TruncatedClassification(
         phi: Callable,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         sampler: Optional[object] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
@@ -76,7 +77,7 @@ class TruncatedClassification(
             emp_weight: Start in place of the naive fit, which ignores
                 phi; see ``TruncatedLinearModel``.
             rand_seed: Seed applied at the start of every run.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
             ValueError: If alpha exceeds 1/2, which no two label masses

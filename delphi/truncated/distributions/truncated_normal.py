@@ -4,6 +4,7 @@
 from collections.abc import Callable
 from typing import Optional
 
+from delphi.configs import base
 from delphi.truncated.distributions import known_truncated_multivariate_normal
 
 
@@ -19,14 +20,14 @@ class TruncatedNormal(
         phi: Optional[Callable],
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedNormal.
 
         Args:
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, alpha, hyperparameters=hyperparameters)
 

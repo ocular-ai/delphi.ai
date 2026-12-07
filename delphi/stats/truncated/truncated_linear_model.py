@@ -16,6 +16,7 @@ import torch as ch
 import torch.nn
 import torch.utils.data
 
+from delphi.configs import base
 from delphi.configs.stats.truncated import linear
 from delphi.models.psgd import PSGDModel
 from delphi.projection_sets import projection_set
@@ -67,7 +68,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         emp_weight: Optional[ch.Tensor] = None,
         rand_seed: int = 0,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize the truncated linear model.
 
@@ -79,7 +80,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
                 (d + 1, k) with the intercept as its last row, in the data's
                 units.
             rand_seed: Seed applied at the start of every run.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
             ValueError: If alpha lies outside (0, 1].
