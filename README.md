@@ -246,9 +246,10 @@ analysis this follows gives an asymptotic distribution for the estimate.
 Estimates are reported in the coordinates the model was fit in, so after
 standardizing, map them back as in the Quickstart.
 
-**Hyperparameters are a plain dict**, validated against a pydantic config.
-Keys the config does not declare are ignored with a warning, so a misspelled
-key is audible rather than silent.
+**Hyperparameters are a dict or a config instance.** A dict is validated
+against the model's pydantic config, and keys the config does not declare
+are ignored with a warning, so a misspelled key is audible rather than
+silent. A config instance is copied, so the model never changes yours.
 
 **Logging is off until you turn it on.** delphi logs through the standard
 library under the `delphi` logger and installs no handler:
