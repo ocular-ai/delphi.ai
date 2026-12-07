@@ -108,6 +108,16 @@ truncated family end to end. A new model needs a config in `delphi/configs`,
 the model in its package, tests that it recovers known parameters, and a
 README entry.
 
+## Documentation
+
+The [docs site](https://ocular-ai.github.io/pstefanou12.github.io/delphi/) is built from an API manifest
+delphi exports itself: `just docs-api` writes `build/api/api.json` and its
+JSON Schema from the code's docstrings, signatures and configs. CI runs it
+on every pull request and fails if a public class can't be documented, and
+each release attaches both files to its GitHub release, where the site reads
+the version it pins. A class is documented when its module is named after
+it, so keep to that convention for anything public.
+
 ## Releasing
 
 delphi is published to PyPI as `delphi-ai` by the **Release** workflow,

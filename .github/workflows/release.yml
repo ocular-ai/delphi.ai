@@ -4,7 +4,8 @@ name: Release
 # release needs no pull request; `just release` tags master and pushes it.
 # Running the workflow by hand uploads any branch to the index its
 # environment names: release (PyPI) or release-test (TestPyPI), which
-# `just release-test` does for the current branch.
+# `just release-test` does for the current branch. A tag also gets a GitHub
+# release carrying the distributions and the docs site's API manifest.
 on:
   push:
     tags:
@@ -50,11 +51,20 @@ jobs:
       - name: Build
         run: just build
 
+      - name: Export the docs API
+        run: just docs-api
+
       - name: Upload the distributions
         uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
+
+      - name: Upload the docs API
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-api
+          path: build/api/
 
   # Trusted publishing: the index accepts this job's OIDC token in place of an
   # API token, for the publisher registered with this environment's name.
@@ -77,3 +87,33 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: ${{ (inputs.environment || 'release') == 'release' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+
+  # The docs site builds from the api.json attached here, for the version it
+  # pins.
+  github-release:
+    if: github.ref_type == 'tag'
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Download the docs API
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-api
+          path: api/
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+          --title "delphi ${GITHUB_REF_NAME#v}" --generate-notes
+          dist/* api/api.json api/api.schema.json
