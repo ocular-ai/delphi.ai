@@ -7,7 +7,7 @@ license = "MIT"
 readme = "README.md"
 homepage = "https://github.com/ocular-ai/delphi.ai"
 repository = "https://github.com/ocular-ai/delphi.ai"
-documentation = "https://pstefanou12.github.io/delphi/"
+documentation = "https://ocular-ai.github.io/pstefanou12.github.io/delphi/"
 keywords = ["statistics", "machine-learning", "pytorch", "truncated-statistics", "pu-learning"]
 classifiers = [
     "Development Status :: 3 - Alpha",

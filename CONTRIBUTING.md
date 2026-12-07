@@ -110,7 +110,7 @@ README entry.
 
 ## Documentation
 
-The docs site (pstefanou12.github.io/delphi) is built from an API manifest
+The [docs site](https://ocular-ai.github.io/pstefanou12.github.io/delphi/) is built from an API manifest
 delphi exports itself: `just docs-api` writes `build/api/api.json` and its
 JSON Schema from the code's docstrings, signatures and configs. CI runs it
 on every pull request and fails if a public class can't be documented, and
