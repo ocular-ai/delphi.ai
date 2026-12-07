@@ -96,6 +96,11 @@ build:
     unzip -l dist/*.whl | grep -q 'delphi/py.typed'
     ! unzip -l dist/*.whl | grep -qE '/tests/|_test\.py'
 
+# Write the docs site's API manifest and its JSON Schema to build/api/. It
+# fails on a public class it cannot document.
+docs-api:
+    poetry run python tools/export_api.py --out build/api/api.json --schema build/api/api.schema.json
+
 # The current branch must be pushed first.
 # Upload the current branch's build to TestPyPI.
 release-test:
