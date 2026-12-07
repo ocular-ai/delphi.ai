@@ -1,2 +1,2 @@
 # Author: pstefanou12@
-"""Distributions conditioned on a set."""
+"""Estimators of distributions from truncated samples."""

@@ -12,10 +12,10 @@ import torch as ch
 
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import latent_interval, projection_set
+from delphi.stats.truncated import sampling
 from delphi.stats.truncated.truncated_classification import (
     TruncatedClassification,
 )
-from delphi.truncated import sampling
 
 
 class TruncatedBinaryRegression(

@@ -18,11 +18,11 @@ import torch.utils.data
 
 from delphi.configs import base
 from delphi.configs.stats.truncated import linear
+from delphi.distributions.truncated import summary
 from delphi.models.psgd import PSGDModel
 from delphi.projection_sets import projection_set
 from delphi.stats import linear_model
 import delphi.trainer
-from delphi.truncated.distributions import summary
 from delphi.utils import constants, datasets
 
 _TruncatedConfigT = TypeVar(

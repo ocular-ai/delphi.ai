@@ -13,9 +13,8 @@ from typing import Optional
 import pytest
 import torch as ch
 
-from delphi.stats.truncated import truncated_probit_regression
+from delphi.stats.truncated import sampling, truncated_probit_regression
 from delphi.stats.truncated.tests import classification
-from delphi.truncated import sampling
 
 INF = math.inf
 _NOISE = sampling.GAUSSIAN_NOISE
