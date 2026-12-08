@@ -207,13 +207,26 @@ def unknown_bounds(
 def build(
     model_class: Callable[..., Any], phi: Oracle, known: Known, *args, **kwargs
 ) -> Any:
-    """Construct a model given phi, or with phi=None to learn the set."""
+    """Construct a model given phi, or with phi=None to learn the set.
+
+    The model draws from its own seeded generator, which ``fit`` checks.
+    """
+    kwargs.setdefault("generator", ch.Generator().manual_seed(0))
     if known == CONSTRAINED:
         kwargs["hyperparameters"] = {
             **(kwargs.get("hyperparameters") or {}),
             "truncation_set_learner": "constrained",
         }
     return model_class(None if learns_set(known) else phi, *args, **kwargs)
+
+
+def fit(model: Any, S: ch.Tensor) -> None:
+    """Fit model to S and assert the fit left torch's global RNG alone."""
+    state = ch.random.get_rng_state()
+    model.fit(S)
+    assert ch.equal(state, ch.random.get_rng_state()), (
+        f"{type(model).__name__}.fit drew from torch's global RNG despite its generator"
+    )
 
 
 def set_error(
@@ -463,7 +476,7 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
         with pytest.raises(ValueError, match="truncation_set_degree"):
             truncated.fit(sample.S)
         return
-    truncated.fit(sample.S)
+    fit(truncated, sample.S)
     if learns_set(known):
         assert_learned_set(truncated, phi, target, set_tolerance)
 
@@ -602,7 +615,7 @@ def assert_family_distinguishes(  # pylint: disable=too-many-arguments
             with pytest.raises(ValueError, match="truncation_set_degree"):
                 truncated.fit(sample.S)
             return
-        truncated.fit(sample.S)
+        fit(truncated, sample.S)
         if learns_set(known):
             assert_learned_set(truncated, phi, target, set_tolerance)
         fits.append(truncated)
