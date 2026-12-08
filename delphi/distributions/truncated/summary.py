@@ -6,6 +6,7 @@ standard errors or p-values, since neither analysis the library follows gives
 an asymptotic distribution for the estimate.
 """
 
+from delphi.base import errors
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
@@ -25,10 +26,12 @@ def render(model) -> str:
         The report, ready to print.
 
     Raises:
-        RuntimeError: If the model has not been fit.
+        errors.NotFittedError: If the model has not been fit.
     """
     if model.procedure is None:
-        raise RuntimeError(f"{type(model).__name__} has not been fit; call fit first.")
+        raise errors.NotFittedError(
+            f"{type(model).__name__} has not been fit; call fit first."
+        )
     mass = model.mass_on_set(model.avg_params)
     return frame(
         str(model),
@@ -131,7 +134,7 @@ def _curvature(model, mass: float) -> list[tuple[str, str]]:
         mu, smoothness = fisher.FisherLR.spectrum(
             model.hessian(model.avg_params), model.independent_coordinates
         )
-    except ValueError as error:
+    except errors.EstimationError as error:
         rows.append(("curvature", f"skipped: {error}"))
         return rows
     rows += [

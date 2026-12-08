@@ -18,6 +18,7 @@ coordinates.
 import torch as ch
 import torch.nn.functional
 
+from delphi.base import errors
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
 from delphi.stats import linear_model
@@ -57,20 +58,24 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
         TruncatedClassification._check_inputs(X, y)
         integral = not y.is_floating_point() or bool((y == y.round()).all())
         if y.size(1) != 1 or not integral or y.min() < 0:
-            raise ValueError("expected labels in {0, ..., K - 1} shaped (n, 1).")
+            raise errors.InvalidArgumentValueError(
+                "expected labels in {0, ..., K - 1} shaped (n, 1)."
+            )
         if ch.unique(y).numel() != int(y.max()) + 1 or y.max() == 0:
-            raise ValueError("y must hold every label 0, ..., K - 1, for K >= 2.")
+            raise errors.InvalidArgumentValueError(
+                "y must hold every label 0, ..., K - 1, for K >= 2."
+            )
 
     def _calc_emp_model(self, X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Fit classes 1 to K - 1, then start from the naive fit.
 
         Raises:
-            ValueError: If alpha exceeds 1 / K, which K label masses summing
-                to at most 1 cannot all reach.
+            errors.InvalidArgumentValueError: If alpha exceeds 1 / K, which K
+                label masses summing to at most 1 cannot all reach.
         """
         self.k = int(y.max())
         if self.alpha is not None and self.alpha * (self.k + 1) > 1.0:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"alpha bounds all {self.k + 1} label masses, so <= "
                 f"1/{self.k + 1}; got {self.alpha}."
             )

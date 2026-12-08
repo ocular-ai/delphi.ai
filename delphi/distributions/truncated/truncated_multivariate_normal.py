@@ -22,6 +22,7 @@ from typing import Literal, Optional, Union, cast
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal as known_mvn,
@@ -92,16 +93,18 @@ class TruncatedMultivariateNormal:
                 torch's default generator.
 
         Raises:
-            ValueError: If covariance_matrix is not square, or method is not
-                one of the two.
+            errors.InvalidArgumentValueError: If covariance_matrix is not
+                square, or method is not one of the two.
         """
         if method not in ("hermite", "l1"):
-            raise ValueError(f"method must be 'hermite' or 'l1'; got {method!r}.")
+            raise errors.InvalidArgumentValueError(
+                f"method must be 'hermite' or 'l1'; got {method!r}."
+            )
         if covariance_matrix is not None and (
             covariance_matrix.dim() != 2
             or covariance_matrix.size(0) != covariance_matrix.size(1)
         ):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "covariance_matrix must be square; got "
                 f"{tuple(covariance_matrix.shape)}."
             )
@@ -148,7 +151,8 @@ class TruncatedMultivariateNormal:
             The fitted model.
 
         Raises:
-            ValueError: If S's width is not the known covariance's side.
+            errors.InvalidArgumentValueError: If S's width is not the known
+                covariance's side.
         """
         covariance = self.covariance_matrix
         if (
@@ -157,7 +161,7 @@ class TruncatedMultivariateNormal:
             and S.dim() == 2
             and S.size(1) != covariance.size(0)
         ):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"covariance_matrix is {covariance.size(0)} by "
                 f"{covariance.size(0)}, but the samples have {S.size(1)} columns."
             )
@@ -168,14 +172,15 @@ class TruncatedMultivariateNormal:
         """Return the truncation set: phi when given, else the recovered set.
 
         Raises:
-            RuntimeError: If the set is unknown and the model is not fit.
+            errors.NotFittedError: If the set is unknown and the model is not
+                fit.
         """
         if self.phi is not None:
             return self.phi
         if self.method == "l1":
             known = cast(known_mvn.KnownTruncationMultivariateNormal, self.estimator_)
             if known.truncation_set_ is None:
-                raise RuntimeError("the truncation set is learned by fit.")
+                raise errors.NotFittedError("the truncation set is learned by fit.")
             return known.truncation_set_
         # Without phi or "l1", _select built an unknown-truncation estimator.
         unknown = cast(

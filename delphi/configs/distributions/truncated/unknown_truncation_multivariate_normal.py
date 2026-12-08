@@ -5,6 +5,7 @@ from typing import Literal, Optional
 
 import pydantic
 
+from delphi.base import errors
 from delphi.configs.base import DelphiConfig
 
 
@@ -65,7 +66,7 @@ class UnknownTruncationMultivariateNormalConfig(DelphiConfig):
             and self.max_precision is not None
             and self.min_precision > self.max_precision
         ):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"min_precision ({self.min_precision}) must be <= "
                 f"max_precision ({self.max_precision})."
             )

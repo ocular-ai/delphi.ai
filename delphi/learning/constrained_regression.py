@@ -36,6 +36,7 @@ from typing import NamedTuple, Optional, cast
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.learning import (
     constrained_regression as constrained_regression_configs,
@@ -104,16 +105,16 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             self.
 
         Raises:
-            ValueError: If either is not a nonempty matrix, or they differ in
-                columns.
+            errors.InvalidArgumentValueError: If either is not a nonempty
+                matrix, or they differ in columns.
         """
         for name, rows in (("positive", positive), ("reference", reference)):
             if rows.dim() != 2 or rows.size(0) == 0:
-                raise ValueError(
+                raise errors.InvalidArgumentValueError(
                     f"{name} must be shaped (n, k) with n > 0; got {tuple(rows.shape)}."
                 )
         if positive.size(1) != reference.size(1):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"positive has {positive.size(1)} columns and reference "
                 f"{reference.size(1)}."
             )

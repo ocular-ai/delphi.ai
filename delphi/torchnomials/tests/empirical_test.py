@@ -5,6 +5,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial
 
 
@@ -124,7 +125,7 @@ def test_singular_gram_raises():
     reference = torch.distributions.Independent(
         torch.distributions.Binomial(3, probs=ch.full((1,), 0.5, dtype=ch.float64)), 1
     )
-    with pytest.raises(ValueError, match="singular"):
+    with pytest.raises(errors.EstimationError, match="singular"):
         empirical.EmpiricalOrthonormal(hermite.Hermite(5), reference)
 
 
@@ -134,5 +135,5 @@ def test_a_reference_on_a_lower_dimensional_set_raises():
     reference = torch.distributions.Dirichlet(
         ch.tensor([2.0, 3.0, 4.0], dtype=ch.float64)
     )
-    with pytest.raises(ValueError, match="singular"):
+    with pytest.raises(errors.EstimationError, match="singular"):
         empirical.EmpiricalOrthonormal(laguerre.Laguerre(2, 3), reference)

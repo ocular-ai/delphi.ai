@@ -10,6 +10,7 @@ import math
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import latent_interval, projection_set
 from delphi.stats.truncated import sampling
@@ -37,9 +38,13 @@ class TruncatedBinaryRegression(
         """Raise unless y holds both labels 0 and 1, in one column."""
         TruncatedClassification._check_inputs(X, y)
         if y.size(1) != 1 or not ((y == 0) | (y == 1)).all():
-            raise ValueError("expected labels in {0, 1} shaped (n, 1).")
+            raise errors.InvalidArgumentValueError(
+                "expected labels in {0, 1} shaped (n, 1)."
+            )
         if y.min() == y.max():
-            raise ValueError("y holds one label; both are needed.")
+            raise errors.InvalidArgumentValueError(
+                "y holds one label; both are needed."
+            )
 
     def _predicted_label(self, latent: ch.Tensor) -> ch.Tensor:
         return (latent >= 0).long()

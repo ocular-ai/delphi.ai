@@ -6,6 +6,8 @@ from typing import Union
 import torch as ch
 import torch.optim.lr_scheduler
 
+from delphi.base import errors
+
 
 class InverseTimeLR(torch.optim.lr_scheduler.LRScheduler):
     """Decay the learning rate as ``lr / (1 + t / tau)``.
@@ -29,10 +31,10 @@ class InverseTimeLR(torch.optim.lr_scheduler.LRScheduler):
             last_epoch: Index of the last epoch, per the torch convention.
 
         Raises:
-            ValueError: If tau is not positive.
+            errors.InvalidArgumentValueError: If tau is not positive.
         """
         if tau <= 0.0:
-            raise ValueError(f"tau must be positive; got {tau}.")
+            raise errors.InvalidArgumentValueError(f"tau must be positive; got {tau}.")
         self.tau = tau
         super().__init__(optimizer, last_epoch)
 

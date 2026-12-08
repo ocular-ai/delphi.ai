@@ -5,6 +5,7 @@ from typing import Literal, Optional
 
 import pydantic
 
+from delphi.base import errors
 from delphi.configs.models.psgd import PSGDModelConfig
 
 
@@ -86,7 +87,7 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
     def check_radius(self) -> "TruncatedExponentialFamilyDistributionConfig":
         """Validate that min_radius does not exceed max_radius."""
         if self.min_radius > self.max_radius:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"min_radius ({self.min_radius}) must be <= "
                 f"max_radius ({self.max_radius})."
             )

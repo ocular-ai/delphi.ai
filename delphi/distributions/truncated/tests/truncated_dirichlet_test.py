@@ -12,6 +12,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.distributions.truncated import truncated_dirichlet
 from delphi.distributions.truncated.tests import helpers, truncation_sets
 import delphi.oracle
@@ -155,7 +156,7 @@ def test_unknown_truncation_raises():
     ch.manual_seed(0)
     sample = torch.distributions.Dirichlet(ch.tensor([2.0, 3.0, 4.0])).sample([500])
     model = truncated_dirichlet.TruncatedDirichlet(None)
-    with pytest.raises(ValueError, match="truncation_set_degree"):
+    with pytest.raises(errors.EstimationError, match="truncation_set_degree"):
         model.fit(sample[sample[:, 0] > 0.3])
 
 

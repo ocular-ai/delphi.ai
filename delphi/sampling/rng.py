@@ -16,6 +16,8 @@ import warnings
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
+
 # Exclusive bound of a drawn seed, which manual_seed takes as an int64.
 _SEED_BOUND = 2**62
 
@@ -94,7 +96,7 @@ def from_rand_seed(
         stacklevel: The deprecation warning's stack level.
 
     Raises:
-        ValueError: If both are given.
+        errors.InvalidArgumentValueError: If both are given.
     """
     if rand_seed is None:
         return generator
@@ -105,5 +107,5 @@ def from_rand_seed(
         stacklevel=stacklevel,
     )
     if generator is not None:
-        raise ValueError("pass rand_seed or generator, not both.")
+        raise errors.InvalidArgumentValueError("pass rand_seed or generator, not both.")
     return ch.Generator().manual_seed(rand_seed)

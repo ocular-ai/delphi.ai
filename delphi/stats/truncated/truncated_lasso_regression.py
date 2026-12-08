@@ -18,6 +18,7 @@ from typing import Optional, Union, cast
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
@@ -83,12 +84,15 @@ class TruncatedLassoRegression(
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
-            ValueError: If l1 or noise_var is not positive.
+            errors.InvalidArgumentValueError: If l1 or noise_var is not
+                positive.
         """
         if l1 is not None and l1 <= 0.0:
-            raise ValueError(f"l1 must be positive; got {l1}.")
+            raise errors.InvalidArgumentValueError(f"l1 must be positive; got {l1}.")
         if float(noise_var) <= 0.0:
-            raise ValueError(f"noise_var must be positive; got {noise_var}.")
+            raise errors.InvalidArgumentValueError(
+                f"noise_var must be positive; got {noise_var}."
+            )
         super().__init__(
             phi,
             alpha,
@@ -148,9 +152,11 @@ class TruncatedLassoRegression(
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Raise unless X and y are tensors of paired samples, one response each."""
         if not isinstance(X, ch.Tensor) or not isinstance(y, ch.Tensor):
-            raise TypeError(f"X and y must be tensors; got {type(X)} and {type(y)}.")
+            raise errors.InvalidArgumentTypeError(
+                f"X and y must be tensors; got {type(X)} and {type(y)}."
+            )
         if X.dim() != 2 or y.dim() != 2 or X.size(0) != y.size(0) or y.size(1) != 1:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "expected X shaped (n, d) and y shaped (n, 1); got "
                 f"{tuple(X.size())} and {tuple(y.size())}."
             )

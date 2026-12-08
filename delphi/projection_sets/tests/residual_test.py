@@ -4,6 +4,7 @@
 import pytest
 import torch as ch
 
+from delphi.base import errors
 from delphi.projection_sets import residual
 
 
@@ -44,5 +45,5 @@ def test_an_empty_set_cannot_be_projected_onto():
     X = ch.randn(200, 3, dtype=ch.float64, generator=generator)
     y = 5.0 * ch.randn(200, 1, dtype=ch.float64, generator=generator)
     ball = residual.ResidualBall(X, y, 1.0, ch.zeros(3, 1))
-    with pytest.raises(ValueError, match="empty"):
+    with pytest.raises(errors.EstimationError, match="empty"):
         ball.project(ch.ones(3, 1, dtype=ch.float64))

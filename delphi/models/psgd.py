@@ -10,6 +10,7 @@ from typing import ClassVar, Generic, Optional, TypeVar
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import psgd
 from delphi.models.statistical import StatisticalModel
@@ -79,10 +80,12 @@ class PSGDModel(StatisticalModel[_PSGDConfigT], Generic[_PSGDConfigT], abc.ABC):
         """Return value's projection onto the projection set, counting a move.
 
         Raises:
-            RuntimeError: Before the first phase builds the set.
+            errors.NotFittedError: Before the first phase builds the set.
         """
         if self.projection_set is None:
-            raise RuntimeError(f"{type(self).__name__} has no projection set yet.")
+            raise errors.NotFittedError(
+                f"{type(self).__name__} has no projection set yet."
+            )
         projected = self.projection_set.project(value)
         if projected is not value:
             self._projections += 1
@@ -105,7 +108,7 @@ class PSGDModel(StatisticalModel[_PSGDConfigT], Generic[_PSGDConfigT], abc.ABC):
         if stop:
             return stop, reason
         if self.radius is None:
-            raise RuntimeError("the first phase sets the radius.")
+            raise errors.NotFittedError("the first phase sets the radius.")
         if self.radius >= self.hyperparameters.max_radius:
             return True, "max_radius"
         self.radius = min(

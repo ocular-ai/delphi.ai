@@ -63,7 +63,7 @@ class WarmStartConfig(pydantic.BaseModel):
             self.warm_start_iterations is not None
             and self.warm_start_epochs is not None
         ):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "set at most one of warm_start_iterations and warm_start_epochs."
             )
         return self

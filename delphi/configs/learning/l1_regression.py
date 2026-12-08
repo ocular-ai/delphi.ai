@@ -5,6 +5,7 @@ from typing import Literal, Optional
 
 import pydantic
 
+from delphi.base import errors
 from delphi.configs import base
 
 
@@ -30,7 +31,7 @@ class L1RegressionConfig(base.DelphiConfig):
     def check_dtype(cls, dtype: str) -> str:
         """Reject float32, in which the Newton systems lose the iterate."""
         if dtype != "float64":
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "L1Regression needs dtype float64: in float32 its interior "
                 f"point can return NaN; got {dtype}."
             )

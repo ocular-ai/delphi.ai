@@ -39,6 +39,7 @@ import torch.distributions
 import torch.nn
 import torch.utils.data
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
@@ -108,11 +109,11 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
                 torch's default generator.
 
         Raises:
-            ValueError: If alpha lies outside (0, 1).
+            errors.InvalidArgumentValueError: If alpha lies outside (0, 1).
         """
         super().__init__(hyperparameters=hyperparameters, generator=generator)
         if alpha is not None and not 0.0 < alpha < 1.0:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"alpha is the survival mass and must lie in (0, 1); got {alpha}."
             )
         self.dims = 0
@@ -172,14 +173,16 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
             self.
 
         Raises:
-            TypeError: If S is not a tensor.
-            ValueError: If S is not shaped (num_samples, dims) with more
-                samples than dimensions.
+            errors.InvalidArgumentTypeError: If S is not a tensor.
+            errors.InvalidArgumentValueError: If S is not shaped (num_samples,
+                dims) with more samples than dimensions.
         """
         if not isinstance(S, ch.Tensor):
-            raise TypeError(f"S is type: {type(S)}. expected type torch.Tensor.")
+            raise errors.InvalidArgumentTypeError(
+                f"S is type: {type(S)}. expected type torch.Tensor."
+            )
         if S.dim() != 2 or S.size(0) <= S.size(1):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "expected samples of shape (num_samples, dims) with more samples "
                 f"than dimensions; got {tuple(S.shape)}."
             )
@@ -234,6 +237,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
                 f"a degree-{hp.degree} basis has {terms} terms, more than the "
                 f"{num_samples} samples that estimate them; its sampling noise "
                 "may outweigh the bias the degree removes.",
+                errors.EstimationWarning,
                 stacklevel=3,
             )
         return hp.degree
@@ -301,12 +305,12 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
             The Hessian, shaped (num_params, num_params).
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         theta = self.emp_theta if theta is None else theta
         rows = self._rows
         if theta is None or rows is None:
-            raise RuntimeError("the estimator has not been fit.")
+            raise errors.NotFittedError("the estimator has not been fit.")
         return losses.UnknownTruncationMultivariateNormalNLL.hessian(theta, rows)
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
@@ -327,20 +331,20 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         """Return the standardization and the set estimate.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         if self.standardization_ is None or self.recovered_set_ is None:
-            raise RuntimeError("the estimator has not been fit.")
+            raise errors.NotFittedError("the estimator has not been fit.")
         return self.standardization_, self.recovered_set_
 
     def _standardized(self, theta: Optional[ch.Tensor]) -> tuple[ch.Tensor, ch.Tensor]:
         """Return the mean and covariance theta describes, standardized.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         if theta is None:
-            raise RuntimeError("the estimator has not been fit.")
+            raise errors.NotFittedError("the estimator has not been fit.")
         u, precision = self._natural(theta.to(ch.float64))
         covariance_matrix = ch.linalg.inv(precision)  # pylint: disable=not-callable
         return covariance_matrix @ u, covariance_matrix
@@ -349,7 +353,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         """Return the mean and covariance theta describes, in original coordinates.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         standardized, _ = self._fitted()
         loc, covariance_matrix = standardized.inverse_transform_gaussian(
@@ -372,7 +376,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
             Membership oracle for the recovered set, in original coordinates.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         _, recovered = self._fitted()
         loc, covariance_matrix = self._standardized(

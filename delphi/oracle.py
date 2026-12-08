@@ -17,6 +17,7 @@ import warnings
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.learning import l1_regression
 from delphi.torchnomials import hermite
@@ -166,10 +167,10 @@ class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
             The bound copy.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         if self._samples is None:
-            raise RuntimeError("the recovered set has not been fit.")
+            raise errors.NotFittedError("the recovered set has not been fit.")
         bound = copy.copy(self)
         bound.distribution = distribution
         bound.threshold = 0.5 * float(bound.ratio(self._samples).median())
@@ -191,10 +192,10 @@ class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
             Shaped (n,).
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         if self.polynomial is None:
-            raise RuntimeError("the recovered set has not been fit.")
+            raise errors.NotFittedError("the recovered set has not been fit.")
         return self.polynomial(z).clamp(min=0.0)
 
     def ratio(self, z: ch.Tensor) -> ch.Tensor:
@@ -207,10 +208,12 @@ class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
             Shaped (n,).
 
         Raises:
-            RuntimeError: If no fitted distribution has been given.
+            errors.NotFittedError: If no fitted distribution has been given.
         """
         if self.distribution is None:
-            raise RuntimeError("membership needs a fitted distribution; call given.")
+            raise errors.NotFittedError(
+                "membership needs a fitted distribution; call given."
+            )
         reference = torch.distributions.MultivariateNormal(
             ch.zeros(z.size(1), dtype=z.dtype), ch.eye(z.size(1), dtype=z.dtype)
         )
@@ -227,10 +230,12 @@ class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
             Boolean mask over the batch.
 
         Raises:
-            RuntimeError: If no fitted distribution has been given.
+            errors.NotFittedError: If no fitted distribution has been given.
         """
         if self.threshold is None:
-            raise RuntimeError("membership needs a fitted distribution; call given.")
+            raise errors.NotFittedError(
+                "membership needs a fitted distribution; call given."
+            )
         return self.ratio(self.transform(x)) > self.threshold
 
 
@@ -313,6 +318,7 @@ class PolynomialThreshold(Oracle):  # pylint: disable=too-few-public-methods
             warnings.warn(
                 "the L1 regression stopped without converging (duality gap "
                 f"{self.regression.gap_:.2e}); the threshold may be poor.",
+                errors.ConvergenceWarning,
                 stacklevel=2,
             )
         solution = cast(ch.Tensor, self.regression.coef_)[:, None]
@@ -331,10 +337,10 @@ class PolynomialThreshold(Oracle):  # pylint: disable=too-few-public-methods
             Boolean mask over the batch.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         if self.threshold is None:
-            raise RuntimeError("the threshold has not been fit.")
+            raise errors.NotFittedError("the threshold has not been fit.")
         return self.polynomial(X) >= self.threshold
 
 
@@ -354,7 +360,7 @@ def _least_error_threshold(
     # Cutting after k predicts the first k + 1 negative and the rest positive.
     missed = ch.cat([positive.new_zeros(1), positive.cumsum(0)])
     false_alarms = negative.sum() - ch.cat([negative.new_zeros(1), negative.cumsum(0)])
-    errors = missed + false_alarms
+    weighted_errors = missed + false_alarms
     # Only cut between distinct scores, or tied samples would split.
     distinct = ch.cat(
         [
@@ -363,8 +369,10 @@ def _least_error_threshold(
             ch.ones(1, dtype=ch.bool, device=scores.device),
         ]
     )
-    errors = ch.where(distinct, errors, ch.full_like(errors, float("inf")))
-    cut = int(errors.argmin())
+    weighted_errors = ch.where(
+        distinct, weighted_errors, ch.full_like(weighted_errors, float("inf"))
+    )
+    cut = int(weighted_errors.argmin())
     if cut == 0:
         return float(sorted_scores[0]) - 1.0
     if cut == scores.numel():

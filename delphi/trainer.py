@@ -15,6 +15,7 @@ import torch.optim.lr_scheduler
 import torch.utils.data
 from tqdm import tqdm
 
+from delphi.base import errors
 from delphi.configs import base
 import delphi.delphi
 from delphi.sampling import rng
@@ -247,13 +248,16 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             The record of the procedure.
 
         Raises:
-            ValueError: If train_loader has no samples (mapped datasets only),
-                or a checkpoint is given alongside a warm start.
+            errors.InvalidArgumentValueError: If train_loader has no samples
+                (mapped datasets only), or a checkpoint is given alongside a
+                warm start.
         """
         if train_loader is not None:
             try:
                 if len(train_loader.dataset) == 0:  # type: ignore[arg-type]
-                    raise ValueError("No datapoints in train loader.")
+                    raise errors.InvalidArgumentValueError(
+                        "No datapoints in train loader."
+                    )
             except TypeError:
                 pass  # IterableDataset does not support len().
         hp = self.hyperparameters
@@ -261,7 +265,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             hp.warm_start_iterations is not None or hp.warm_start_epochs is not None
         )
         if checkpoint and has_warm_start:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "a checkpoint resumes one run's optimizer and scheduler, and "
                 "cannot resume a procedure that begins with a warm start."
             )
@@ -298,10 +302,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         """Return the warm start: the model's warm-start criterion and config.
 
         Raises:
-            ValueError: If the model defines no warm-start criterion.
+            errors.InvalidArgumentValueError: If the model defines no warm-start
+                criterion.
         """
         if self.model.warm_start_criterion is None:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"{self.model} has a warm-start budget but no warm_start_criterion."
             )
         return Stage(
@@ -528,13 +533,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             Loss tensor for the completed step.
 
         Raises:
-            ValueError: If the model is training but ``train_batch`` returns
-                ``None`` instead of a metrics dict.
+            errors.InvalidArgumentValueError: If the model is training but
+                ``train_batch`` returns ``None`` instead of a metrics dict.
         """
         if self.model.training:
             custom = self.model.train_batch(None)
             if custom is None:
-                raise ValueError(
+                raise errors.InvalidArgumentValueError(
                     "train_loader is None but model.train_batch returned None. "
                     "Override train_batch to generate batches internally."
                 )

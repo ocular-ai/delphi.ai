@@ -20,6 +20,7 @@ import torch.distributions.constraints
 import torch.distributions.transforms
 import torch.utils.data
 
+from delphi.base import errors
 from delphi.configs import base as base_configs
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
@@ -176,7 +177,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 torch's default generator.
 
         Raises:
-            ValueError: If alpha is given and lies outside (0, 1).
+            errors.InvalidArgumentValueError: If alpha is given and lies outside
+                (0, 1).
         """
         super().__init__(hyperparameters=hyperparameters, generator=generator)
         self.logger = logging.getLogger(type(self).__module__)
@@ -184,7 +186,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.learns_truncation_set = phi is None
         self.truncation_set_: Optional[delphi.oracle.Oracle] = None
         if alpha is not None and not 0.0 < alpha < 1.0:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "alpha is the survival probability and must lie in (0, 1); got "
                 f"{alpha}. alpha=1 claims nothing was truncated, which leaves "
                 "the procedure nothing to correct for: fit the family directly, "
@@ -224,7 +226,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """The start point, which ``_calc_emp_model`` sets.
 
         Raises:
-            RuntimeError: Before ``_calc_emp_model`` has run.
+            errors.NotFittedError: Before ``_calc_emp_model`` has run.
         """
         return _required(self._emp_theta, "emp_theta")
 
@@ -274,16 +276,18 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             S: Observed samples of shape (num_samples, dims).
 
         Raises:
-            TypeError: If S is not a tensor.
-            ValueError: If S has no more samples than dimensions, or the
-                batch size exceeds ``num_samples``.
+            errors.InvalidArgumentTypeError: If S is not a tensor.
+            errors.InvalidArgumentValueError: If S has no more samples than
+                dimensions, or the batch size exceeds ``num_samples``.
         """
         if not isinstance(S, ch.Tensor):
-            raise TypeError(f"S is type: {type(S)}. expected type torch.Tensor.")
+            raise errors.InvalidArgumentTypeError(
+                f"S is type: {type(S)}. expected type torch.Tensor."
+            )
         self._check_shape(S)
         self.dims = S.size(1)
         if self.hyperparameters.batch_size > self.hyperparameters.num_samples:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"batch size ({self.hyperparameters.batch_size}) must be smaller than "
                 f"or equal to the number of samples ({self.hyperparameters.num_samples})."
             )
@@ -330,7 +334,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def _check_shape(S: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Raise ValueError unless S has more samples than dimensions."""
         if S.size(0) <= S.size(1):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "input expected to be shape num samples by dimensions, "
                 f"current input is size {S.size()}."
             )
@@ -348,9 +352,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             The samples inside the learned set.
 
         Raises:
-            ValueError: If the reference's support cannot separate every
-                polynomial of ``truncation_set_degree``, as on a small finite
-                support.
+            errors.EstimationError: If the reference's support cannot separate
+                every polynomial of ``truncation_set_degree``, as on a
+                small finite support.
         """
         degree = self._truncation_set_degree(S.size(1))
         self.train_loader_, self.val_loader_ = datasets.make_train_and_val_distr(
@@ -365,8 +369,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             reference = self.dist(self.emp_theta.detach(), self.dims)
         try:
             basis = self._truncation_set_basis(reference, S.size(1), degree)
-        except ValueError as e:
-            raise ValueError(
+        except errors.EstimationError as e:
+            raise errors.EstimationError(
                 f"{type(self).__name__} cannot learn its truncation set at "
                 f"truncation_set_degree={degree}: {e} Lower "
                 "the degree, or pass phi."
@@ -429,7 +433,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             A basis of total degree ``degree``.
 
         Raises:
-            ValueError: If the Gram matrix under the reference is singular.
+            errors.EstimationError: If the Gram matrix under the reference is
+                singular.
         """
         transform = self._truncation_set_transform()  # pylint: disable=assignment-from-none
         base: polynomial.Polynomial
@@ -690,7 +695,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             The report, ready to print.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         return summary.render(self)
 
@@ -765,10 +770,10 @@ def _required(value: Optional[_T], name: str) -> _T:
     """Return value, which fit sets.
 
     Raises:
-        RuntimeError: If value is None, as before fit.
+        errors.NotFittedError: If value is None, as before fit.
     """
     if value is None:
-        raise RuntimeError(f"{name} is set by fit; fit the model first.")
+        raise errors.NotFittedError(f"{name} is set by fit; fit the model first.")
     return value
 
 

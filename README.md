@@ -39,6 +39,7 @@ orthogonal polynomials and fitted coordinate changes, each usable on its own.
   - [Models](#models)
   - [Polynomials](#polynomials)
   - [Adding a distribution](#adding-a-distribution)
+  - [Errors](#errors)
 - [Development](#development)
 - [Citing](#citing)
 - [License](#license)
@@ -339,7 +340,7 @@ in `log x`. The basis has `C(degree + d, d)` terms, so unless set the
 degree is the largest up to 4 whose basis has at most 250 terms: 4 up to 6
 dimensions, 3 up to 9, 2 up to 20, and 1 beyond. A family whose samples satisfy a polynomial identity,
 such as the Dirichlet's coordinates summing to one or a Bernoulli's `x² = x`,
-raises a `ValueError` naming the degree. For the normal,
+raises an `errors.EstimationError` naming the degree. For the normal,
 `TruncatedMultivariateNormal(method="l1")` selects this route instead of
 the Hermite expansion.
 
@@ -819,6 +820,34 @@ poly = transformed.Transformed(hermite.Hermite(4, prob=True, norm=True), log)
 3. Test it with `helpers.assert_family_recovers` and
    `helpers.assert_family_distinguishes`, as the existing
    `truncated_*_test.py` modules do.
+
+### Errors
+
+Everything delphi raises comes from `delphi.base.errors`, so
+`except errors.DelphiError` catches it all. Each class also subclasses the
+builtin a caller would expect, so `except ValueError` keeps working.
+
+| Class | Raised when |
+|-------|-------------|
+| `InvalidArgumentTypeError` (`TypeError`) | An argument has a type delphi cannot use |
+| `InvalidArgumentValueError` (`ValueError`) | An argument has the right type but an unusable value |
+| `EstimationError` (`ValueError`) | The data admit no estimate: a singular Gram matrix, an infeasible program, a Hessian with no positive curvature |
+| `SamplingBudgetExceeded` (`EstimationError`) | Rejection sampling accepts too rarely to finish |
+| `NotFittedError` (`RuntimeError`) | A model is used before `fit`, or before the step it needs |
+
+Warnings subclass `errors.DelphiWarning`, a `UserWarning`:
+`ConvergenceWarning` when an optimizer stops short of its tolerance, and
+`EstimationWarning` when an estimate is returned but likely poor. Filter them
+with `warnings.filterwarnings("ignore", category=errors.DelphiWarning)`.
+
+```python
+from delphi.base import errors
+
+try:
+    model.fit(S)
+except errors.EstimationError:
+    ...  # The sample cannot support this fit; collect more or simplify it.
+```
 
 ## Development
 

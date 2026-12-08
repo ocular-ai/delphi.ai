@@ -7,6 +7,8 @@ from typing import Union
 import pydantic
 import torch as ch
 
+from delphi.base import errors
+
 
 class InverseTransformSamplingConfig(pydantic.BaseModel):
     """Configuration for ``delphi.sampling.inverse_transform``.
@@ -28,5 +30,5 @@ class InverseTransformSamplingConfig(pydantic.BaseModel):
     def check_bounds(self) -> "InverseTransformSamplingConfig":
         """Validate that lower does not exceed upper."""
         if bool((ch.as_tensor(self.lower) > ch.as_tensor(self.upper)).any()):
-            raise ValueError("lower must not exceed upper.")
+            raise errors.InvalidArgumentValueError("lower must not exceed upper.")
         return self

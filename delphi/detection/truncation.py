@@ -27,6 +27,7 @@ from typing import Optional
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
@@ -69,10 +70,12 @@ class TruncationDetector:
                 torch's default generator.
 
         Raises:
-            ValueError: If beta lies outside (0, 1).
+            errors.InvalidArgumentValueError: If beta lies outside (0, 1).
         """
         if not 0.0 < beta < 1.0:
-            raise ValueError(f"beta must lie in (0, 1); got {beta}.")
+            raise errors.InvalidArgumentValueError(
+                f"beta must lie in (0, 1); got {beta}."
+            )
         self.polynomial = polynomial
         self.beta = beta
         self.hyperparameters = base.resolve(

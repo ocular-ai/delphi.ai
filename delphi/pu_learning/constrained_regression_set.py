@@ -37,6 +37,7 @@ import warnings
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.pu_learning import constrained_regression_set
 from delphi.learning import constrained_regression
@@ -121,17 +122,17 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             self.
 
         Raises:
-            ValueError: If positive is not shaped (n, d) with n > 0,
-                references is empty, or several references leave no
+            errors.InvalidArgumentValueError: If positive is not shaped (n, d)
+                with n > 0, references is empty, or several references leave no
                 positives to train on after the holdout.
         """
         if positive.dim() != 2 or positive.size(0) == 0:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "positive must be shaped (n, d) with n > 0; got "
                 f"{tuple(positive.shape)}."
             )
         if not references:
-            raise ValueError("references is empty.")
+            raise errors.InvalidArgumentValueError("references is empty.")
         train = holdout = positive
         if len(references) > 1:
             order = ch.randperm(positive.size(0), generator=self.generator).to(
@@ -142,7 +143,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             )
             holdout, train = positive[order[:split]], positive[order[split:]]
             if train.size(0) == 0:
-                raise ValueError(
+                raise errors.InvalidArgumentValueError(
                     f"{positive.size(0)} positive(s) leave none to train on "
                     "after the holdout."
                 )
@@ -250,6 +251,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             "every reference's set missed more than "
             f"{self.hyperparameters.holdout_miss} of the held-out "
             f"positives; keeping the one missing {min(misses):.3f}.",
+            errors.EstimationWarning,
             stacklevel=3,
         )
         return (min(range(len(misses)), key=misses.__getitem__),)
@@ -264,8 +266,8 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             Boolean mask over the batch.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         if self._set is None:
-            raise RuntimeError("the learner has not been fit.")
+            raise errors.NotFittedError("the learner has not been fit.")
         return self._set(x)

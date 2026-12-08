@@ -25,6 +25,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.learning import l1_regression as l1_regression_configs
 from delphi.delphi import DelphiModel
@@ -102,20 +103,26 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
             self.
 
         Raises:
-            ValueError: If the shapes disagree, a weight is negative, or a
-                level lies outside [0, 1].
+            errors.InvalidArgumentValueError: If the shapes disagree, a weight
+                is negative, or a level lies outside [0, 1].
         """
         n = X.size(0)
         if y.shape != (n,):
-            raise ValueError(f"y must be shaped ({n},); got {tuple(y.shape)}.")
+            raise errors.InvalidArgumentValueError(
+                f"y must be shaped ({n},); got {tuple(y.shape)}."
+            )
         features = X.to(self.dtype)
         targets = y.to(device=features.device, dtype=self.dtype)
         w = ch.ones_like(targets) if weights is None else weights.to(targets)
         if w.shape != (n,) or bool((w < 0).any()):
-            raise ValueError(f"weights must be nonnegative and shaped ({n},).")
+            raise errors.InvalidArgumentValueError(
+                f"weights must be nonnegative and shaped ({n},)."
+            )
         tau = ch.full_like(targets, 0.5) if quantiles is None else quantiles.to(targets)
         if tau.shape != (n,) or bool(((tau < 0) | (tau > 1)).any()):
-            raise ValueError(f"quantiles must lie in [0, 1] and be shaped ({n},).")
+            raise errors.InvalidArgumentValueError(
+                f"quantiles must lie in [0, 1] and be shaped ({n},)."
+            )
         kept = w > 0
         self._X = features[kept] * w[kept, None]  # pylint: disable=invalid-name
         self._y = targets[kept] * w[kept]

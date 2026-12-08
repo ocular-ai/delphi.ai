@@ -17,6 +17,7 @@ import torch as ch
 import torch.nn
 import torch.utils.data
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
@@ -88,11 +89,13 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
                 torch's default generator.
 
         Raises:
-            ValueError: If alpha lies outside (0, 1], or both rand_seed and
-                generator are given.
+            errors.InvalidArgumentValueError: If alpha lies outside (0, 1], or
+                both rand_seed and generator are given.
         """
         if alpha is not None and not 0.0 < alpha <= 1.0:
-            raise ValueError(f"alpha must lie in (0, 1]; got {alpha}.")
+            raise errors.InvalidArgumentValueError(
+                f"alpha must lie in (0, 1]; got {alpha}."
+            )
         super().__init__(
             emp_weight=emp_weight,
             fit_intercept=fit_intercept,
@@ -187,8 +190,9 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             The fitted model.
 
         Raises:
-            TypeError: If X or y is not a tensor.
-            ValueError: If their shapes do not describe n > d samples.
+            errors.InvalidArgumentTypeError: If X or y is not a tensor.
+            errors.InvalidArgumentValueError: If their shapes do not describe n
+                > d samples.
         """
         self._check_inputs(X, y)
         self.d, self.k = X.size(1), y.size(1)
@@ -213,14 +217,16 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Raise unless X and y are tensors of n > d paired samples."""
         if not isinstance(X, ch.Tensor) or not isinstance(y, ch.Tensor):
-            raise TypeError(f"X and y must be tensors; got {type(X)} and {type(y)}.")
+            raise errors.InvalidArgumentTypeError(
+                f"X and y must be tensors; got {type(X)} and {type(y)}."
+            )
         if X.dim() != 2 or y.dim() != 2 or X.size(0) != y.size(0):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "expected X shaped (n, d) and y shaped (n, k); got "
                 f"{tuple(X.size())} and {tuple(y.size())}."
             )
         if X.size(0) <= X.size(1):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"need more samples than dimensions; X is {tuple(X.size())}."
             )
 
@@ -316,10 +322,10 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             The report, ready to print.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         if self.procedure is None:
-            raise RuntimeError(
+            raise errors.NotFittedError(
                 f"{type(self).__name__} has not been fit; call fit first."
             )
         return summary.frame(

@@ -6,6 +6,7 @@ from typing import Optional, cast
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.projection_sets.projection_set import ProjectionSet
 
 
@@ -63,14 +64,14 @@ class ResidualBall(ProjectionSet):
         """Return the Euclidean nearest point of the set to weight.
 
         Raises:
-            ValueError: If the set is empty, as when y lies further than
-                the bound from X's column span.
+            errors.EstimationError: If the set is empty, as when y lies further
+                than the bound from X's column span.
         """
         if self.contains(weight):
             return weight
         bound = self._bound()
         if self._outside > bound**2:
-            raise ValueError(
+            raise errors.EstimationError(
                 f"E_r is empty: no weight has a residual norm within {bound:.4f}."
             )
         point = weight.detach().double()

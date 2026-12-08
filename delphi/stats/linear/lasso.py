@@ -20,6 +20,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.stats import linear
 from delphi.delphi import DelphiModel
@@ -68,10 +69,10 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             hyperparameters: Overrides of ``LassoConfig``.
 
         Raises:
-            ValueError: If l1 is not positive.
+            errors.InvalidArgumentValueError: If l1 is not positive.
         """
         if l1 <= 0.0:
-            raise ValueError(f"l1 must be positive; got {l1}.")
+            raise errors.InvalidArgumentValueError(f"l1 must be positive; got {l1}.")
         super().__init__(hyperparameters=hyperparameters)
         self.l1 = l1
         self.fit_intercept = fit_intercept
@@ -106,7 +107,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             self.
 
         Raises:
-            ValueError: If the shapes disagree.
+            errors.InvalidArgumentValueError: If the shapes disagree.
         """
         self._set_data(X, y)
         return self._optimize(start, X.dtype)
@@ -144,8 +145,9 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             self.
 
         Raises:
-            ValueError: If the shapes disagree, or no coefficients within
-                the search's range meet the bound.
+            errors.InvalidArgumentValueError: If the shapes disagree.
+            errors.EstimationError: If no coefficients within the search's range
+                meet the bound.
         """
         self._set_data(X, y)
         largest = float((self._X.T @ self._y).abs().max()) / X.size(0)
@@ -166,7 +168,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             self.l1 = math.exp(low)
             self._optimize(start, X.dtype)
             if self._residual_norm() > bound:
-                raise ValueError(
+                raise errors.EstimationError(
                     f"no lasso fit with l1 >= {self.l1:.3e} has a residual "
                     f"norm within {bound:.4f}; its is {self._residual_norm():.4f}."
                 )
@@ -178,7 +180,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         """Center the data when fitting an intercept, and size L."""
         n = X.size(0)
         if X.dim() != 2 or y.shape != (n,):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"expected X shaped (n, p) and y shaped (n,); got "
                 f"{tuple(X.shape)} and {tuple(y.shape)}."
             )
