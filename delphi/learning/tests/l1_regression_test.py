@@ -132,7 +132,8 @@ def test_fit_leaves_the_global_rng():
     state = ch.random.get_rng_state()
     first = _fit(X, y).coef_
     assert ch.equal(state, ch.random.get_rng_state())
-    assert ch.equal(first, _fit(X, y).coef_)
+    # The interior point draws nothing; repeats differ only by BLAS rounding.
+    ch.testing.assert_close(first, _fit(X, y).coef_, rtol=0.0, atol=1e-12)
 
 
 def test_an_exhausted_budget_is_not_converged():
