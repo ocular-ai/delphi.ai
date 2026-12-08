@@ -62,7 +62,7 @@ class TruncatedClassification(
         sampler: Optional[object] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
-        rand_seed: int = 0,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize the model.
 
@@ -76,7 +76,8 @@ class TruncatedClassification(
             fit_intercept: Whether to fit an intercept.
             emp_weight: Start in place of the naive fit, which ignores
                 phi; see ``TruncatedLinearModel``.
-            rand_seed: Seed applied at the start of every run.
+            generator: The source of the fit's randomness; None draws from
+                torch's default generator.
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
@@ -90,8 +91,8 @@ class TruncatedClassification(
             alpha,
             fit_intercept,
             emp_weight,
-            rand_seed,
             hyperparameters=hyperparameters,
+            generator=generator,
         )
         self.sampler = sampler or type(self).default_sampler(
             self.hyperparameters.num_samples

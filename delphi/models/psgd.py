@@ -41,14 +41,21 @@ class PSGDModel(StatisticalModel[_PSGDConfigT], Generic[_PSGDConfigT], abc.ABC):
     # The stop reason when a phase never projected.
     not_binding_reason: ClassVar[str] = "radius_not_binding"
 
-    def __init__(self, *, hyperparameters: base.Hyperparameters = None):
+    def __init__(
+        self,
+        *,
+        hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
+    ):
         """Initialize the model.
 
         Args:
             hyperparameters: Hyperparameter dict, validated by the subclass
                 ``defaults`` config.
+            generator: The source of the model's randomness; see
+                ``DelphiModel``.
         """
-        super().__init__(hyperparameters=hyperparameters)
+        super().__init__(hyperparameters=hyperparameters, generator=generator)
         self.fixed_radius = False
         self.projection_set: Optional[projection_set.ProjectionSet] = None
         self.radius: Optional[float] = None

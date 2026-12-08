@@ -41,7 +41,7 @@ from delphi.configs import base
 from delphi.configs.pu_learning import constrained_regression_set
 from delphi.learning import constrained_regression
 import delphi.oracle
-from delphi.sampling import rejection
+from delphi.sampling import rejection, rng
 import delphi.torchnomials.polynomial
 
 
@@ -61,6 +61,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
     Attributes:
         polynomial: The basis; each fitted set holds its own copy.
         hyperparameters: The ``ConstrainedRegressionSetConfig``.
+        generator: The source of the split and draws, or None.
         hypotheses_: For each reference, the set of each of its rounds.
         kept_: The indices of the references whose sets are intersected.
         rounds_: The rounds run against each reference.
@@ -75,6 +76,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         polynomial: delphi.torchnomials.polynomial.Polynomial,
         *,
         hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize an unfit learner.
 
@@ -83,8 +85,11 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
                 its span must hold the constants.
             hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``,
                 as a mapping or a config.
+            generator: The source of the holdout split and reference draws;
+                None draws from torch's default generator.
         """
         self.polynomial = polynomial
+        self.generator = generator
         self.hyperparameters = base.resolve(
             constrained_regression_set.ConstrainedRegressionSetConfig,
             hyperparameters,
@@ -129,7 +134,9 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             raise ValueError("references is empty.")
         train = holdout = positive
         if len(references) > 1:
-            order = ch.randperm(positive.size(0), device=positive.device)
+            order = ch.randperm(positive.size(0), generator=self.generator).to(
+                positive.device
+            )
             split = max(
                 1, int(self.hyperparameters.holdout_fraction * positive.size(0))
             )
@@ -147,10 +154,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         self._set = delphi.oracle.Intersection([sets[i] for i in self.kept_])
         self.rounds_ = tuple(len(rounds) for rounds in self.hypotheses_)
         self.reference_mass_ = tuple(
-            _fraction(
-                self._set(reference.sample((self.hyperparameters.evaluation_samples,)))
-            )
-            for reference in references
+            _fraction(self._set(self._draw(reference))) for reference in references
         )
         self.coverage_ = _fraction(self._set(holdout))
         return self
@@ -165,11 +169,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             inside = positive[current(positive)]
             if hypotheses and (
                 inside.size(0) == 0
-                or _fraction(
-                    current(
-                        reference.sample((self.hyperparameters.evaluation_samples,))
-                    )
-                )
+                or _fraction(current(self._draw(reference)))
                 <= self.hyperparameters.gamma
             ):
                 break
@@ -191,6 +191,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
                     reference,
                     phi,
                     self.hyperparameters.reference_samples or positive.size(0),
+                    generator=self.generator,
                 )[0],
             )
             for _ in range(self.hyperparameters.repetitions)
@@ -198,9 +199,18 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         # Every fit holds 1 - sqrt(rho) of the positives, so the one holding
         # the fewest fresh reference draws is the tightest.
         fresh, _ = rejection.rejection_sample(
-            reference, phi, self.hyperparameters.evaluation_samples
+            reference,
+            phi,
+            self.hyperparameters.evaluation_samples,
+            generator=self.generator,
         )
         return min(fits, key=lambda fit: int(fit(fresh).sum()))
+
+    def _draw(self, reference: torch.distributions.Distribution) -> ch.Tensor:
+        """Return ``evaluation_samples`` fresh draws from reference."""
+        return rng.sample(
+            reference, (self.hyperparameters.evaluation_samples,), self.generator
+        )
 
     def _fit_set(
         self, positive: ch.Tensor, reference: ch.Tensor

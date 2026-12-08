@@ -62,6 +62,7 @@ class Truncated(torch.distributions.Distribution):
         *args: Any,
         sampler: Union[Sampler, str] = Sampler.REJECTION,
         hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
         **kwargs: Any,
     ):
         """Initialize the truncation, then the family with the rest.
@@ -75,6 +76,8 @@ class Truncated(torch.distributions.Distribution):
                 ``Sampler`` or its value.
             hyperparameters: Overrides of the sampler's config, as a mapping
                 or a config.
+            generator: The source of ``sample``'s draws; None draws from
+                torch's default generator.
             **kwargs: The family's keyword arguments.
 
         Raises:
@@ -97,6 +100,7 @@ class Truncated(torch.distributions.Distribution):
             SAMPLER_CONFIGS[sampler], hyperparameters
         )
         self.phi = phi or self._in_box
+        self.generator = generator
         self._mass: Optional[float] = None
         if isinstance(
             self.hyperparameters,
@@ -153,7 +157,11 @@ class Truncated(torch.distributions.Distribution):
             Samples shaped (num_samples, ...).
         """
         samples, mass = rejection.rejection_sample(
-            self.untruncated(), self.phi, num_samples, self._rejection_config()
+            self.untruncated(),
+            self.phi,
+            num_samples,
+            self._rejection_config(),
+            generator=self.generator,
         )
         self._mass = float(mass)
         return samples[:num_samples]
@@ -168,7 +176,7 @@ class Truncated(torch.distributions.Distribution):
             Samples shaped (num_samples, ...).
         """
         samples, mass = inverse_transform.inverse_transform_sample(
-            self.untruncated(), num_samples, self._box()
+            self.untruncated(), num_samples, self._box(), generator=self.generator
         )
         self._mass = float(mass)
         return samples

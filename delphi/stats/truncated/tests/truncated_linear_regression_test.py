@@ -76,6 +76,7 @@ def _fit(  # pylint: disable=too-many-arguments
         simulation.alpha if alpha_known else None,
         noise_var=simulation.noise_var if variance_known else None,
         fit_intercept=fit_intercept,
+        generator=ch.Generator().manual_seed(0),
     )
     tolerance, variance_tolerance = (known, None) if variance_known else unknown
     regression.assert_recovers(
@@ -659,6 +660,27 @@ def test_dependent_alpha_unknown_raises():
         truncated_linear_regression.TruncatedLinearRegression(
             delphi.oracle.Identity(), None, noise_var=1.0, dependent=True
         )
+
+
+def _seeded_fit(seed: int, simulation: regression.Simulation) -> ch.Tensor:
+    model = truncated_linear_regression.TruncatedLinearRegression(
+        simulation.phi,
+        simulation.alpha,
+        hyperparameters={"iterations": 200, "num_samples": 100},
+        generator=ch.Generator().manual_seed(seed),
+    )
+    return model.fit(simulation.X, simulation.y).coef_
+
+
+def test_a_generator_repeats_the_fit_and_leaves_the_global_rng():
+    simulation = regression.simulate(
+        [1.0], 0.5, regression.intervals((0.0, INF)), 500, seed=0
+    )
+    state = ch.random.get_rng_state()
+    first = _seeded_fit(1, simulation)
+    assert ch.equal(first, _seeded_fit(1, simulation))
+    assert not ch.equal(first, _seeded_fit(2, simulation))
+    assert ch.equal(state, ch.random.get_rng_state())
 
 
 def test_dependent_step_is_an_online_newton_step():

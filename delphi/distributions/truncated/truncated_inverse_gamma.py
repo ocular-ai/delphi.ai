@@ -36,6 +36,7 @@ class TruncatedInverseGamma(
         alpha: Optional[float] = None,
         *,
         hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize TruncatedInverseGamma.
 
@@ -44,8 +45,12 @@ class TruncatedInverseGamma(
             concentration: Known shape, one per coordinate.
             alpha: Survival probability lower bound.
             hyperparameters: Config overrides, as a mapping or a config.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
         self.concentration = concentration
 
     def _build_distribution(self):

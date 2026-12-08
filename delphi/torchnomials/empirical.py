@@ -20,6 +20,7 @@ from typing import Optional
 import torch as ch
 import torch.distributions
 
+from delphi.sampling import rng
 from delphi.torchnomials import polynomial
 
 # Draws per basis term when the caller gives no sample size.
@@ -47,6 +48,8 @@ class EmpiricalOrthonormal(polynomial.Polynomial):
         reference: torch.distributions.Distribution,
         num_samples: Optional[int] = None,
         seed: int = 0,
+        *,
+        generator: Optional[ch.Generator] = None,
     ):
         """Draw from the reference and orthonormalize the base under the draws.
 
@@ -55,7 +58,9 @@ class EmpiricalOrthonormal(polynomial.Polynomial):
             reference: A distribution over ``(base.dims,)`` points.
             num_samples: Draws estimating the Gram matrix;
                 ``SAMPLES_PER_TERM`` per basis term by default.
-            seed: Seed of the draws, which leaves the caller's RNG unchanged.
+            seed: Seed of the draws when generator is None; either leaves
+                torch's global RNG unchanged.
+            generator: The source of the draws, in place of seed.
 
         Raises:
             ValueError: If there are fewer draws than basis terms, or the
@@ -71,8 +76,7 @@ class EmpiricalOrthonormal(polynomial.Polynomial):
                 f"need at least {base.num_terms} draws for {base.num_terms} "
                 f"terms; got {num_samples}."
             )
-        with ch.random.fork_rng():
-            ch.manual_seed(seed)
+        with rng.seeded(seed) if generator is None else rng.fork(generator):
             draws = reference.sample((num_samples,)).to(ch.float64)
         gram = ch.zeros(base.num_terms, base.num_terms, dtype=ch.float64)
         for chunk in self._as_batch(draws).split(base.chunk_size()):

@@ -246,6 +246,15 @@ analysis this follows gives an asymptotic distribution for the estimate.
 Estimates are reported in the coordinates the model was fit in, so after
 standardizing, map them back as in the Quickstart.
 
+**Randomness comes from a `torch.Generator`.** Every model that draws, from
+Monte Carlo losses to shuffles and validation splits, takes
+`generator=torch.Generator().manual_seed(0)`; the same seed gives the same
+estimates, and fitting leaves torch's global RNG as it was. Without one a
+model draws from the global RNG, so a fit is reproducible only after
+`torch.manual_seed`. A checkpoint saves the
+generator's state, but a fit resumed from one is not bit-identical to one run
+without stopping: the training block's draws were seeded when it began.
+
 **Hyperparameters are a dict or a config instance.** A dict is validated
 against the model's pydantic config, and keys the config does not declare
 are ignored with a warning, so a misspelled key is audible rather than

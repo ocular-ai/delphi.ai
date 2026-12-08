@@ -76,9 +76,5 @@ class CheckpointKey(StrEnum):
     BEST_LOSS = "best_loss"
 
 
-class PythonFrameworks(StrEnum):
-    """Keys for the random-state sub-dict stored in checkpoints."""
-
-    PYTHON = "python"
-    NUMPY = "numpy"
-    PYTORCH = "pytorch"
+# The model generator's key in a checkpoint's random-state sub-dict.
+GENERATOR_STATE = "generator"

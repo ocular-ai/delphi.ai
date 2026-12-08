@@ -27,6 +27,7 @@ from delphi.models.psgd import PSGDModel
 import delphi.oracle
 from delphi.probability.exponential_family import exponential_family_distribution
 from delphi.projection_sets import sublevel
+from delphi.sampling import rng
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transformed
 import delphi.trainer
 import delphi.truncation_set
@@ -52,6 +53,7 @@ _T = TypeVar("_T")
 
 def _flatten_draws(
     dist: torch.distributions.Distribution,
+    generator: Optional[ch.Generator] = None,
 ) -> torch.distributions.Distribution:
     """Return dist with each draw flattened to a vector, so n draw as (n, d).
 
@@ -61,11 +63,12 @@ def _flatten_draws(
 
     Args:
         dist: A distribution of any batch and event shape.
+        generator: The source of the probe draw.
 
     Returns:
         A distribution whose n draws are shaped (n, d).
     """
-    draw = dist.sample()
+    draw = rng.sample(dist, (), generator)
     if draw.dim() == 1:
         return dist
     if dist.batch_shape:
@@ -160,6 +163,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         alpha: Optional[float] = None,
         *,
         hyperparameters: base_configs.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedExponentialFamilyDistribution.
 
@@ -168,11 +172,13 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             alpha: Survival probability in (0, 1]; estimated from phi at the
                 empirical initialization when omitted.
             hyperparameters: Config overrides, as a mapping or a config.
+            generator: The source of the fit's randomness; None draws from
+                torch's default generator.
 
         Raises:
             ValueError: If alpha is given and lies outside (0, 1).
         """
-        super().__init__(hyperparameters=hyperparameters)
+        super().__init__(hyperparameters=hyperparameters, generator=generator)
         self.logger = logging.getLogger(type(self).__module__)
         self.phi = phi
         self.learns_truncation_set = phi is None
@@ -306,6 +312,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             S,
             datasets.TruncatedExponentialDistributionDataset,
             {"calc_suff_stat": self.calc_suff_stat},
+            self.generator,
         )
 
         self.n_samples_ = S.size(0)
@@ -351,6 +358,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             S,
             datasets.TruncatedExponentialDistributionDataset,
             {"calc_suff_stat": self.calc_suff_stat},
+            self.generator,
         )
         self._calc_emp_model()
         with ch.no_grad():
@@ -364,7 +372,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 "the degree, or pass phi."
             ) from e
 
-        reference = _flatten_draws(reference)
+        reference = _flatten_draws(reference, self.generator)
         unlabeled: Union[ch.Tensor, torch.distributions.Distribution]
         if self.hyperparameters.truncation_set_learner == "constrained":
             unlabeled = reference
@@ -373,8 +381,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 "reference_samples": self.hyperparameters.truncation_set_num_samples,
             }
         else:
-            unlabeled = reference.sample(
-                (self.hyperparameters.truncation_set_num_samples or S.size(0),)
+            unlabeled = rng.sample(
+                reference,
+                (self.hyperparameters.truncation_set_num_samples or S.size(0),),
+                self.generator,
             )
             rho = self.hyperparameters.truncation_set_rho
             overrides = None
@@ -385,6 +395,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             learner=self.hyperparameters.truncation_set_learner,
             rho=rho,
             hyperparameters=overrides,
+            generator=self.generator,
         )
         self.phi = self.truncation_set_
         # The fit compares the sample's moments with those of E(theta, phi),
@@ -430,7 +441,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             base = laguerre.Laguerre(degree, width, norm=True)
         else:
             base = hermite.Hermite(degree, width, prob=True, norm=True)
-        return empirical.EmpiricalOrthonormal(base, reference)
+        return empirical.EmpiricalOrthonormal(base, reference, generator=self.generator)
 
     def _truncation_set_transform(
         self,
@@ -552,14 +563,15 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 the truncation set.
         """
         theta = self.emp_theta if theta is None else theta
-        return losses.TruncatedExponentialFamilyDistributionNLL.hessian(
-            theta,
-            self.phi,
-            self.dims,
-            self.dist,
-            self.calc_suff_stat,
-            self.hyperparameters.num_samples,
-        )
+        with rng.fork(self.generator):
+            return losses.TruncatedExponentialFamilyDistributionNLL.hessian(
+                theta,
+                self.phi,
+                self.dims,
+                self.dist,
+                self.calc_suff_stat,
+                self.hyperparameters.num_samples,
+            )
 
     def _choose_schedule_hessian(
         self, warm_start: bool
@@ -615,7 +627,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             Estimated probability of the truncation set.
         """
         with ch.no_grad():
-            samples = self.dist(theta, self.dims).sample([MASS_DRAWS])
+            samples = rng.sample(
+                self.dist(theta, self.dims), [MASS_DRAWS], self.generator
+            )
             phi = _required(self.phi, "phi")
             return float(phi(samples.view(MASS_DRAWS, -1)).float().mean())
 

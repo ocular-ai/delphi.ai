@@ -94,7 +94,9 @@ def test_a_sampler_config_instance_is_copied():
 
 
 def test_the_other_samplers_config_raises():
-    with pytest.raises(errors.InvalidArgumentError, match="RejectionSamplingConfig"):
+    with pytest.raises(
+        errors.InvalidArgumentTypeError, match="RejectionSamplingConfig"
+    ):
         normal.Normal(
             _STANDARD,
             lambda z: z > 0.0,
@@ -107,3 +109,22 @@ def test_a_sampler_may_be_named_by_its_value():
         _STANDARD, sampler="inverse_transform", hyperparameters={"lower": 0.0}
     )
     assert truncated_normal.sampler is truncated.Sampler.INVERSE_TRANSFORM
+
+
+@pytest.mark.parametrize("sampler", list(truncated.Sampler))
+def test_a_generator_repeats_the_draws_and_leaves_the_global_rng(sampler):
+    def draws(seed: int) -> ch.Tensor:
+        return normal.Normal(
+            _STANDARD,
+            lambda z: z > 0.0,
+            sampler=sampler,
+            hyperparameters=(
+                {"lower": 0.0} if sampler == truncated.Sampler.INVERSE_TRANSFORM else {}
+            ),
+            generator=ch.Generator().manual_seed(seed),
+        ).sample((500,))
+
+    state = ch.random.get_rng_state()
+    assert ch.equal(draws(0), draws(0))
+    assert not ch.equal(draws(0), draws(1))
+    assert ch.equal(state, ch.random.get_rng_state())

@@ -348,5 +348,7 @@ def test_resolve_lifts_a_parent_instance() -> None:
 )
 def test_resolve_rejects_other_types(hyperparameters) -> None:
     """Neither an unrelated config nor a non-mapping is guessed at."""
-    with pytest.raises(errors.InvalidArgumentError, match="TruncatedRegressionConfig"):
+    with pytest.raises(
+        errors.InvalidArgumentTypeError, match="TruncatedRegressionConfig"
+    ):
         base.resolve(regression_configs.TruncatedRegressionConfig, hyperparameters)
