@@ -3,6 +3,7 @@
 
 import abc
 from collections.abc import Sequence
+import copy
 
 import torch as ch
 
@@ -39,9 +40,15 @@ class Pipeline(Transformation):
         self.steps = list(steps)
 
     def fit(self, x: ch.Tensor) -> "Pipeline":
-        """Fit each step to the output of the steps before it."""
-        for step in self.steps:
+        """Fit each step to the output of the steps before it.
+
+        Fits copies of the steps and replaces ``steps`` with them only once
+        every step has fit, so a failing step leaves the pipeline unchanged.
+        """
+        steps = [copy.deepcopy(step) for step in self.steps]
+        for step in steps:
             x = step.fit(x).transform(x)
+        self.steps = steps
         return self
 
     def transform(self, x: ch.Tensor) -> ch.Tensor:

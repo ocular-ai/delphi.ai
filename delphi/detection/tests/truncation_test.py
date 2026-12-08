@@ -83,6 +83,11 @@ def test_detects_truncation(distribution, phi, basis, truncated):
     result = _detect(distribution, phi, basis)
     assert result.truncated_ == truncated
     assert result.truncation_set_ is not None
+    mass, draws = result.reference_mass_, result.evaluation_samples_
+    assert draws == result.hyperparameters.evaluation_samples
+    assert result.reference_mass_stderr_ == pytest.approx(
+        (mass * (1.0 - mass) / draws) ** 0.5
+    )
 
 
 def test_beta_outside_the_unit_interval_raises():

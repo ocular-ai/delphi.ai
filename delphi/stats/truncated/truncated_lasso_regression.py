@@ -124,6 +124,10 @@ class TruncatedLassoRegression(
 
         Returns:
             The fitted model.
+
+        Raises:
+            errors.EstimationError: If no coefficients bring the residual norm
+                within the radius of the projection set.
         """
         self._check_inputs(X, y)
         n, d = X.shape
@@ -178,9 +182,15 @@ class TruncatedLassoRegression(
             hp = self.hyperparameters
             radius = self.default_radius() if hp.radius is None else hp.radius
             covariates = X[:, :-1] if self.fit_intercept else X
-            start = lasso.Lasso(fit_intercept=self.fit_intercept).fit_constrained(
-                covariates, y[:, 0], radius * math.sqrt(X.size(0))
-            )
+            try:
+                start = lasso.Lasso(fit_intercept=self.fit_intercept).fit_constrained(
+                    covariates, y[:, 0], radius * math.sqrt(X.size(0))
+                )
+            except errors.EstimationError as e:
+                raise errors.EstimationError(
+                    f"the projection set of radius {radius:.4f} holds no "
+                    f"coefficients; raise the radius hyperparameter. {e}"
+                ) from e
             weight = cast(ch.Tensor, start.coef_)[:, None] / self.covariate_scale
             if start.intercept_ is not None:
                 weight = ch.cat([weight, start.intercept_.reshape(1, 1)])

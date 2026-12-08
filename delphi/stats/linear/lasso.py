@@ -147,10 +147,18 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         Raises:
             errors.InvalidArgumentValueError: If the shapes disagree.
             errors.EstimationError: If no coefficients within the search's range
-                meet the bound.
+                meet the bound, including when the features are uncorrelated
+                with the targets and the bound is below their norm.
         """
         self._set_data(X, y)
         largest = float((self._X.T @ self._y).abs().max()) / X.size(0)
+        # Uncorrelated features cannot lower the residual norm below y's.
+        if largest == 0.0 and float(self._y.norm()) > bound:
+            raise errors.EstimationError(
+                "the features are uncorrelated with the targets, so no fit "
+                f"has a residual norm within {bound:.4f}; the norm stays at "
+                f"{float(self._y.norm()):.4f}."
+            )
         if largest == 0.0 or float(self._y.norm()) <= bound:
             self.l1 = max(largest, 1e-12)
             return self._optimize(None, X.dtype)

@@ -699,6 +699,41 @@ def test_rand_seed_is_deprecated_for_a_generator():
     )
 
 
+def _known_variance_model(**options):
+    return truncated_linear_regression.TruncatedLinearRegression(
+        regression.intervals((0.0, INF)),
+        noise_var=1.0,
+        hyperparameters={"iterations": 50, "num_samples": 100},
+        generator=ch.Generator().manual_seed(0),
+        **options,
+    )
+
+
+def test_a_refit_on_more_covariates_matches_a_fresh_fit():
+    phi = regression.intervals((0.0, INF))
+    one = regression.simulate([1.0], 0.5, phi, 60, seed=0)
+    three = regression.simulate([1.0, -1.0, 0.5], 0.5, phi, 60, seed=1)
+    refit, fresh = _known_variance_model(), _known_variance_model()
+    state = fresh.generator.get_state()
+    refit.fit(one.X, one.y)
+    refit.generator.set_state(state)
+    refit.fit(three.X, three.y)
+    fresh.fit(three.X, three.y)
+    assert ch.equal(refit.emp_weight, fresh.emp_weight)
+    assert ch.equal(refit.coef_, fresh.coef_)
+
+
+def test_every_fit_starts_from_a_given_emp_weight():
+    simulation = regression.simulate(
+        [1.0], 0.5, regression.intervals((0.0, INF)), 60, seed=0
+    )
+    start = ch.tensor([[2.0], [1.0]])
+    model = _known_variance_model(emp_weight=start)
+    for _ in range(2):
+        model.fit(simulation.X, simulation.y)
+        assert ch.equal(model.emp_weight, start)
+
+
 def test_dependent_step_is_an_online_newton_step():
     """One step is ``W - eta Sigma_1^-1 x (x^T W - y)^T``, with ``Sigma_1 = Sigma_0 + x x^T``.
 

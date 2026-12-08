@@ -5,6 +5,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial
 
 
@@ -59,3 +60,24 @@ def test_evaluating_before_fit_raises():
 def test_rejects_a_batch_of_the_wrong_width():
     with pytest.raises(ValueError, match="shape"):
         hermite.Hermite(3, 2).basis(ch.zeros(4, 3))
+
+
+_DEGREE_TWO = pytest.mark.parametrize(
+    "family", [hermite.Hermite(2), laguerre.Laguerre(2)], ids=["hermite", "laguerre"]
+)
+
+
+@_DEGREE_TWO
+def test_fit_rejects_an_empty_batch(family):
+    with pytest.raises(errors.InvalidArgumentValueError, match="empty"):
+        family.fit(ch.zeros(0, 1))
+
+
+@_DEGREE_TWO
+def test_fits_an_integer_batch_as_floats(family):
+    integers = ch.arange(4)[:, None]
+    coefficients = family.fit(integers).coefficients
+    assert coefficients.dtype == ch.get_default_dtype()
+    ch.testing.assert_close(
+        coefficients, family.fit(integers.to(coefficients.dtype)).coefficients
+    )
