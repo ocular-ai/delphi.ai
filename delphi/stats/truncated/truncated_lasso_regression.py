@@ -14,10 +14,11 @@ of E_r, take the steps ``x_j (z - y_j) + l1 sign(w)`` for a sample j and
 
 from collections.abc import Callable
 import math
-from typing import Optional, Union, cast
+from typing import ClassVar, Optional, Union, cast
 
 import torch as ch
 
+from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
@@ -47,6 +48,8 @@ class TruncatedLassoRegression(
             root mean square norm rather than 1, so the one step size suits
             the intercept as well as the coefficients.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.DRZ20,)
 
     defaults = regression.TruncatedLassoRegressionConfig
 

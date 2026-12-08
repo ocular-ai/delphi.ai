@@ -9,3 +9,165 @@ version: 0.3.0
 license: MIT
 url: "https://github.com/ocular-ai/delphi.ai"
 repository-code: "https://github.com/ocular-ai/delphi.ai"
+references:
+- type: conference-paper
+  title: Efficient Statistics, in High Dimensions, from Truncated Samples
+  authors:
+  - family-names: Daskalakis
+    given-names: Constantinos
+  - family-names: Gouleakis
+    given-names: Themis
+  - family-names: Tzamos
+    given-names: Christos
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2018
+  url: https://arxiv.org/abs/1809.03986
+  collection-title: Proceedings of the IEEE Symposium on Foundations of Computer Science (FOCS)
+  conference:
+    name: FOCS
+  doi: 10.1109/FOCS.2018.00067
+- type: conference-paper
+  title: Computationally and Statistically Efficient Truncated Regression
+  authors:
+  - family-names: Daskalakis
+    given-names: Constantinos
+  - family-names: Gouleakis
+    given-names: Themis
+  - family-names: Tzamos
+    given-names: Christos
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2019
+  url: https://arxiv.org/abs/2010.12000
+  collection-title: Proceedings of the Conference on Learning Theory (COLT)
+  conference:
+    name: COLT
+- type: conference-paper
+  title: Efficient Truncated Statistics with Unknown Truncation
+  authors:
+  - family-names: Kontonis
+    given-names: Vasilis
+  - family-names: Tzamos
+    given-names: Christos
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2019
+  url: https://arxiv.org/abs/1908.01034
+  collection-title: Proceedings of the IEEE Symposium on Foundations of Computer Science (FOCS)
+  conference:
+    name: FOCS
+  doi: 10.1109/FOCS.2019.00093
+- type: conference-paper
+  title: Truncated Linear Regression in High Dimensions
+  authors:
+  - family-names: Daskalakis
+    given-names: Constantinos
+  - family-names: Rohatgi
+    given-names: Dhruv
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2020
+  url: https://arxiv.org/abs/2007.14539
+  collection-title: Advances in Neural Information Processing Systems (NeurIPS)
+  conference:
+    name: NeurIPS
+- type: conference-paper
+  title: A Theoretical and Practical Framework for Regression and Classification from Truncated Samples
+  authors:
+  - family-names: Ilyas
+    given-names: Andrew
+  - family-names: Zampetakis
+    given-names: Emmanouil
+  - family-names: Daskalakis
+    given-names: Constantinos
+  year: 2020
+  url: https://proceedings.mlr.press/v108/ilyas20a.html
+  collection-title: Proceedings of the International Conference on Artificial Intelligence and Statistics (AISTATS)
+  conference:
+    name: AISTATS
+- type: conference-paper
+  title: Efficient Truncated Linear Regression with Unknown Noise Variance
+  authors:
+  - family-names: Daskalakis
+    given-names: Constantinos
+  - family-names: Stefanou
+    given-names: Patroklos
+  - family-names: Yao
+    given-names: Rui
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2021
+  url: https://arxiv.org/abs/2208.12042
+  collection-title: Advances in Neural Information Processing Systems (NeurIPS)
+  conference:
+    name: NeurIPS
+- type: conference-paper
+  title: Learning Exponential Families from Truncated Samples
+  authors:
+  - family-names: Lee
+    given-names: Jane H.
+  - family-names: Wibisono
+    given-names: Andre
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2023
+  url: https://proceedings.neurips.cc/paper_files/paper/2023/hash/6d5f304fb4ed0243851e41699dca4287-Abstract-Conference.html
+  collection-title: Advances in Neural Information Processing Systems (NeurIPS)
+  conference:
+    name: NeurIPS
+  doi: 10.52202/075280-1513
+- type: conference-paper
+  title: Efficient Statistics With Unknown Truncation, Polynomial Time Algorithms, Beyond Gaussians
+  authors:
+  - family-names: Lee
+    given-names: Jane H.
+  - family-names: Mehrotra
+    given-names: Anay
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2024
+  url: https://arxiv.org/abs/2410.01656
+  collection-title: Proceedings of the IEEE Symposium on Foundations of Computer Science (FOCS)
+  conference:
+    name: FOCS
+  doi: 10.1109/FOCS61266.2024.00066
+- type: conference-paper
+  title: 'Learning from Censored and Dependent Data: The case of Linear Dynamics'
+  authors:
+  - family-names: Plevrakis
+    given-names: Orestis
+  year: 2021
+  url: https://arxiv.org/abs/2104.05087
+  collection-title: Proceedings of the Conference on Learning Theory (COLT)
+  conference:
+    name: COLT
+- type: conference-paper
+  title: Smoothed Analysis of Learning from Positive Samples
+  authors:
+  - family-names: Lee
+    given-names: Jane H.
+  - family-names: Mehrotra
+    given-names: Anay
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2026
+  url: https://arxiv.org/abs/2504.10428
+  collection-title: Proceedings of the ACM Symposium on Theory of Computing (STOC)
+  conference:
+    name: STOC
+  doi: 10.1145/3798129.3800725
+- type: conference-paper
+  title: Oracle Efficient Truncated Statistics
+  authors:
+  - family-names: Karatapanis
+    given-names: Konstantinos
+  - family-names: Kontonis
+    given-names: Vasilis
+  - family-names: Tzamos
+    given-names: Christos
+  year: 2025
+  url: https://openreview.net/forum?id=ZS7UEI3vG5
+  collection-title: International Conference on Learning Representations (ICLR)
+  conference:
+    name: ICLR

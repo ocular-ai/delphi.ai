@@ -31,12 +31,13 @@ Usage::
 from collections.abc import Sequence
 import copy
 import math
-from typing import Optional
+from typing import ClassVar, Optional
 import warnings
 
 import torch as ch
 import torch.distributions
 
+from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.pu_learning import constrained_regression_set
 from delphi.learning import constrained_regression
@@ -70,6 +71,8 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         coverage_: The fraction of the positives the learned set holds; with
             several references, of the held-out positives.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.LMZ26,)
 
     def __init__(
         self,
