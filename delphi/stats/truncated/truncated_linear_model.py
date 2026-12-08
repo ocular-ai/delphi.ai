@@ -69,7 +69,6 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         alpha: Optional[float] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
-        rand_seed: Optional[int] = None,
         *,
         hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
@@ -83,14 +82,12 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             emp_weight: Start for the descent in place of OLS, shaped
                 (d + 1, k) with the intercept as its last row, in the data's
                 units.
-            rand_seed: Deprecated; pass generator instead.
             hyperparameters: Config overrides, as a mapping or a config.
             generator: The source of the fit's randomness; None draws from
                 torch's default generator.
 
         Raises:
-            errors.InvalidArgumentValueError: If alpha lies outside (0, 1], or
-                both rand_seed and generator are given.
+            errors.InvalidArgumentValueError: If alpha lies outside (0, 1].
         """
         if alpha is not None and not 0.0 < alpha <= 1.0:
             raise errors.InvalidArgumentValueError(
@@ -100,7 +97,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             emp_weight=emp_weight,
             fit_intercept=fit_intercept,
             hyperparameters=hyperparameters,
-            generator=rng.from_rand_seed(rand_seed, generator, stacklevel=4),
+            generator=generator,
         )
         self.phi = phi
         self.alpha = alpha

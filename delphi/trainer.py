@@ -216,7 +216,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self,
         train_loader: Optional[torch.utils.data.DataLoader],
         val_loader: Optional[torch.utils.data.DataLoader],
-        rand_seed: Optional[int] = None,
         store: Optional[Store] = None,
         checkpoint: Optional[dict] = None,
     ) -> ProcedureResult:
@@ -239,8 +238,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         Args:
             train_loader: DataLoader for the training set, or ``None``.
             val_loader: DataLoader for the validation set, or ``None``.
-            rand_seed: Deprecated; set ``model.generator`` instead. Draws the
-                procedure from a generator with this seed.
             store: Optional cox store for logging epoch metrics.
             checkpoint: Optional checkpoint dict to resume the first phase from.
 
@@ -275,11 +272,10 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             # schema can include model-specific metric columns.
             helpers.setup_store_with_metadata(hp, store)
 
-        generator = rng.from_rand_seed(rand_seed, None) or self.model.generator
         started = time()
         warm_start = None
         # Criteria drawing from torch.distributions cannot take a generator.
-        with rng.fork(generator):
+        with rng.fork(self.model.generator):
             if has_warm_start:
                 warm_start = self._run_stage(
                     self._warm_start_stage(), train_loader, val_loader, store

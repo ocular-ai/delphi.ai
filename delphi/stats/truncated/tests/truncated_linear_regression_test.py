@@ -683,22 +683,6 @@ def test_a_generator_repeats_the_fit_and_leaves_the_global_rng():
     assert ch.equal(state, ch.random.get_rng_state())
 
 
-def test_rand_seed_is_deprecated_for_a_generator():
-    simulation = regression.simulate(
-        [1.0], 0.5, regression.intervals((0.0, INF)), 500, seed=0
-    )
-    with pytest.warns(DeprecationWarning, match="rand_seed"):
-        model = truncated_linear_regression.TruncatedLinearRegression(
-            simulation.phi,
-            simulation.alpha,
-            hyperparameters={"iterations": 200, "num_samples": 100},
-            rand_seed=1,
-        )
-    assert ch.equal(
-        model.fit(simulation.X, simulation.y).coef_, _seeded_fit(1, simulation)
-    )
-
-
 def _known_variance_model(**options):
     return truncated_linear_regression.TruncatedLinearRegression(
         regression.intervals((0.0, INF)),

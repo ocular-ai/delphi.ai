@@ -15,7 +15,6 @@ import torch as ch
 
 from delphi.configs import base
 from delphi.configs.stats.truncated import lqr, regression
-from delphi.sampling import rng
 from delphi.stats import linear_model
 from delphi.stats.truncated import truncated_linear_regression
 from delphi.utils import helpers
@@ -41,7 +40,6 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         gen_data: DataGenerator,
         d: int,  # pylint: disable=invalid-name
         m: int,  # pylint: disable=invalid-name
-        rand_seed: Optional[int] = None,
         *,
         hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
@@ -52,7 +50,6 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             gen_data (Callable): data-generating function for the dynamical system
             d (int): state dimension of matrix A
             m (int): input dimension of matrix B; must satisfy m >= d
-            rand_seed: Deprecated; pass generator instead.
             hyperparameters: overrides of TruncatedLQRConfig, as a mapping or
                 a config
             generator: The source of the regressions' randomness; None draws
@@ -95,7 +92,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
 
         self.gen_data = gen_data
         self.d, self.m = d, m  # pylint: disable=invalid-name
-        self.generator = rng.from_rand_seed(rand_seed, generator)
+        self.generator = generator
 
         self.c = (self.hyperparameters.R - 3 * (self.m**0.5)) / self.hyperparameters.U_B  # pylint: disable=invalid-name
         logger.info("c: %s", self.c)

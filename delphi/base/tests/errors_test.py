@@ -29,7 +29,6 @@ BUILTIN_RAISES = frozenset(
 ALLOWED_WARNINGS = frozenset(
     {
         ("configs/base.py", "UserWarning"),
-        ("sampling/rng.py", "DeprecationWarning"),
     }
 )
 
@@ -70,6 +69,9 @@ def test_package_raises_only_delphi_errors():
             exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
             if isinstance(exc, ast.Name) and exc.id in BUILTIN_RAISES:
                 offenders.append(f"{name}:{node.lineno}: raise {exc.id}")
+            # The bases are abstract: raise a subclass that says what failed.
+            elif isinstance(exc, ast.Attribute) and exc.attr == "BaseError":
+                offenders.append(f"{name}:{node.lineno}: raise BaseError")
     assert not offenders, "raise a delphi.base.errors class:\n" + "\n".join(offenders)
 
 
@@ -80,7 +82,10 @@ def test_package_warns_only_delphi_warnings():
             if not isinstance(node, ast.Call) or not _is_warnings_warn(node):
                 continue
             category = _warning_category(node)
-            if category.startswith("errors.") or (name, category) in ALLOWED_WARNINGS:
+            delphi_category = category.startswith("errors.") and (
+                category != "errors.BaseWarning"
+            )
+            if delphi_category or (name, category) in ALLOWED_WARNINGS:
                 continue
             offenders.append(f"{name}:{node.lineno}: {category}")
     assert not offenders, "warn with a delphi.base.errors category:\n" + "\n".join(
@@ -99,7 +104,7 @@ def test_package_warns_only_delphi_warnings():
     ],
 )
 def test_error_is_a_delphi_error_and_its_builtin(error, builtin):
-    with pytest.raises(errors.DelphiError):
+    with pytest.raises(errors.BaseError):
         raise error("message")
     with pytest.raises(builtin):
         raise error("message")
@@ -113,6 +118,6 @@ def test_sampling_budget_exceeded_is_an_estimation_error():
     "warning", [errors.ConvergenceWarning, errors.EstimationWarning]
 )
 def test_warning_is_a_delphi_warning_and_a_user_warning(warning):
-    with pytest.warns(errors.DelphiWarning):
+    with pytest.warns(errors.BaseWarning):
         warnings.warn("message", warning, stacklevel=1)
     assert issubclass(warning, UserWarning)
