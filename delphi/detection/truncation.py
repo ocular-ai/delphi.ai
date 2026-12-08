@@ -22,12 +22,12 @@ Usage::
     detector.truncated_
 """
 
-from typing import Optional
+from typing import ClassVar, Optional
 
 import torch as ch
 import torch.distributions
 
-from delphi.base import errors
+from delphi.base import errors, papers
 from delphi.configs import base
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
@@ -50,6 +50,8 @@ class TruncationDetector:
         reference_mass_: ``Q(T')``, estimated on fresh draws from the
             reference.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.LMZ26,)
 
     def __init__(
         self,

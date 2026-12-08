@@ -32,11 +32,11 @@ Usage::
 
 import logging
 import math
-from typing import NamedTuple, Optional, cast
+from typing import ClassVar, NamedTuple, Optional, cast
 
 import torch as ch
 
-from delphi.base import errors
+from delphi.base import errors, papers
 from delphi.configs import base
 from delphi.configs.learning import (
     constrained_regression as constrained_regression_configs,
@@ -67,6 +67,8 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         shortfall_: ``mean_P max(1 - x^T c, 0)`` at ``coef_``.
         procedure: The trainer's record of the search.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.LMZ26,)
 
     defaults = constrained_regression_configs.ConstrainedRegressionConfig
     owns_updates = True

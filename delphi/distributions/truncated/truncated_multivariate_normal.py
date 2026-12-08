@@ -17,12 +17,12 @@ knows:
 """
 
 from collections.abc import Callable
-from typing import Literal, Optional, Union, cast
+from typing import ClassVar, Literal, Optional, Union, cast
 
 import torch as ch
 import torch.distributions
 
-from delphi.base import errors
+from delphi.base import errors, papers
 from delphi.configs import base
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal as known_mvn,
@@ -64,6 +64,12 @@ class TruncatedMultivariateNormal:
         estimator_: The estimator the arguments select, which fits the
             sample and holds every diagnostic.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (
+        papers.DGTZ18,
+        papers.KTZ19,
+        papers.LMZ24,
+    )
 
     def __init__(  # pylint: disable=too-many-arguments
         self,

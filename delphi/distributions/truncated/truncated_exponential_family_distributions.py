@@ -20,7 +20,7 @@ import torch.distributions.constraints
 import torch.distributions.transforms
 import torch.utils.data
 
-from delphi.base import errors
+from delphi.base import errors, papers
 from delphi.configs import base as base_configs
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
@@ -131,6 +131,12 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             the level the sublevel-set projection's budget, ``radius``, is
             above.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (
+        papers.LWZ23,
+        papers.LMZ24,
+        papers.KKT25,
+    )
 
     # Cov[T(z)] is diagonal up to sampling noise for a product family, so
     # FisherLR.spectrum reads the diagonal rather than eigenvalues.
