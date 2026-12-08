@@ -221,7 +221,7 @@ def resolve(config_class: type[ModelT], hyperparameters: Hyperparameters) -> Mod
         A config_class instance the caller owns.
 
     Raises:
-        errors.InvalidArgumentError: If hyperparameters is any other type.
+        errors.InvalidArgumentTypeError: If hyperparameters is any other type.
     """
     if hyperparameters is None:
         return config_class()
@@ -233,7 +233,7 @@ def resolve(config_class: type[ModelT], hyperparameters: Hyperparameters) -> Mod
         config_class, type(hyperparameters)
     ):
         return config_class(**hyperparameters.model_dump(exclude_unset=True))
-    raise errors.InvalidArgumentError(
+    raise errors.InvalidArgumentTypeError(
         f"hyperparameters is type {type(hyperparameters).__name__}; expected "
         f"a mapping or a {config_class.__name__}."
     )

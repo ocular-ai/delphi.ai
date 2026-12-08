@@ -104,7 +104,7 @@ def test_a_config_instance_is_copied_at_construction():
 
 def test_another_config_raises_at_construction():
     with pytest.raises(
-        errors.InvalidArgumentError, match="ConstrainedRegressionSetConfig"
+        errors.InvalidArgumentTypeError, match="ConstrainedRegressionSetConfig"
     ):
         delphi.detection.truncation.TruncationDetector(
             _gaussian_basis(), beta=BETA, hyperparameters=linear.LassoConfig()

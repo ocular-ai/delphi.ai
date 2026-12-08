@@ -213,7 +213,7 @@ def test_a_config_instance_fits_like_its_dict_and_stays_unchanged():
 
 def test_another_config_raises_at_construction():
     with pytest.raises(
-        errors.InvalidArgumentError, match="ConstrainedRegressionSetConfig"
+        errors.InvalidArgumentTypeError, match="ConstrainedRegressionSetConfig"
     ):
         constrained_regression_set.ConstrainedRegressionSet(
             hermite.Hermite(2, 2), hyperparameters=linear.LassoConfig()

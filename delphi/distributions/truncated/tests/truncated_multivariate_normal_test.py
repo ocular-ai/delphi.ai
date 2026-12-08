@@ -214,7 +214,8 @@ def test_a_config_instance_reaches_the_estimator_as_a_copy():
 
 def test_the_other_estimators_config_raises():
     with pytest.raises(
-        errors.InvalidArgumentError, match="UnknownTruncationMultivariateNormalConfig"
+        errors.InvalidArgumentTypeError,
+        match="UnknownTruncationMultivariateNormalConfig",
     ):
         truncated_multivariate_normal.TruncatedMultivariateNormal(
             hyperparameters=multivariate_normal.TruncatedMultivariateNormalConfig()

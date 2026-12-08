@@ -115,7 +115,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 only under ``torch.manual_seed``.
 
         Raises:
-            errors.InvalidArgumentError: If hyperparameters is neither None,
+            errors.InvalidArgumentTypeError: If hyperparameters is neither None,
                 a mapping, nor a config ``base.resolve`` accepts.
         """
         super().__init__()

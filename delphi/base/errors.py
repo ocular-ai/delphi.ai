@@ -6,8 +6,8 @@ class SamplingBudgetExceeded(ValueError):
     """Raised when rejection sampling accepts too rarely to finish."""
 
 
-class InvalidArgumentError(TypeError):
+class InvalidArgumentTypeError(TypeError):
     """Raised when an argument is of a type delphi cannot use.
 
-    A TypeError, so code that catches those still catches it.
+    For a right-typed argument with a bad value, raise ValueError.
     """

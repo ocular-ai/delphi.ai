@@ -136,5 +136,5 @@ def test_a_config_instance_configures_like_its_dict():
 
 
 def test_another_config_raises():
-    with pytest.raises(errors.InvalidArgumentError, match="TruncatedLQRConfig"):
+    with pytest.raises(errors.InvalidArgumentTypeError, match="TruncatedLQRConfig"):
         truncated_lqr.TruncatedLQR(None, 2, 2, hyperparameters=linear.LassoConfig())

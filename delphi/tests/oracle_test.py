@@ -164,7 +164,7 @@ def test_a_threshold_config_instance_fits_like_its_dict_and_stays_unchanged():
 
 
 def test_a_threshold_rejects_another_config_at_construction():
-    with pytest.raises(errors.InvalidArgumentError, match="L1RegressionConfig"):
+    with pytest.raises(errors.InvalidArgumentTypeError, match="L1RegressionConfig"):
         delphi.oracle.PolynomialThreshold(
             hermite.Hermite(2, 2), hyperparameters=linear.LassoConfig()
         )
