@@ -5,6 +5,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
+from delphi.configs.learning import l1_regression as l1_regression_configs
+from delphi.configs.stats import linear
 from delphi.learning import l1_regression
 import delphi.oracle
 from delphi.torchnomials import hermite
@@ -138,3 +141,30 @@ def test_a_stalled_regression_warns():
     )
     with pytest.warns(UserWarning, match="without converging"):
         learned.fit(points, (points[:, 0] > 0).double())
+
+
+def test_a_threshold_config_instance_fits_like_its_dict_and_stays_unchanged():
+    points = ch.randn(400, 2, dtype=ch.float64, generator=ch.Generator().manual_seed(4))
+    labels = (points[:, 0] > 0.2).double()
+    given = l1_regression_configs.L1RegressionConfig(tolerance=1e-6)
+
+    def fit(hyperparameters) -> delphi.oracle.PolynomialThreshold:
+        return delphi.oracle.PolynomialThreshold(
+            hermite.Hermite(2, 2, prob=True, norm=True),
+            hyperparameters=hyperparameters,
+        ).fit(points, labels)
+
+    from_instance = fit(given)
+    from_dict = fit({"tolerance": 1e-6})
+    ch.testing.assert_close(
+        from_instance.polynomial.coefficients, from_dict.polynomial.coefficients
+    )
+    assert from_instance.threshold == pytest.approx(from_dict.threshold)
+    assert given == l1_regression_configs.L1RegressionConfig(tolerance=1e-6)
+
+
+def test_a_threshold_rejects_another_config_at_construction():
+    with pytest.raises(errors.InvalidArgumentError, match="L1RegressionConfig"):
+        delphi.oracle.PolynomialThreshold(
+            hermite.Hermite(2, 2), hyperparameters=linear.LassoConfig()
+        )

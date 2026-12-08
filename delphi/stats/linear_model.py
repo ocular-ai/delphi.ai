@@ -12,6 +12,7 @@ from typing import Generic, Optional, TypeVar, Union
 import torch as ch
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.stats import linear
 from delphi.models.statistical import StatisticalModel
 from delphi.utils import constants
@@ -72,7 +73,7 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
         emp_weight=None,
         fit_intercept: bool = True,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize the linear model.
 

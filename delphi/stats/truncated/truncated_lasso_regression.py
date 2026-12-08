@@ -18,6 +18,7 @@ from typing import Optional, Union, cast
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
 from delphi.stats.linear import lasso
@@ -60,7 +61,7 @@ class TruncatedLassoRegression(
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
         rand_seed: int = 0,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedLassoRegression.
 
@@ -76,7 +77,7 @@ class TruncatedLassoRegression(
             emp_weight: Start in place of the smallest-L1 point of E_r; see
                 ``TruncatedLinearModel``.
             rand_seed: Seed applied at the start of every run.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
             ValueError: If l1 or noise_var is not positive.

@@ -39,6 +39,7 @@ from typing import Optional, Union, cast
 import torch as ch
 import torch.autograd.functional
 
+from delphi.configs import base
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
@@ -110,7 +111,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         phi: Callable,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
         noise_var: Optional[Union[float, ch.Tensor]] = None,
         dependent: bool = False,
         sampler: Optional[sampling.GaussianSampler] = None,
@@ -136,7 +137,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             fit_intercept: Whether to fit an intercept.
             emp_weight: Start in place of OLS; see ``TruncatedLinearModel``.
             rand_seed: Seed applied at the start of every run.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
             ValueError: If dependent data lacks noise_var or alpha.

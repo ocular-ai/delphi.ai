@@ -27,6 +27,10 @@ from typing import Optional
 import torch as ch
 import torch.distributions
 
+from delphi.configs import base
+from delphi.configs.pu_learning import (
+    constrained_regression_set as constrained_regression_set_configs,
+)
 import delphi.oracle
 from delphi.pu_learning import constrained_regression_set
 import delphi.torchnomials.polynomial
@@ -38,7 +42,7 @@ class TruncationDetector:
     Attributes:
         polynomial: The basis to learn the support over.
         beta: The least mass a truncation removes from Q, in (0, 1).
-        hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``.
+        hyperparameters: The ``ConstrainedRegressionSetConfig``.
         truncated_: Whether the sample was judged truncated.
         truncation_set_: The learned support of the sample, T'.
         reference_mass_: ``Q(T')``, estimated on fresh draws from the
@@ -50,14 +54,15 @@ class TruncationDetector:
         polynomial: delphi.torchnomials.polynomial.Polynomial,
         *,
         beta: float,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize an unfit detector.
 
         Args:
             polynomial: The basis to learn the support over.
             beta: The least mass a truncation removes from Q, in (0, 1).
-            hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``.
+            hyperparameters: Overrides of ``ConstrainedRegressionSetConfig``,
+                as a mapping or a config.
 
         Raises:
             ValueError: If beta lies outside (0, 1).
@@ -66,7 +71,10 @@ class TruncationDetector:
             raise ValueError(f"beta must lie in (0, 1); got {beta}.")
         self.polynomial = polynomial
         self.beta = beta
-        self.hyperparameters = hyperparameters
+        self.hyperparameters = base.resolve(
+            constrained_regression_set_configs.ConstrainedRegressionSetConfig,
+            hyperparameters,
+        )
         self.truncated_: Optional[bool] = None
         self.truncation_set_: Optional[delphi.oracle.Oracle] = None
         self.reference_mass_: Optional[float] = None

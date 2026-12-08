@@ -10,6 +10,11 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
+from delphi.configs.pu_learning import (
+    constrained_regression_set as constrained_regression_set_configs,
+)
+from delphi.configs.stats import linear
 from delphi.pu_learning import constrained_regression_set
 from delphi.torchnomials import hermite
 
@@ -141,3 +146,34 @@ def test_bad_inputs_raise(positive, reference, match):
     learner = constrained_regression_set.ConstrainedRegressionSet(hermite.Hermite(2, 2))
     with pytest.raises(ValueError, match=match):
         learner.fit(positive, reference)
+
+
+def test_a_config_instance_fits_like_its_dict_and_stays_unchanged():
+    overrides = {"rounds": 1, "evaluation_samples": 2000}
+    given = constrained_regression_set_configs.ConstrainedRegressionSetConfig(
+        **overrides
+    )
+
+    def fit(hyperparameters) -> constrained_regression_set.ConstrainedRegressionSet:
+        ch.manual_seed(0)
+        positive = _standard(2000)
+        return constrained_regression_set.ConstrainedRegressionSet(
+            hermite.Hermite(2, 2, prob=True, norm=True),
+            hyperparameters=hyperparameters,
+        ).fit(positive[_disc(positive)], [_normal()])
+
+    from_instance = fit(given)
+    assert from_instance.hyperparameters == given
+    assert from_instance.reference_mass_ == fit(overrides).reference_mass_
+    assert given == constrained_regression_set_configs.ConstrainedRegressionSetConfig(
+        **overrides
+    )
+
+
+def test_another_config_raises_at_construction():
+    with pytest.raises(
+        errors.InvalidArgumentError, match="ConstrainedRegressionSetConfig"
+    ):
+        constrained_regression_set.ConstrainedRegressionSet(
+            hermite.Hermite(2, 2), hyperparameters=linear.LassoConfig()
+        )

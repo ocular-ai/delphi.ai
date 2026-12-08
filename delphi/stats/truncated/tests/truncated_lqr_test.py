@@ -4,6 +4,12 @@ Test suite for evaluating truncated lqr algorithm.
 
 import pytest
 
+from delphi.base import errors
+from delphi.configs.stats import linear
+from delphi.configs.stats.truncated import lqr
+import delphi.oracle
+from delphi.stats.truncated import truncated_lqr
+
 # import torch as ch
 
 # from delphi import oracle
@@ -103,3 +109,32 @@ def test_truncated_lqr():
 
     # assert A_yao_spec_norm < A_sd_plevr_spec_norm, f"A yao spectral norm is: {A_yao_spec_norm}, and A sarah dean plevrakis spectral norm is: {A_sd_plevr_spec_norm}"
     # assert B_yao_spec_norm < B_sd_plevr_spec_norm, f"B yao spectral norm is: {B_yao_spec_norm}, and B sarah dean plevrakis spectral norm is: {B_sd_plevr_spec_norm}"
+
+
+_LQR_HYPERPARAMETERS = {
+    "phi": delphi.oracle.Identity(),
+    "R": 10.0,
+    "U_A": 1.0,
+    "U_B": 1.0,
+    "delta": 0.1,
+    "gamma": 2.0,
+    "target_thickness": 1.0,
+    "lr": 0.5,
+}
+
+
+def test_a_config_instance_configures_like_its_dict():
+    given = lqr.TruncatedLQRConfig(**_LQR_HYPERPARAMETERS)
+    model = truncated_lqr.TruncatedLQR(None, 2, 2, hyperparameters=given)
+    from_dict = truncated_lqr.TruncatedLQR(
+        None, 2, 2, hyperparameters=_LQR_HYPERPARAMETERS
+    )
+    assert model.hyperparameters == from_dict.hyperparameters
+    assert model.hyperparameters is not given
+    # pylint: disable-next=protected-access
+    assert model._lds_hyperparameters() == from_dict._lds_hyperparameters()
+
+
+def test_another_config_raises():
+    with pytest.raises(errors.InvalidArgumentError, match="TruncatedLQRConfig"):
+        truncated_lqr.TruncatedLQR(None, 2, 2, hyperparameters=linear.LassoConfig())

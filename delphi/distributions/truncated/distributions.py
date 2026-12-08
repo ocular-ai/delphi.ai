@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Parent class for all distribution models."""
 
-from typing import Generic, Optional
+from typing import Generic
 
 from delphi.configs import base
 from delphi.delphi import DelphiModel
@@ -10,7 +10,7 @@ from delphi.delphi import DelphiModel
 class Distribution(DelphiModel[base.ConfigT], Generic[base.ConfigT]):  # pylint: disable=abstract-method
     """Parent class for distribution models."""
 
-    def __init__(self, *, hyperparameters: Optional[dict] = None):
+    def __init__(self, *, hyperparameters: base.Hyperparameters = None):
         """Initialize the distribution model.
 
         Args:

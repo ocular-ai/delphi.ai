@@ -25,6 +25,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.configs.learning import l1_regression as l1_regression_configs
 from delphi.delphi import DelphiModel
 import delphi.trainer
@@ -65,7 +66,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
     defaults = l1_regression_configs.L1RegressionConfig
     owns_updates = True
 
-    def __init__(self, *, hyperparameters: Optional[dict] = None):
+    def __init__(self, *, hyperparameters: base.Hyperparameters = None):
         """Initialize an unfit solver.
 
         Args:

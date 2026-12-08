@@ -7,6 +7,7 @@ from typing import Optional
 import torch as ch
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     gamma_unknown_concentration as gamma_unknown_concentration_configs,
 )
@@ -32,14 +33,14 @@ class TruncatedGammaUnknownConcentration(
         phi: Optional[Callable],
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedGammaUnknownConcentration.
 
         Args:
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, alpha, hyperparameters=hyperparameters)
 

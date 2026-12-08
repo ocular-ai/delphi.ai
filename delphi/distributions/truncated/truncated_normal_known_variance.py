@@ -6,6 +6,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.configs import base
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal_known_covariance,
 )
@@ -24,7 +25,7 @@ class TruncatedNormalKnownVariance(
         covariance_matrix: ch.Tensor,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedNormalKnownVariance.
 
@@ -32,7 +33,7 @@ class TruncatedNormalKnownVariance(
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
             covariance_matrix: Known variance as a 1×1 matrix.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, covariance_matrix, alpha, hyperparameters=hyperparameters)
 

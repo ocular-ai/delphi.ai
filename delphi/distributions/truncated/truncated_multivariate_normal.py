@@ -22,6 +22,7 @@ from typing import Literal, Optional, Union, cast
 import torch as ch
 import torch.distributions
 
+from delphi.configs import base
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal as known_mvn,
 )
@@ -70,7 +71,7 @@ class TruncatedMultivariateNormal:
         alpha: Optional[float] = None,
         covariance_matrix: Optional[ch.Tensor] = None,
         method: Method = "hermite",
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedMultivariateNormal.
 
@@ -84,7 +85,8 @@ class TruncatedMultivariateNormal:
                 sample's Hermite expansion; ``"l1"`` learns the set by L1
                 polynomial regression, then fits as if it were known.
                 Ignored when phi is given.
-            hyperparameters: Overrides of the selected estimator's config.
+            hyperparameters: Overrides of the selected estimator's config,
+                as a mapping or that config.
 
         Raises:
             ValueError: If covariance_matrix is not square, or method is not
@@ -106,7 +108,7 @@ class TruncatedMultivariateNormal:
         self.estimator_: Estimator = self._select(alpha, hyperparameters)
 
     def _select(
-        self, alpha: Optional[float], hyperparameters: Optional[dict]
+        self, alpha: Optional[float], hyperparameters: base.Hyperparameters
     ) -> Estimator:
         """Return the estimator for what the caller knows."""
         phi, covariance = self.phi, self.covariance_matrix

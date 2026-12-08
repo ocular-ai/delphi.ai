@@ -9,6 +9,7 @@ import torch as ch
 import torch.distributions.transforms
 import torch.nn
 
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     exponential_family as exponential_family_configs,
 )
@@ -35,7 +36,7 @@ class TruncatedPareto(
         scale: ch.Tensor,
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize TruncatedPareto.
 
@@ -44,7 +45,7 @@ class TruncatedPareto(
             scale: Known scale, one per coordinate.
             alpha: Survival probability lower bound. Unrelated to the tail
                 index, which the estimates call ``alpha_``.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
         """
         super().__init__(phi, alpha, hyperparameters=hyperparameters)
         self.scale = scale

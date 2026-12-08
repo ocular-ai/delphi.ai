@@ -7,12 +7,13 @@ truncation bias in a LQR dynamical system.
 """
 
 import logging
-from typing import Optional, Protocol
+from typing import Protocol
 
 from cox.store import Store
 import numpy as np
 import torch as ch
 
+from delphi.configs import base
 from delphi.configs.stats.truncated import lqr, regression
 from delphi.stats import linear_model
 from delphi.stats.truncated import truncated_linear_regression
@@ -41,7 +42,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         m: int,  # pylint: disable=invalid-name
         rand_seed: int = 0,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedLQR.
 
@@ -50,9 +51,10 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             d (int): state dimension of matrix A
             m (int): input dimension of matrix B; must satisfy m >= d
             rand_seed (int): random seed for reproducibility
-            hyperparameters: hyperparameter dict
+            hyperparameters: overrides of TruncatedLQRConfig, as a mapping or
+                a config
         """
-        self.hyperparameters = lqr.TruncatedLQRConfig(**(hyperparameters or {}))
+        self.hyperparameters = base.resolve(lqr.TruncatedLQRConfig, hyperparameters)
         assert m >= d, f"m must be greater than or equal to d; d: {d} and m: {m}"
         assert (
             self.hyperparameters.target_thickness != float("inf")
