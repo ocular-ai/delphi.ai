@@ -1,7 +1,6 @@
 # Author: pstefanou12@
 """Tests for delphi.sampling.rng."""
 
-import pytest
 import torch as ch
 import torch.distributions
 
@@ -36,21 +35,3 @@ def test_seeded_blocks_repeat():
         first = ch.randn(3)
     with rng.seeded(7):
         assert ch.equal(ch.randn(3), first)
-
-
-def test_rand_seed_maps_to_a_seeded_generator_with_a_warning():
-    with pytest.warns(DeprecationWarning, match="rand_seed is deprecated"):
-        generator = rng.from_rand_seed(5, None)
-    assert generator is not None
-    assert ch.equal(
-        ch.rand(3, generator=generator),
-        ch.rand(3, generator=ch.Generator().manual_seed(5)),
-    )
-
-
-def test_rand_seed_and_generator_together_raise():
-    with (
-        pytest.warns(DeprecationWarning),
-        pytest.raises(ValueError, match="not both"),
-    ):
-        rng.from_rand_seed(5, ch.Generator())

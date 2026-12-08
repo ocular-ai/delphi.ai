@@ -252,7 +252,7 @@ Monte Carlo losses to shuffles and validation splits, takes
 `generator=torch.Generator().manual_seed(0)`; the same seed gives the same
 estimates, and fitting leaves torch's global RNG as it was. Without one a
 model draws from the global RNG, so a fit is reproducible only after
-`torch.manual_seed`. `rand_seed` is deprecated. A checkpoint saves the
+`torch.manual_seed`. A checkpoint saves the
 generator's state, but a fit resumed from one is not bit-identical to one run
 without stopping: the training block's draws were seeded when it began.
 
@@ -824,7 +824,7 @@ poly = transformed.Transformed(hermite.Hermite(4, prob=True, norm=True), log)
 ### Errors
 
 Everything delphi raises comes from `delphi.base.errors`, so
-`except errors.DelphiError` catches it all. Each class also subclasses the
+`except errors.BaseError` catches it all. Each class also subclasses the
 builtin a caller would expect, so `except ValueError` keeps working.
 
 | Class | Raised when |
@@ -835,10 +835,10 @@ builtin a caller would expect, so `except ValueError` keeps working.
 | `SamplingBudgetExceeded` (`EstimationError`) | Rejection sampling accepts too rarely to finish |
 | `NotFittedError` (`RuntimeError`) | A model is used before `fit`, or before the step it needs |
 
-Warnings subclass `errors.DelphiWarning`, a `UserWarning`:
+Warnings subclass `errors.BaseWarning`, a `UserWarning`:
 `ConvergenceWarning` when an optimizer stops short of its tolerance, and
 `EstimationWarning` when an estimate is returned but likely poor. Filter them
-with `warnings.filterwarnings("ignore", category=errors.DelphiWarning)`.
+with `warnings.filterwarnings("ignore", category=errors.BaseWarning)`.
 
 ```python
 from delphi.base import errors

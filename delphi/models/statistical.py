@@ -72,7 +72,6 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
     def refine(
         self,
         train_loader: torch.utils.data.DataLoader,
-        rand_seed: Optional[int] = None,
     ) -> Optional[delphi.trainer.ProcedureResult]:
         """Take ``newton_steps`` Newton steps on the full sample.
 
@@ -84,7 +83,6 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         Args:
             train_loader: The fit's training loader, whose dataset the steps
                 take in one batch.
-            rand_seed: Deprecated; set ``generator`` instead.
 
         Returns:
             The refinement's record, or None when ``newton_steps`` is 0.
@@ -122,7 +120,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         try:
             self.refinement = delphi.trainer.Trainer(
                 self, main.refinement_overlay()
-            ).train_model(full_batch, None, rand_seed=rand_seed)
+            ).train_model(full_batch, None)
         finally:
             hook.remove()
             self.hyperparameters = main
