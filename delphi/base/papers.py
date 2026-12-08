@@ -1,9 +1,10 @@
 # Author: pstefanou12@
-"""The papers delphi's models implement or build on.
+"""The papers whose algorithms delphi's models implement.
 
-A model names the papers it cites in a ``references`` class attribute, a
-tuple of the records here; a subclass cites its bases' papers too. The docs
-site reads them, so a model's page lists its papers without a hand-kept list.
+A model names its papers in a ``references`` class attribute, a tuple of the
+records here; a subclass cites its bases' papers too. They are metadata of
+the model, like its docstring: ``tools/export_api.py`` copies them into the
+API manifest, so the docs read them from the library, never the reverse.
 """
 
 import dataclasses
@@ -11,7 +12,7 @@ import dataclasses
 
 @dataclasses.dataclass(frozen=True)
 class Paper:
-    """A paper, as the docs cite it.
+    """A published paper a model implements.
 
     Attributes:
         key: Short citation key: first letters of the authors, then the year.
@@ -115,4 +116,22 @@ LMZ24 = Paper(
     venue="arXiv",
     year=2024,
     url="https://arxiv.org/abs/2410.01656",
+)
+
+P21 = Paper(
+    key="p21",
+    authors="Orestis Plevrakis",
+    title="Learning from Censored and Dependent Data: The case of Linear Dynamics",
+    venue="COLT",
+    year=2021,
+    url="https://arxiv.org/abs/2104.05087",
+)
+
+LMZ26 = Paper(
+    key="lmz26",
+    authors="Jane H. Lee, Anay Mehrotra, Manolis Zampetakis",
+    title="Smoothed Analysis of Learning from Positive Samples",
+    venue="STOC",
+    year=2026,
+    url="https://arxiv.org/abs/2504.10428",
 )

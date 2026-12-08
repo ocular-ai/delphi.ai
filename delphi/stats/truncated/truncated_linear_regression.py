@@ -104,6 +104,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
     references: ClassVar[tuple[papers.Paper, ...]] = (
         papers.DGTZ19,
         papers.DSYZ21,
+        papers.P21,
     )
 
     # Created by register_buffer during fit; SON-SG's preconditioner.
