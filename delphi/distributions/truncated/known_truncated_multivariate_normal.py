@@ -2,11 +2,12 @@
 """Truncated multivariate normal distribution with oracle access (known truncation set)."""
 
 from collections.abc import Callable
-from typing import Optional
+from typing import ClassVar, Optional
 
 import torch as ch
 import torch.nn
 
+from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     multivariate_normal as multivariate_normal_configs,
@@ -26,6 +27,8 @@ class KnownTruncationMultivariateNormal(
         emp_T: Empirical precision component, as a lower triangle.
         emp_v: Empirical natural mean component.
     """
+
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.DGTZ18,)
 
     # Created by register_parameter in _calc_emp_model, which mypy cannot see.
     # Holds the lower triangle, so descent moves dims * (dims + 1) / 2 numbers
@@ -47,6 +50,7 @@ class KnownTruncationMultivariateNormal(
         alpha: Optional[float] = None,
         *,
         hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize KnownTruncationMultivariateNormal.
 
@@ -54,8 +58,12 @@ class KnownTruncationMultivariateNormal(
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
             hyperparameters: Config overrides, as a mapping or a config.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
         self.eigenvalue_lower_bound = self.hyperparameters.eigenvalue_lower_bound
 
         # Attributes set during _calc_emp_model.

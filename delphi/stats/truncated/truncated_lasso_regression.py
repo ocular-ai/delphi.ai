@@ -14,10 +14,11 @@ of E_r, take the steps ``x_j (z - y_j) + l1 sign(w)`` for a sample j and
 
 from collections.abc import Callable
 import math
-from typing import Optional, Union, cast
+from typing import ClassVar, Optional, Union, cast
 
 import torch as ch
 
+from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
@@ -48,6 +49,8 @@ class TruncatedLassoRegression(
             the intercept as well as the coefficients.
     """
 
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.DRZ20,)
+
     defaults = regression.TruncatedLassoRegressionConfig
 
     def __init__(  # pylint: disable=too-many-arguments
@@ -60,7 +63,7 @@ class TruncatedLassoRegression(
         sampler: Optional[sampling.GaussianSampler] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
-        rand_seed: int = 0,
+        generator: Optional[ch.Generator] = None,
         hyperparameters: base.Hyperparameters = None,
     ):
         """Initialize TruncatedLassoRegression.
@@ -76,7 +79,8 @@ class TruncatedLassoRegression(
             fit_intercept: Whether to fit an unpenalized intercept.
             emp_weight: Start in place of the smallest-L1 point of E_r; see
                 ``TruncatedLinearModel``.
-            rand_seed: Seed applied at the start of every run.
+            generator: The source of the fit's randomness; None draws from
+                torch's default generator.
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
@@ -91,8 +95,8 @@ class TruncatedLassoRegression(
             alpha,
             fit_intercept,
             emp_weight,
-            rand_seed,
             hyperparameters=hyperparameters,
+            generator=generator,
         )
         self.noise_var = float(noise_var)
         self.l1 = l1

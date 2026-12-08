@@ -131,6 +131,10 @@ build:
 docs-api:
     poetry run python tools/export_api.py --out build/api/api.json --schema build/api/api.schema.json
 
+# Write the papers in delphi/base/papers.py into CITATION.cff's references.
+citation:
+    poetry run python tools/citation.py
+
 # The current branch must be pushed first.
 # Upload the current branch's build to TestPyPI.
 release-test:

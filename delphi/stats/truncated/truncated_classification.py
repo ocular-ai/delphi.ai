@@ -10,11 +10,12 @@ label; the classifiers differ in the latent's noise and labeling.
 import abc
 from collections.abc import Callable
 import math
-from typing import Generic, Optional, TypeVar
+from typing import ClassVar, Generic, Optional, TypeVar
 
 import torch as ch
 import torch.optim
 
+from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
@@ -49,6 +50,8 @@ class TruncatedClassification(
         sampler: Estimates the per-label masses and scores of the latent.
     """
 
+    references: ClassVar[tuple[papers.Paper, ...]] = (papers.IZD20,)
+
     loss: type[ch.autograd.Function]
     # Built with num_samples when the caller passes no sampler.
     default_sampler: Callable[[int], object]
@@ -62,7 +65,7 @@ class TruncatedClassification(
         sampler: Optional[object] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
-        rand_seed: int = 0,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize the model.
 
@@ -76,7 +79,8 @@ class TruncatedClassification(
             fit_intercept: Whether to fit an intercept.
             emp_weight: Start in place of the naive fit, which ignores
                 phi; see ``TruncatedLinearModel``.
-            rand_seed: Seed applied at the start of every run.
+            generator: The source of the fit's randomness; None draws from
+                torch's default generator.
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
@@ -90,8 +94,8 @@ class TruncatedClassification(
             alpha,
             fit_intercept,
             emp_weight,
-            rand_seed,
             hyperparameters=hyperparameters,
+            generator=generator,
         )
         self.sampler = sampler or type(self).default_sampler(
             self.hyperparameters.num_samples

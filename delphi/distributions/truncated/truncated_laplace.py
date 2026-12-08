@@ -35,6 +35,7 @@ class TruncatedLaplace(
         alpha: Optional[float] = None,
         *,
         hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize TruncatedLaplace.
 
@@ -43,8 +44,12 @@ class TruncatedLaplace(
             loc: Known location, one per coordinate.
             alpha: Survival probability lower bound.
             hyperparameters: Config overrides, as a mapping or a config.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
         self.loc = loc
 
     def _build_distribution(self):

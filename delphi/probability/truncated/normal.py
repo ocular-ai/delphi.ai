@@ -26,6 +26,7 @@ class Normal(Truncated, exponential_family_normal.Normal):
         phi: Optional[Callable] = None,
         sampler: Union[truncated.Sampler, str] = truncated.Sampler.REJECTION,
         hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize the truncated normal.
 
@@ -35,5 +36,13 @@ class Normal(Truncated, exponential_family_normal.Normal):
                 with ``Sampler.INVERSE_TRANSFORM`` makes its box the set.
             sampler: The sampler ``sample`` uses, from ``samplers``.
             hyperparameters: Overrides of the sampler's config.
+            generator: The source of ``sample``'s draws; None draws from
+                torch's default generator.
         """
-        super().__init__(phi, theta, sampler=sampler, hyperparameters=hyperparameters)
+        super().__init__(
+            phi,
+            theta,
+            sampler=sampler,
+            hyperparameters=hyperparameters,
+            generator=generator,
+        )

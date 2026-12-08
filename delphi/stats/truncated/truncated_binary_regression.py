@@ -49,8 +49,7 @@ class TruncatedBinaryRegression(
 
     def _label_mass(self, linear: ch.Tensor) -> ch.Tensor:
         """Return each latent mean's per-label mass, from fixed draws."""
-        with ch.no_grad(), ch.random.fork_rng():
-            ch.manual_seed(self.rand_seed)
+        with ch.no_grad(), self.fixed_draws():
             return self.sampler.label_moments(linear, self.noise, self.phi).mass
 
     def latent_interval(self, radius: float) -> tuple[float, float]:

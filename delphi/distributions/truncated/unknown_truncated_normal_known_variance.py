@@ -22,6 +22,7 @@ class UnknownTruncationNormalKnownVariance(
         alpha: Optional[float] = None,
         *,
         hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize UnknownTruncationNormalKnownVariance.
 
@@ -29,8 +30,15 @@ class UnknownTruncationNormalKnownVariance(
             covariance_matrix: Known variance as a 1x1 matrix.
             alpha: Survival mass of the set in (0, 1), if known.
             hyperparameters: Config overrides, as a mapping or a config.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(covariance_matrix, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            covariance_matrix,
+            alpha,
+            hyperparameters=hyperparameters,
+            generator=generator,
+        )
 
     def __str__(self):
         """Return a human-readable name for this distribution."""

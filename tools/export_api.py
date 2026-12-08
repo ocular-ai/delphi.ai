@@ -144,6 +144,12 @@ class Reference(_Schema):
     venue: str
     year: int
     url: str
+    doi: Optional[str] = pydantic.Field(
+        description="The published version's DOI, when it has one."
+    )
+    bibtex: str = pydantic.Field(
+        description="A BibTeX entry citing the paper, keyed by key."
+    )
 
 
 class ClassDoc(_Schema):
@@ -355,15 +361,17 @@ class _Exporter:
         self.delphi_model: type = importlib.import_module("delphi.delphi").DelphiModel
         constants = importlib.import_module("delphi.utils.constants")
         self.estimators: list[str] = [member.value for member in constants.Estimator]
-        # A member documents itself only if its docstring is not the enum's.
+        # The enum's docstring describes each member under Attributes.
+        described = _parse_docstring(constants.Estimator.__doc__).sections.get(
+            "Attributes", {}
+        )
+        missing = [m.name for m in constants.Estimator if m.name not in described]
+        if missing:
+            sys.exit(f"constants.Estimator does not describe {missing}.")
         self.estimator_docs: Mapping[str, str] = {
-            member.value: (
-                ""
-                if member.__doc__ == constants.Estimator.__doc__
-                else _parse_docstring(member.__doc__).summary
-            )
-            for member in constants.Estimator
+            member.value: described[member.name] for member in constants.Estimator
         }
+        self.papers = importlib.import_module("delphi.base.papers")
         self.configs: dict[str, Config] = {}
         self.references: dict[str, Reference] = {}
 
@@ -485,8 +493,8 @@ class _Exporter:
     def class_references(self, cls: type) -> list[str]:
         """Record the papers the class declares, its bases' included."""
         keys = []
-        for reference in getattr(cls, "references", ()):
-            record = Reference.model_validate(dataclasses.asdict(reference))
+        for paper in self.papers.cited_by(cls):
+            record = Reference(**dataclasses.asdict(paper), bibtex=paper.bibtex)
             self.references.setdefault(record.key, record)
             keys.append(record.key)
         return keys
