@@ -105,8 +105,36 @@ The README's [Architecture](README.md#architecture) section explains the
 trainer and the model hooks, and
 [Adding a distribution](README.md#adding-a-distribution) walks through a new
 truncated family end to end. A new model needs a config in `delphi/configs`,
-the model in its package, tests that it recovers known parameters, and a
-README entry.
+the model in its package, tests that it recovers known parameters, a
+benchmark case in `tools/benchmark_cases.py`, and a README entry.
+
+## Profiling
+
+[py-spy](https://github.com/benfred/py-spy) samples a run without changing
+it. It is not in the lock file yet, so install it into the environment with
+`poetry run pip install py-spy`.
+
+```bash
+just profile delphi/stats/truncated/tests/truncated_linear_regression_test.py::test_1d_small_mass
+just profile some_script.py --its-args
+just profile-speedscope <same target>
+```
+
+`just profile` writes `build/profile/<name>.svg`, a flame graph: each box
+is a function, its width the share of time spent in it and its callees,
+stacked on its caller. Open it in a browser and click a box to zoom in.
+`just profile-speedscope` writes `<name>.speedscope.json` instead; drop it
+on [speedscope.app](https://www.speedscope.app) and pick **Left Heavy**,
+which merges identical stacks so the widest boxes are where the time goes.
+
+`just benchmark` fits every estimator once, on fixed seeds and one thread,
+and writes the wall time, trainer steps and time per step to
+`build/benchmark/results.json`. `--only A,B` picks estimators, `--profile`
+adds a flame graph per fit under `build/benchmark/profiles/`, and
+`--compare old.json` flags fits over twice as slow. The **Benchmark**
+workflow runs it on each push to master and compares with the previous
+run in its job summary; [docs/performance.md](docs/performance.md) records
+where each fit spends its time.
 
 ## Documentation
 

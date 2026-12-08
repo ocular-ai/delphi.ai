@@ -1,0 +1,81 @@
+name: Benchmark
+
+# Times one fit of every estimator on each push to master, with a flame
+# graph of each, and compares the times with the previous master run's. It
+# only reports: shared runners time too noisily to gate on, so a fit over
+# 2x slower is flagged in the job summary, never failed.
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install poetry
+        uses: snok/install-poetry@v1
+
+      - name: Install just
+        uses: extractions/setup-just@v2
+
+      - name: Install dependencies
+        run: just install
+
+      # py-spy is not in poetry.lock yet; adding it re-resolves torch.
+      - name: Install py-spy
+        run: poetry run pip install py-spy==0.4.4
+
+      - name: Download the previous master results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(gh run list --workflow benchmark.yml --branch master \
+            --status success --limit 1 --json databaseId \
+            --jq '.[0].databaseId // empty')"
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --name benchmark-results \
+              --dir build/previous || echo "run $run_id kept no results"
+          fi
+
+      - name: Run the benchmark
+        run: |
+          mkdir -p build
+          just benchmark --profile --compare build/previous/results.json \
+            | tee build/table.md
+          cat build/table.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: build/benchmark/results.json
+          if-no-files-found: ignore
+
+      - name: Upload the flame graphs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-profiles
+          path: build/benchmark/profiles/
+          if-no-files-found: ignore

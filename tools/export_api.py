@@ -333,6 +333,16 @@ def _constructor_doc(cls: type) -> Optional[str]:
     return None
 
 
+def modules() -> Iterator[types.ModuleType]:
+    """Yield every module of the delphi package, tests excepted."""
+    delphi = importlib.import_module("delphi")
+    for info in pkgutil.walk_packages(delphi.__path__, "delphi."):
+        parts = info.name.split(".")
+        if "tests" in parts or parts[-1].endswith("_test"):
+            continue
+        yield importlib.import_module(info.name)
+
+
 def _is_delphi(klass: type) -> bool:
     return klass.__module__.split(".")[0] == "delphi"
 
@@ -356,15 +366,6 @@ class _Exporter:
         }
         self.configs: dict[str, Config] = {}
         self.references: dict[str, Reference] = {}
-
-    def modules(self) -> Iterator[types.ModuleType]:
-        """Yield every module of the package, tests excepted."""
-        delphi = importlib.import_module("delphi")
-        for info in pkgutil.walk_packages(delphi.__path__, "delphi."):
-            parts = info.name.split(".")
-            if "tests" in parts or parts[-1].endswith("_test"):
-                continue
-            yield importlib.import_module(info.name)
 
     def documented(self, module: types.ModuleType) -> Iterator[type]:
         """Yield the classes a module documents.
@@ -563,9 +564,9 @@ class _Exporter:
         """Document every public class."""
         classes: dict[str, ClassDoc] = {}
         failures = []
-        modules = []
-        for module in self.modules():
-            modules.append(module.__name__)
+        names = []
+        for module in modules():
+            names.append(module.__name__)
             for cls in self.documented(module):
                 try:
                     record = self.document(cls)
@@ -591,7 +592,7 @@ class _Exporter:
             classes=dict(sorted(classes.items())),
             configs=dict(sorted(self.configs.items())),
             references=dict(sorted(self.references.items())),
-            modules=sorted(modules),
+            modules=sorted(names),
         )
 
 

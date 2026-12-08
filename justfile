@@ -73,6 +73,36 @@ test *ARGS:
 durations:
     poetry run pytest -p no:testmon -n 4 -m "not slow" --store-durations
 
+# Writes build/profile/<name>.svg, a flame graph; extra arguments go to the
+# target. A target with :: or ending _test.py runs under pytest, serially,
+# since py-spy follows one process.
+# Profile a pytest node or a script with py-spy.
+profile TARGET *ARGS:
+    just _py-spy flamegraph svg "$@"
+
+# Profile as `profile` does, into a .speedscope.json for speedscope.app.
+profile-speedscope TARGET *ARGS:
+    just _py-spy speedscope speedscope.json "$@"
+
+_py-spy FORMAT EXT TARGET *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    format="$1" ext="$2" target="$3"; shift 3
+    name="$(printf '%s' "$target" | sed -E 's|^.*/||; s|\.py||; s|[^A-Za-z0-9]+|_|g; s|_+$||')"
+    mkdir -p build/profile
+    if [[ "$target" == *::* || "$target" == *_test.py ]]; then
+        run=(python -m pytest -p no:testmon -n 0 -q "$target" "$@")
+    else
+        run=(python "$target" "$@")
+    fi
+    poetry run py-spy record --format "$format" -o "build/profile/$name.$ext" -- "${run[@]}"
+
+# Writes build/benchmark/results.json. Takes --only A,B, --profile for
+# flame graphs, and --compare old.json to flag fits over 2x slower.
+# Time one fit of every estimator.
+benchmark *ARGS:
+    poetry run python -m tools.benchmark "$@"
+
 # Branch coverage of delphi/. Extra arguments are forwarded to pytest.
 cov *ARGS:
     poetry run pytest --cov=delphi --cov-branch \
