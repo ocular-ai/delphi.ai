@@ -67,6 +67,10 @@ def sample(
 ) -> ch.Tensor:
     """Return ``distribution.sample(sample_shape)``, drawn from generator.
 
+    For distributions delphi does not own, such as a caller's reference
+    distribution or torch's ``MultivariateNormal``, whose ``sample`` takes no
+    generator. Delphi's truncated distributions take one in their constructor.
+
     Args:
         distribution: The distribution to draw from.
         sample_shape: Leading shape of the draws.
