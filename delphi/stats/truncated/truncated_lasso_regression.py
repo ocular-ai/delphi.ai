@@ -60,7 +60,6 @@ class TruncatedLassoRegression(
         sampler: Optional[sampling.GaussianSampler] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
-        rand_seed: Optional[int] = None,
         generator: Optional[ch.Generator] = None,
         hyperparameters: base.Hyperparameters = None,
     ):
@@ -77,7 +76,6 @@ class TruncatedLassoRegression(
             fit_intercept: Whether to fit an unpenalized intercept.
             emp_weight: Start in place of the smallest-L1 point of E_r; see
                 ``TruncatedLinearModel``.
-            rand_seed: Deprecated; pass generator instead.
             generator: The source of the fit's randomness; None draws from
                 torch's default generator.
             hyperparameters: Config overrides, as a mapping or a config.
@@ -94,7 +92,6 @@ class TruncatedLassoRegression(
             alpha,
             fit_intercept,
             emp_weight,
-            rand_seed,
             hyperparameters=hyperparameters,
             generator=generator,
         )

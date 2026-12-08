@@ -267,15 +267,6 @@ def test_training_draws_from_the_model_generator_alone():
     assert ch.equal(state, ch.random.get_rng_state())
 
 
-def test_rand_seed_is_deprecated_for_the_model_generator():
-    model = NoisyMean(_SETTINGS)
-    loader = _loader()
-    trainer = delphi.trainer.Trainer(model, model.hyperparameters)
-    with pytest.warns(DeprecationWarning, match="rand_seed"):
-        trainer.train_model(loader, loader, rand_seed=1)
-    assert ch.equal(model.mu.data, _noisy_fit(1))
-
-
 def test_a_checkpoint_carries_the_generator_state(tmp_path):
     model = NoisyMean(
         {**_SETTINGS, "checkpoint_every": 1, "checkpoint_dir": str(tmp_path)},

@@ -117,7 +117,6 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         sampler: Optional[sampling.GaussianSampler] = None,
         fit_intercept: bool = True,
         emp_weight: Optional[ch.Tensor] = None,
-        rand_seed: Optional[int] = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedLinearRegression.
@@ -137,7 +136,6 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 Unused for dependent data, whose test draws a fixed number.
             fit_intercept: Whether to fit an intercept.
             emp_weight: Start in place of OLS; see ``TruncatedLinearModel``.
-            rand_seed: Deprecated; pass generator instead.
             generator: The source of the fit's randomness; None draws from
                 torch's default generator.
             hyperparameters: Config overrides, as a mapping or a config.
@@ -156,7 +154,6 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             alpha,
             fit_intercept,
             emp_weight,
-            rand_seed,
             hyperparameters=hyperparameters,
             generator=generator,
         )
@@ -387,11 +384,11 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             smoothness = max(smoothness, float(self.weight.numel()))
         return mu, smoothness
 
-    def refine(self, train_loader, rand_seed: Optional[int] = None):
+    def refine(self, train_loader):
         """Take the Newton steps, which carry their own curvature, unpreconditioned."""
         self._refining = True
         try:
-            return super().refine(train_loader, rand_seed)
+            return super().refine(train_loader)
         finally:
             self._refining = False
 

@@ -11,7 +11,6 @@ for the duration of a block and restores it afterwards.
 from collections.abc import Iterator, Sequence
 import contextlib
 from typing import Optional
-import warnings
 
 import torch as ch
 import torch.distributions
@@ -79,31 +78,3 @@ def sample(
     """
     with fork(generator):
         return distribution.sample(ch.Size(sample_shape))
-
-
-def from_rand_seed(
-    rand_seed: Optional[int],
-    generator: Optional[ch.Generator],
-    stacklevel: int = 3,
-) -> Optional[ch.Generator]:
-    """Return generator, or a generator seeded by the deprecated rand_seed.
-
-    Args:
-        rand_seed: The deprecated seed, or None.
-        generator: The generator passed alongside it.
-        stacklevel: The deprecation warning's stack level.
-
-    Raises:
-        ValueError: If both are given.
-    """
-    if rand_seed is None:
-        return generator
-    warnings.warn(
-        "rand_seed is deprecated and no longer seeds torch's global RNG; pass "
-        "generator=torch.Generator().manual_seed(rand_seed) instead.",
-        DeprecationWarning,
-        stacklevel=stacklevel,
-    )
-    if generator is not None:
-        raise ValueError("pass rand_seed or generator, not both.")
-    return ch.Generator().manual_seed(rand_seed)

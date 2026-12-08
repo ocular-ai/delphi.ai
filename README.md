@@ -251,7 +251,7 @@ Monte Carlo losses to shuffles and validation splits, takes
 `generator=torch.Generator().manual_seed(0)`; the same seed gives the same
 estimates, and fitting leaves torch's global RNG as it was. Without one a
 model draws from the global RNG, so a fit is reproducible only after
-`torch.manual_seed`. `rand_seed` is deprecated. A checkpoint saves the
+`torch.manual_seed`. A checkpoint saves the
 generator's state, but a fit resumed from one is not bit-identical to one run
 without stopping: the training block's draws were seeded when it began.
 
