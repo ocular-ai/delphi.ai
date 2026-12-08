@@ -56,7 +56,8 @@ typecheck *PATHS:
 
 # Run the tests affected by local changes, one per core. pytest-testmon
 # records the code each test executes and reruns only tests whose code changed
-# since the last run; the first run, and every run in CI, runs the whole suite.
+# since the last run; the first run runs the whole suite. CI runs without
+# testmon unless CI_TESTMON is set, as the PR tier sets it.
 # `--testmon-noselect` forces a full local run, `-m "not slow"` skips the fits
 # over a minute, `-m "not slow and not long"` runs only what a PR runs, and
 # `-n 0` runs serially, which `-s` needs. Extra arguments are forwarded to
@@ -64,7 +65,7 @@ typecheck *PATHS:
 test *ARGS:
     # Python 3.14's default sys.monitoring core credits a line only to the
     # first test that runs it, so testmon would miss most dependencies.
-    if [ -n "${CI:-}" ]; then poetry run pytest -n auto --dist worksteal "$@"; else COVERAGE_CORE=ctrace poetry run pytest --testmon -n auto --dist worksteal "$@"; fi
+    if [ -n "${CI:-}" ] && [ -z "${CI_TESTMON:-}" ]; then poetry run pytest -n auto --dist worksteal "$@"; else COVERAGE_CORE=ctrace poetry run pytest --testmon -n auto --dist worksteal "$@"; fi
 
 # Record each test's duration in .test_durations, by which CI splits the
 # suite into balanced groups. Rerun when tests are added or slowed. Four
@@ -84,6 +85,13 @@ profile TARGET *ARGS:
 profile-speedscope TARGET *ARGS:
     just _py-spy speedscope speedscope.json "$@"
 
+# Writes build/profile/tests/<module path with dots>.svg. Takes --jobs N
+# (at most 4) to profile modules at once, --marker EXPR (default "not
+# slow"), and --speedscope for .speedscope.json files.
+# Profile each test module under the given paths, or delphi/, with py-spy.
+profile-tests *ARGS:
+    poetry run python -m tools.profile_tests "$@"
+
 _py-spy FORMAT EXT TARGET *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -97,11 +105,28 @@ _py-spy FORMAT EXT TARGET *ARGS:
     fi
     poetry run py-spy record --format "$format" -o "build/profile/$name.$ext" -- "${run[@]}"
 
-# Writes build/benchmark/results.json. Takes --only A,B, --profile for
-# flame graphs, and --compare old.json to flag fits over 2x slower.
-# Time one fit of every estimator.
+# Prints the slowest modules and tests; save build/benchmark/results.json
+# to compare a later run with it. Extra arguments go to pytest, after the
+# default -m "not slow".
+# Time the test suite as CI runs it, into build/benchmark/results.json.
 benchmark *ARGS:
-    poetry run python -m tools.benchmark "$@"
+    #!/usr/bin/env bash
+    set -uo pipefail
+    mkdir -p build/benchmark
+    rm -f build/benchmark/junit.xml
+    poetry run pytest -p no:testmon -n auto --dist worksteal -m "not slow" \
+        --junitxml=build/benchmark/junit.xml "$@"
+    status=$?
+    if [ -f build/benchmark/junit.xml ]; then
+        poetry run python -m tools.benchmark summarize build/benchmark/junit.xml \
+            --out build/benchmark/results.json &&
+        poetry run python -m tools.benchmark table build/benchmark/results.json
+    fi
+    exit "$status"
+
+# Compare the latest `just benchmark` results with a saved results.json.
+benchmark-compare OLD:
+    poetry run python -m tools.benchmark compare "$1" build/benchmark/results.json
 
 # Branch coverage of delphi/. Extra arguments are forwarded to pytest.
 cov *ARGS:

@@ -22,12 +22,14 @@ just hooks      # pre-push hooks that run the static checks
 Run everything through `just` or `poetry run`, so your environment matches
 CI's.
 
-## Code style
+## Style and standards
 
 delphi follows the
-[Google Python Style Guide](https://google.github.io/styleguide/pyguide.html).
-`just lint` and `just fmt` (ruff) enforce the formatting and import order;
-the rest is up to you and review. The points that come up most:
+[Google Python Style Guide](https://google.github.io/styleguide/pyguide.html),
+and [AGENTS.md](AGENTS.md) is the full rulebook, with examples. `just lint`
+and `just fmt` (ruff) enforce the formatting and import order, and pylint
+(`--errors-only`) and mypy check the files you change; the rest is up to
+you and review. The points that come up most:
 
 - **Files** start with an author line, `# Author: <github-handle>@`, then a
   module docstring.
@@ -48,8 +50,14 @@ the rest is up to you and review. The points that come up most:
   than `X | None` and `collections.abc` types (`Sequence`, `Mapping`) for
   arguments.
 - **Tensors** are built with `ch.tensor(...)`, never `ch.Tensor(...)`.
-- **Errors** raise a specific exception with a message saying what was
-  wrong; `assert` is only for tests.
+- **Errors** raise a class from `delphi.base.errors`, never a bare
+  builtin, with a message saying what was wrong; add a subclass there when
+  none fits. Tools raise theirs from `tools/errors.py`. `assert` is only
+  for tests.
+- **Tests** sit beside their module in `tests/`, named `<module>_test.py`.
+- **Scripts** live in `tools/`, read their arguments with
+  [Google Fire](https://github.com/google/python-fire) rather than
+  argparse, and get a `just` recipe.
 - **Hyperparameters** live in pydantic configs under `delphi/configs`, one
   module per model, not in constructor arguments.
 
@@ -90,8 +98,12 @@ Fits are slow, so tests carry markers:
 - `long`: a fit of ten seconds to a minute. Skipped on a pull request, run
   by the merge queue.
 
-A pull request runs the static checks and `-m "not slow and not long"`. The
-merge queue runs everything but `slow`, split across four shards.
+A pull request runs the static checks and `-m "not slow and not long"`,
+narrowed by pytest-testmon to the tests reaching code it changed, as
+recorded by master's last run; a PR that changes anything but Python
+sources (configs, the lock file, workflows, data files) or a `conftest.py`
+runs the whole tier. The merge queue runs everything but `slow`, split
+across four shards.
 
 ### Reviews and merging
 
@@ -105,10 +117,13 @@ The README's [Architecture](README.md#architecture) section explains the
 trainer and the model hooks, and
 [Adding a distribution](README.md#adding-a-distribution) walks through a new
 truncated family end to end. A new model needs a config in `delphi/configs`,
-the model in its package, tests that it recovers known parameters, a
-benchmark case in `tools/benchmark_cases.py`, and a README entry.
+the model in its package, tests that it recovers known parameters, and a
+README entry.
 
-## Profiling
+## Profiling and timing
+
+The test suites fit every estimator, so they are both the profile targets
+and the benchmark; there is no separate set of benchmark fits.
 
 [py-spy](https://github.com/benfred/py-spy) samples a run without changing
 it. It is not in the lock file yet, so install it into the environment with
@@ -118,6 +133,7 @@ it. It is not in the lock file yet, so install it into the environment with
 just profile delphi/stats/truncated/tests/truncated_linear_regression_test.py::test_1d_small_mass
 just profile some_script.py --its-args
 just profile-speedscope <same target>
+just profile-tests delphi/stats --jobs 4
 ```
 
 `just profile` writes `build/profile/<name>.svg`, a flame graph: each box
@@ -126,15 +142,24 @@ stacked on its caller. Open it in a browser and click a box to zoom in.
 `just profile-speedscope` writes `<name>.speedscope.json` instead; drop it
 on [speedscope.app](https://www.speedscope.app) and pick **Left Heavy**,
 which merges identical stacks so the widest boxes are where the time goes.
+`just profile-tests [paths]` writes one flame graph per test module under
+the paths (default `delphi/`) to
+`build/profile/tests/<module path with dots>.svg`; `--jobs` profiles up to
+four modules at once, and `--speedscope` writes speedscope files.
 
-`just benchmark` fits every estimator once, on fixed seeds and one thread,
-and writes the wall time, trainer steps and time per step to
-`build/benchmark/results.json`. `--only A,B` picks estimators, `--profile`
-adds a flame graph per fit under `build/benchmark/profiles/`, and
-`--compare old.json` flags fits over twice as slow. The **Benchmark**
-workflow runs it on each push to master and compares with the previous
-run in its job summary; [docs/performance.md](docs/performance.md) records
-where each fit spends its time.
+`just benchmark [pytest args]` runs the suite as CI does (`-m "not slow"`,
+no testmon), writes pytest's JUnit report and a summary of per-test and
+per-module seconds to `build/benchmark/results.json`, and prints the
+slowest modules and tests. Copy `results.json` somewhere before a change,
+and `just benchmark-compare <saved.json>` afterwards compares module by
+module, flagging any over twice as slow and listing added and removed tests.
+`build/` is gitignored, so results stay local.
+
+In CI, the merge queue and each push to master time the full suite across
+its shards: the **timings** job of the Tests workflow writes the slowest
+modules and a comparison with master's last run to its job summary, and
+uploads `results.json` as the `test-timings` artifact. It only reports; a
+slowdown never fails the run.
 
 ## Documentation
 
