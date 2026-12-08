@@ -131,6 +131,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     references: ClassVar[tuple[papers.Paper, ...]] = (
         papers.LWZ23,
         papers.LMZ24,
+        papers.KKT25,
     )
 
     # Cov[T(z)] is diagonal up to sampling noise for a product family, so

@@ -831,6 +831,22 @@ If you use delphi in your work, please cite it:
 }
 ```
 
+Please also cite the papers whose algorithms the models you use implement.
+Each model lists them in its `references`, and `papers.cited_by` adds its
+bases' papers:
+
+```python
+from delphi.base import papers
+from delphi.stats.truncated import truncated_linear_regression
+
+model = truncated_linear_regression.TruncatedLinearRegression
+for paper in papers.cited_by(model):
+    print(paper.bibtex)
+```
+
+[CITATION.cff](CITATION.cff) lists every paper delphi cites; `just citation`
+rewrites its references from `delphi/base/papers.py`.
+
 ## License
 
 MIT.

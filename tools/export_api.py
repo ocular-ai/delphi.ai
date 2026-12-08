@@ -144,6 +144,12 @@ class Reference(_Schema):
     venue: str
     year: int
     url: str
+    doi: Optional[str] = pydantic.Field(
+        description="The published version's DOI, when it has one."
+    )
+    bibtex: str = pydantic.Field(
+        description="A BibTeX entry citing the paper, keyed by key."
+    )
 
 
 class ClassDoc(_Schema):
@@ -355,6 +361,7 @@ class _Exporter:
         self.estimator_docs: Mapping[str, str] = {
             member.value: described[member.name] for member in constants.Estimator
         }
+        self.papers = importlib.import_module("delphi.base.papers")
         self.configs: dict[str, Config] = {}
         self.references: dict[str, Reference] = {}
 
@@ -485,14 +492,8 @@ class _Exporter:
     def class_references(self, cls: type) -> list[str]:
         """Record the papers the class declares, its bases' included."""
         keys = []
-        # Each class in the MRO may cite papers of its own.
-        cited = [
-            reference
-            for klass in reversed(cls.__mro__)
-            for reference in vars(klass).get("references", ())
-        ]
-        for reference in dict.fromkeys(cited):
-            record = Reference.model_validate(dataclasses.asdict(reference))
+        for paper in self.papers.cited_by(cls):
+            record = Reference(**dataclasses.asdict(paper), bibtex=paper.bibtex)
             self.references.setdefault(record.key, record)
             keys.append(record.key)
         return keys
