@@ -7,6 +7,11 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
+from delphi.configs.pu_learning import (
+    constrained_regression_set as constrained_regression_set_configs,
+)
+from delphi.configs.stats import linear
 import delphi.detection.truncation
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial
 
@@ -83,3 +88,24 @@ def test_detects_truncation(distribution, phi, basis, truncated):
 def test_beta_outside_the_unit_interval_raises():
     with pytest.raises(ValueError, match="beta"):
         delphi.detection.truncation.TruncationDetector(_gaussian_basis(), beta=1.0)
+
+
+def test_a_config_instance_is_copied_at_construction():
+    given = constrained_regression_set_configs.ConstrainedRegressionSetConfig(rounds=1)
+    detector = delphi.detection.truncation.TruncationDetector(
+        _gaussian_basis(), beta=BETA, hyperparameters=given
+    )
+    from_dict = delphi.detection.truncation.TruncationDetector(
+        _gaussian_basis(), beta=BETA, hyperparameters={"rounds": 1}
+    )
+    assert detector.hyperparameters == from_dict.hyperparameters
+    assert detector.hyperparameters is not given
+
+
+def test_another_config_raises_at_construction():
+    with pytest.raises(
+        errors.InvalidArgumentTypeError, match="ConstrainedRegressionSetConfig"
+    ):
+        delphi.detection.truncation.TruncationDetector(
+            _gaussian_basis(), beta=BETA, hyperparameters=linear.LassoConfig()
+        )

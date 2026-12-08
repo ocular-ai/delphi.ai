@@ -13,6 +13,7 @@ from cox.store import Store
 import numpy as np
 import torch as ch
 
+from delphi.configs import base
 from delphi.configs.stats.truncated import lqr, regression
 from delphi.stats import linear_model
 from delphi.stats.truncated import truncated_linear_regression
@@ -39,9 +40,9 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         gen_data: DataGenerator,
         d: int,  # pylint: disable=invalid-name
         m: int,  # pylint: disable=invalid-name
-        rand_seed: int = 0,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedLQR.
 
@@ -49,10 +50,12 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             gen_data (Callable): data-generating function for the dynamical system
             d (int): state dimension of matrix A
             m (int): input dimension of matrix B; must satisfy m >= d
-            rand_seed (int): random seed for reproducibility
-            hyperparameters: hyperparameter dict
+            hyperparameters: overrides of TruncatedLQRConfig, as a mapping or
+                a config
+            generator: The source of the regressions' randomness; None draws
+                from torch's default generator.
         """
-        self.hyperparameters = lqr.TruncatedLQRConfig(**(hyperparameters or {}))
+        self.hyperparameters = base.resolve(lqr.TruncatedLQRConfig, hyperparameters)
         assert m >= d, f"m must be greater than or equal to d; d: {d} and m: {m}"
         assert (
             self.hyperparameters.target_thickness != float("inf")
@@ -89,7 +92,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
 
         self.gen_data = gen_data
         self.d, self.m = d, m  # pylint: disable=invalid-name
-        self.rand_seed = rand_seed
+        self.generator = generator
 
         self.c = (self.hyperparameters.R - 3 * (self.m**0.5)) / self.hyperparameters.U_B  # pylint: disable=invalid-name
         logger.info("c: %s", self.c)
@@ -157,7 +160,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
                 self.hyperparameters.alpha,
                 noise_var=self.gen_data.noise_var,
                 dependent=True,
-                rand_seed=self.rand_seed,
+                generator=self.generator,
                 hyperparameters=self._lds_hyperparameters(),
             )
         )
@@ -204,7 +207,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
                 self.hyperparameters.alpha,
                 noise_var=self.gen_data.noise_var,
                 dependent=True,
-                rand_seed=self.rand_seed,
+                generator=self.generator,
                 hyperparameters=self._lds_hyperparameters(),
             )
         )
@@ -413,7 +416,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
                     noise_var=self.gen_data.noise_var,
                     emp_weight=coef_concat,
                     dependent=True,
-                    rand_seed=self.rand_seed,
+                    generator=self.generator,
                     hyperparameters=self._lds_hyperparameters(),
                 )
             )

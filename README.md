@@ -246,9 +246,19 @@ analysis this follows gives an asymptotic distribution for the estimate.
 Estimates are reported in the coordinates the model was fit in, so after
 standardizing, map them back as in the Quickstart.
 
-**Hyperparameters are a plain dict**, validated against a pydantic config.
-Keys the config does not declare are ignored with a warning, so a misspelled
-key is audible rather than silent.
+**Randomness comes from a `torch.Generator`.** Every model that draws, from
+Monte Carlo losses to shuffles and validation splits, takes
+`generator=torch.Generator().manual_seed(0)`; the same seed gives the same
+estimates, and fitting leaves torch's global RNG as it was. Without one a
+model draws from the global RNG, so a fit is reproducible only after
+`torch.manual_seed`. A checkpoint saves the
+generator's state, but a fit resumed from one is not bit-identical to one run
+without stopping: the training block's draws were seeded when it began.
+
+**Hyperparameters are a dict or a config instance.** A dict is validated
+against the model's pydantic config, and keys the config does not declare
+are ignored with a warning, so a misspelled key is audible rather than
+silent. A config instance is copied, so the model never changes yours.
 
 **Logging is off until you turn it on.** delphi logs through the standard
 library under the `delphi` logger and installs no handler:
@@ -688,6 +698,14 @@ A model subclasses `DelphiModel` and supplies:
 | `pre_phase_hook`, `post_phase_hook` | prepare each phase; decide after it whether another runs |
 | `post_warm_start_hook`, `post_training_hook` | adopt the warm start's result; finish after the whole procedure |
 | `step_post_hook`, `run_metrics` | act after each step (e.g. project); report facts about a run |
+
+`hyperparameters` may be a dict of overrides or an instance of the model's
+config class; the model keeps its own copy, so the instance can be reused:
+
+```python
+config = regression.TruncatedRegressionConfig(iterations=5000)
+model = truncated_linear_regression.TruncatedLinearRegression(phi, alpha, hyperparameters=config)
+```
 
 The truncated distributions add two layers on top of this:
 

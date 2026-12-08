@@ -2,7 +2,7 @@
 """DataLoader factories and datasets for the statistical estimators."""
 
 from collections.abc import Sized
-from typing import cast
+from typing import Optional, cast
 
 import torch as ch
 import torch.linalg as LA
@@ -51,7 +51,10 @@ class Normalize:
 
 
 def make_train_and_val(  # pylint: disable=invalid-name
-    args: dataset_configs.DatasetConfig, X, y
+    args: dataset_configs.DatasetConfig,
+    X,
+    y,
+    generator: Optional[ch.Generator] = None,
 ):
     """Create training and validation DataLoaders from tensors X and y.
 
@@ -59,6 +62,8 @@ def make_train_and_val(  # pylint: disable=invalid-name
         args: The estimator's config.
         X: Input covariates.
         y: Targets.
+        generator: The source of the shuffles; None draws from torch's
+            default generator.
 
     Returns:
         The training and validation DataLoaders.
@@ -81,23 +86,44 @@ def make_train_and_val(  # pylint: disable=invalid-name
     batch_size = len(train_ds) if args.batch_size == -1 else args.batch_size
 
     train_loader = torch.utils.data.DataLoader(
-        train_ds, batch_size=batch_size, num_workers=args.workers, shuffle=args.shuffle
+        train_ds,
+        batch_size=batch_size,
+        num_workers=args.workers,
+        shuffle=args.shuffle,
+        generator=generator,
     )
     val_loader = torch.utils.data.DataLoader(
-        val_ds, batch_size=len(val_ds), num_workers=args.workers, shuffle=args.shuffle
+        val_ds,
+        batch_size=len(val_ds),
+        num_workers=args.workers,
+        shuffle=args.shuffle,
+        generator=generator,
     )
 
     return train_loader, val_loader
 
 
 def make_train_and_val_distr(  # pylint: disable=invalid-name
-    args: dataset_configs.DatasetConfig, S, ds, kwargs=None
+    args: dataset_configs.DatasetConfig,
+    S,
+    ds,
+    kwargs=None,
+    generator: Optional[ch.Generator] = None,
 ):
-    """Create training and validation DataLoaders from a distribution dataset S."""
+    """Create training and validation DataLoaders from a distribution dataset S.
+
+    Args:
+        args: The estimator's config.
+        S: The samples, split at random.
+        ds: The dataset class each split is wrapped in.
+        kwargs: Keyword arguments of ds.
+        generator: The source of the split; None draws from torch's default
+            generator.
+    """
     if kwargs is None:
         kwargs = {}
     # Separate into training and validation sets.
-    rand_indices = ch.randperm(S.size(0))
+    rand_indices = ch.randperm(S.size(0), generator=generator)
     val = int(args.val * S.size(0))
     train_indices, val_indices = rand_indices[val:], rand_indices[:val]
     x_train, x_val = S[train_indices], S[val_indices]  # pylint: disable=invalid-name
@@ -161,7 +187,10 @@ class UnknownTruncationMultivariateNormalDataset(ch.utils.data.Dataset):
 
 
 def batch_loader(
-    dataset: ch.utils.data.Dataset, batch_size: int, shuffle: bool
+    dataset: ch.utils.data.Dataset,
+    batch_size: int,
+    shuffle: bool,
+    generator: Optional[ch.Generator] = None,
 ) -> ch.utils.data.DataLoader:
     """Return a loader that fetches each batch with one index.
 
@@ -173,13 +202,15 @@ def batch_loader(
         dataset: The dataset, indexable by a list of indices.
         batch_size: Rows per batch.
         shuffle: Draw the rows in random order.
+        generator: The source of the order; None draws from torch's default
+            generator.
 
     Returns:
         The loader.
     """
     sized = cast(Sized, dataset)
     sampler: ch.utils.data.Sampler = (
-        ch.utils.data.RandomSampler(sized)
+        ch.utils.data.RandomSampler(sized, generator=generator)
         if shuffle
         else ch.utils.data.SequentialSampler(sized)
     )

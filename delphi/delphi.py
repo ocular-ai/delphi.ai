@@ -3,11 +3,9 @@
 
 from collections.abc import Callable
 import inspect
-import random
 from typing import TYPE_CHECKING, ClassVar, Generic, Optional, cast
 import warnings
 
-import numpy as np
 import pydantic
 import torch as ch
 import torch.optim
@@ -100,25 +98,30 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
     # taking Newton steps does, needs no optimizer; the trainer builds none.
     owns_updates: ClassVar[bool] = False
 
-    def __init__(self, *, hyperparameters: Optional[dict] = None):
+    def __init__(
+        self,
+        *,
+        hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
+    ):
         """Initialize DelphiModel.
 
         Args:
             hyperparameters: Overrides of the ``defaults`` config's fields,
-                validated and stored as ``self.hyperparameters``; None keeps
-                every default.
+                as a mapping or a config instance (see ``base.resolve``),
+                stored as ``self.hyperparameters``; None keeps every default.
+            generator: The source of the model's randomness; None draws from
+                torch's default generator, so a fit is then reproducible
+                only under ``torch.manual_seed``.
 
         Raises:
-            TypeError: If hyperparameters is neither None nor a dict.
+            errors.InvalidArgumentTypeError: If hyperparameters is neither None,
+                a mapping, nor a config ``base.resolve`` accepts.
         """
         super().__init__()
-        if hyperparameters is None:
-            hyperparameters = {}
-        if not isinstance(hyperparameters, dict):
-            raise TypeError(
-                f"hyperparameters is type {type(hyperparameters).__name__}; expected a dict."
-            )
-        self.hyperparameters: base.ConfigT = self.defaults(**hyperparameters)
+        self.hyperparameters: base.ConfigT = base.resolve(
+            self.defaults, hyperparameters
+        )
         if (
             self.defaults.model_fields["dtype"].default == "float64"
             and self.hyperparameters.dtype == "float32"
@@ -130,6 +133,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 stacklevel=2,
             )
 
+        self.generator = generator
         self.optimizer: Optional[torch.optim.Optimizer] = None
         self.schedule: Optional[torch.optim.lr_scheduler.LRScheduler] = None
 
@@ -542,7 +546,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             raise ValueError(f"Unsupported scheduler: {scheduler}") from None
 
     def _load_checkpoint(self, checkpoint: dict) -> None:
-        """Restore model weights, optimizer, scheduler, and random states from checkpoint."""
+        """Restore the weights, optimizer, scheduler and generator from checkpoint."""
         if constants.CheckpointKey.MODEL in checkpoint:
             self.load_state_dict(checkpoint[constants.CheckpointKey.MODEL])
 
@@ -560,19 +564,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         ):
             self.schedule.load_state_dict(checkpoint[constants.CheckpointKey.SCHEDULER])
 
-        if constants.CheckpointKey.RANDOM_STATES in checkpoint:
-            self._load_random_states(checkpoint[constants.CheckpointKey.RANDOM_STATES])
-
-    def _load_random_states(self, random_states: dict) -> None:
-        """Restore Python, NumPy, and PyTorch random number generator states."""
-        if constants.PythonFrameworks.PYTHON in random_states:
-            random.setstate(random_states[constants.PythonFrameworks.PYTHON])
-
-        if constants.PythonFrameworks.NUMPY in random_states:
-            np.random.set_state(random_states[constants.PythonFrameworks.NUMPY])
-
-        if constants.PythonFrameworks.PYTORCH in random_states:
-            ch.set_rng_state(random_states[constants.PythonFrameworks.PYTORCH])
+        states = checkpoint.get(constants.CheckpointKey.RANDOM_STATES) or {}
+        if self.generator is not None and constants.GENERATOR_STATE in states:
+            self.generator.set_state(states[constants.GENERATOR_STATE])
 
     def validate_before_training(self) -> None:
         """Validate that the model is ready to train.

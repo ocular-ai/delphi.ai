@@ -240,6 +240,46 @@ def test_a_model_owning_its_updates_trains_without_an_optimizer():
     assert abs(procedure.series("root")[-1] - 2.0**0.5) < 1e-12
 
 
+class NoisyMean(Mean):
+    """Mean whose criterion adds noise, so its fit depends on the RNG."""
+
+    def __init__(self, hyperparameters: dict, generator=None):
+        super().__init__(hyperparameters)
+        self.generator = generator
+        self.criterion = lambda pred, targ: _squared_error(
+            pred, targ, offset=ch.randn(())
+        )
+
+
+def _noisy_fit(seed: int) -> ch.Tensor:
+    model = NoisyMean(_SETTINGS, ch.Generator().manual_seed(seed))
+    _fit(model)
+    return model.mu.data.clone()
+
+
+def test_training_draws_from_the_model_generator_alone():
+    # _loader seeds the global RNG, so the state to keep is the one it leaves.
+    _loader()
+    state = ch.random.get_rng_state()
+    first = _noisy_fit(1)
+    assert ch.equal(first, _noisy_fit(1))
+    assert not ch.equal(first, _noisy_fit(2))
+    assert ch.equal(state, ch.random.get_rng_state())
+
+
+def test_a_checkpoint_carries_the_generator_state(tmp_path):
+    model = NoisyMean(
+        {**_SETTINGS, "checkpoint_every": 1, "checkpoint_dir": str(tmp_path)},
+        ch.Generator().manual_seed(0),
+    )
+    _fit(model)
+    checkpoint = ch.load(tmp_path / constants.CKPT_NAME_LATEST, weights_only=False)
+    states = checkpoint[constants.CheckpointKey.RANDOM_STATES]
+    model.generator = ch.Generator()
+    model._load_checkpoint(checkpoint)  # pylint: disable=protected-access
+    assert ch.equal(model.generator.get_state(), states[constants.GENERATOR_STATE])
+
+
 @pytest.mark.parametrize("iterations, converged", [(50, True), (2, False)])
 def test_converged_reads_how_the_last_fit_stopped(iterations, converged):
     model = NewtonSquareRoot({"iterations": iterations})

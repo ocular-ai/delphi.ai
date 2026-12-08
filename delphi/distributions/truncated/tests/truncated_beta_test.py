@@ -71,6 +71,9 @@ def test_two_dimensions_random_half_space(known):
         second=second,
         phi=calibrated.phi,
         known=known,
+        # Known truncation: over generator seeds 0-3 the avg's error measured
+        # 0.096 to 0.135, nearly all on one coordinate.
+        max_coordinate=0.15,
         unknown_tolerances={"ema": 0.52, "avg": 0.56},
     )
 

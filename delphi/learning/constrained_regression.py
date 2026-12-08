@@ -37,6 +37,7 @@ from typing import ClassVar, NamedTuple, Optional, cast
 import torch as ch
 
 from delphi.base import papers
+from delphi.configs import base
 from delphi.configs.learning import (
     constrained_regression as constrained_regression_configs,
 )
@@ -72,7 +73,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
     defaults = constrained_regression_configs.ConstrainedRegressionConfig
     owns_updates = True
 
-    def __init__(self, *, hyperparameters: Optional[dict] = None):
+    def __init__(self, *, hyperparameters: base.Hyperparameters = None):
         """Initialize an unfit regression.
 
         Args:

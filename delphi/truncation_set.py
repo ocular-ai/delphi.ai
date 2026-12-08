@@ -25,8 +25,13 @@ from typing import Literal, Optional, Union
 import torch as ch
 import torch.distributions
 
+from delphi.configs import base
+from delphi.configs.pu_learning import (
+    constrained_regression_set as constrained_regression_set_configs,
+)
 import delphi.oracle
 from delphi.pu_learning import constrained_regression_set
+from delphi.sampling import rng
 import delphi.torchnomials.polynomial
 
 # Weight of the unlabeled draws in the mixture. At 0.01, marking everything
@@ -79,7 +84,8 @@ def learn_truncation_set(
     *,
     learner: Literal["pu", "constrained"] = "pu",
     rho: Optional[float] = None,
-    hyperparameters: Optional[dict] = None,
+    hyperparameters: base.Hyperparameters = None,
+    generator: Optional[ch.Generator] = None,
 ) -> delphi.oracle.Oracle:
     """Learn the truncation set as a polynomial threshold, or an intersection.
 
@@ -99,7 +105,9 @@ def learn_truncation_set(
             tolerance, its config's default when None.
         hyperparameters: Overrides of the L1 regression's config for
             ``"pu"``, or of ``ConstrainedRegressionSetConfig`` for
-            ``"constrained"``.
+            ``"constrained"``, as a mapping or a config.
+        generator: The source of the reference draws; None draws from
+            torch's default generator.
 
     Returns:
         The learned set, as a membership oracle.
@@ -115,16 +123,21 @@ def learn_truncation_set(
                 "the constrained learner needs the reference distribution, "
                 "not draws from it."
             )
-        overrides = dict(hyperparameters or {})
+        config = base.resolve(
+            constrained_regression_set_configs.ConstrainedRegressionSetConfig,
+            hyperparameters,
+        )
         if rho is not None:
-            overrides["rho"] = rho
+            config = config.model_validate(
+                {**config.model_dump(exclude_unset=True), "rho": rho}
+            )
         return constrained_regression_set.ConstrainedRegressionSet(
-            polynomial, hyperparameters=overrides
+            polynomial, hyperparameters=config, generator=generator
         ).fit(positive, [unlabeled])
     if learner != "pu":
         raise ValueError(f"learner must be 'pu' or 'constrained'; got {learner!r}.")
     if not isinstance(unlabeled, ch.Tensor):
-        unlabeled = unlabeled.sample((positive.size(0),))
+        unlabeled = rng.sample(unlabeled, (positive.size(0),), generator)
     X, y, weights = positive_unlabeled_sample(  # pylint: disable=invalid-name
         positive, unlabeled, DEFAULT_RHO if rho is None else rho
     )

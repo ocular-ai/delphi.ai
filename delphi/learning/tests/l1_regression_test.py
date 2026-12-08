@@ -127,6 +127,15 @@ def test_runs_through_the_trainer_without_an_optimizer():
     assert fit.procedure.series("gap")[-1] == fit.gap_
 
 
+def test_fit_leaves_the_global_rng():
+    X, y, _ = _outlier_problem(seed=11)
+    state = ch.random.get_rng_state()
+    first = _fit(X, y).coef_
+    assert ch.equal(state, ch.random.get_rng_state())
+    # The interior point draws nothing; repeats differ only by BLAS rounding.
+    ch.testing.assert_close(first, _fit(X, y).coef_, rtol=0.0, atol=1e-12)
+
+
 def test_an_exhausted_budget_is_not_converged():
     X, y, _ = _outlier_problem(seed=12)
     fit = l1_regression.L1Regression(hyperparameters={"iterations": 2}).fit(X, y)

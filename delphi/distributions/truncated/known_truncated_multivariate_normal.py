@@ -8,6 +8,7 @@ import torch as ch
 import torch.nn
 
 from delphi.base import papers
+from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     multivariate_normal as multivariate_normal_configs,
 )
@@ -48,16 +49,21 @@ class KnownTruncationMultivariateNormal(
         phi: Optional[Callable],
         alpha: Optional[float] = None,
         *,
-        hyperparameters: Optional[dict] = None,
+        hyperparameters: base.Hyperparameters = None,
+        generator: Optional[ch.Generator] = None,
     ):
         """Initialize KnownTruncationMultivariateNormal.
 
         Args:
             phi: Truncation set oracle; None learns it from the sample.
             alpha: Survival probability lower bound.
-            hyperparameters: Hyperparameter dict.
+            hyperparameters: Config overrides, as a mapping or a config.
+            generator: The source of the fit's randomness; None draws
+                from torch's default generator.
         """
-        super().__init__(phi, alpha, hyperparameters=hyperparameters)
+        super().__init__(
+            phi, alpha, hyperparameters=hyperparameters, generator=generator
+        )
         self.eigenvalue_lower_bound = self.hyperparameters.eigenvalue_lower_bound
 
         # Attributes set during _calc_emp_model.

@@ -1,5 +1,9 @@
 # Author: pstefanou12@
-"""Estimating conditional moments of latents given a truncation set."""
+"""Estimating conditional moments of latents given a truncation set.
+
+The samplers draw from torch's default generator, which a model forks from
+its own generator while it trains (``delphi.sampling.rng.fork``).
+"""
 
 import abc
 from collections.abc import Callable

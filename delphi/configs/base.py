@@ -6,11 +6,13 @@ concerns, and is what every config the delphi model and trainer consume
 derives from.
 """
 
-from typing import Literal, Optional, TypeVar
+from collections.abc import Mapping
+from typing import Any, Literal, Optional, TypeVar, Union
 import warnings
 
 import pydantic
 
+from delphi.base import errors
 from delphi.configs.dataset import DatasetConfig
 from delphi.configs.optimizers import OptimizerConfig
 
@@ -197,3 +199,41 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
 
 
 ConfigT = TypeVar("ConfigT", bound=DelphiConfig)
+ModelT = TypeVar("ModelT", bound=pydantic.BaseModel)
+
+Hyperparameters = Optional[Union[Mapping[str, Any], pydantic.BaseModel]]
+
+
+def resolve(config_class: type[ModelT], hyperparameters: Hyperparameters) -> ModelT:
+    """Return hyperparameters as a new instance of config_class.
+
+    Callers mutate the configs they hold, so a passed instance is copied,
+    never stored.
+
+    Args:
+        config_class: The config to return.
+        hyperparameters: None, for every default; a mapping of field
+            overrides; an instance of config_class or a subclass, copied
+            shallowly; or an instance of a parent of config_class, whose
+            explicitly set fields override config_class's defaults.
+
+    Returns:
+        A config_class instance the caller owns.
+
+    Raises:
+        errors.InvalidArgumentTypeError: If hyperparameters is any other type.
+    """
+    if hyperparameters is None:
+        return config_class()
+    if isinstance(hyperparameters, Mapping):
+        return config_class(**hyperparameters)
+    if isinstance(hyperparameters, config_class):
+        return hyperparameters.model_copy()
+    if isinstance(hyperparameters, pydantic.BaseModel) and issubclass(
+        config_class, type(hyperparameters)
+    ):
+        return config_class(**hyperparameters.model_dump(exclude_unset=True))
+    raise errors.InvalidArgumentTypeError(
+        f"hyperparameters is type {type(hyperparameters).__name__}; expected "
+        f"a mapping or a {config_class.__name__}."
+    )
