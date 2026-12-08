@@ -16,6 +16,7 @@ from delphi.configs.pu_learning import (
 )
 from delphi.configs.stats import linear
 from delphi.pu_learning import constrained_regression_set
+from delphi.sampling import rejection
 from delphi.torchnomials import hermite
 
 
@@ -187,6 +188,59 @@ def test_repetitions_draw_fresh_references(monkeypatch):
     assert len(references) == 3
     # Each fit once reseeded the global RNG, so the second and third matched.
     assert not ch.equal(references[1], references[2])
+
+
+_REJECTION_SAMPLE = rejection.rejection_sample
+
+
+def _boosting_draws(monkeypatch, seed: int):
+    """Fit two boosting rounds; return the reference batches and the sets."""
+    draws = []
+
+    def record(*args, **kwargs):
+        batch = _REJECTION_SAMPLE(*args, **kwargs)
+        draws.append(batch[0][:300])
+        return batch
+
+    monkeypatch.setattr(rejection, "rejection_sample", record)
+    ch.manual_seed(0)
+    positive = _standard(4000)
+    learner = constrained_regression_set.ConstrainedRegressionSet(
+        hermite.Hermite(2, 2, prob=True, norm=True),
+        hyperparameters={
+            "rounds": 2,
+            "gamma": 1e-6,
+            "repetitions": 2,
+            "reference_samples": 300,
+            "evaluation_samples": 300,
+        },
+        generator=ch.Generator().manual_seed(seed),
+    ).fit(positive[_disc(positive)][:300], [_normal()])
+    assert learner.rounds_ == (2,)
+    return draws, learner.hypotheses_[0]
+
+
+def test_boosting_rounds_draw_distinct_batches(monkeypatch):
+    draws, _ = _boosting_draws(monkeypatch, 0)
+    # Two rounds of two candidate batches and one selection batch.
+    assert len(draws) == 6
+    for i, first in enumerate(draws):
+        for second in draws[i + 1 :]:
+            assert not ch.equal(first, second)
+
+
+def test_a_generator_seed_repeats_every_draw_and_set(monkeypatch):
+    first_draws, first_sets = _boosting_draws(monkeypatch, 0)
+    second_draws, second_sets = _boosting_draws(monkeypatch, 0)
+    assert all(map(ch.equal, first_draws, second_draws))
+    # The solver draws nothing; repeats differ only by BLAS rounding.
+    for first, second in zip(first_sets, second_sets, strict=True):
+        ch.testing.assert_close(
+            first.polynomial.coefficients,
+            second.polynomial.coefficients,
+            rtol=0.0,
+            atol=1e-12,
+        )
 
 
 def test_a_config_instance_fits_like_its_dict_and_stays_unchanged():

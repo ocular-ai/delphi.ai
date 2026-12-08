@@ -439,7 +439,8 @@ comes either from a distribution Q or from Q truncated to a set of mass at
 most `1 - beta`. `delphi.detection.truncation.TruncationDetector` learns the
 sample's support against Q, or a reference close to it, and calls the sample
 truncated unless the learned set holds more than `1 - beta / 2` of the
-reference.
+reference. That mass is a Monte Carlo estimate, so a verdict within a few
+`reference_mass_stderr_` of the threshold is uncertain.
 
 ```python
 import delphi.detection.truncation
@@ -447,7 +448,7 @@ import delphi.detection.truncation
 detector = delphi.detection.truncation.TruncationDetector(
     hermite.Hermite(4, 2, prob=True, norm=True), beta=0.2
 ).fit(positive, truth)
-detector.truncated_, detector.reference_mass_
+detector.truncated_, detector.reference_mass_, detector.reference_mass_stderr_
 ```
 
 ## Truncated Regression
@@ -559,7 +560,9 @@ model.coef_.abs().topk(5).indices
 - **The step** is `3 / (mean_i ||x_i||^2 sqrt(N / p))` for `N` `iterations`
   over `p` columns, unless `lr` is given.
 - **`delphi.stats.linear.lasso.Lasso`** is the untruncated lasso the start
-  comes from, and `fit_constrained` its constrained form.
+  comes from, and `fit_constrained` its constrained form. When no
+  coefficients bring the residual norm within the bound, it raises
+  `errors.EstimationError`, and the truncated lasso's fit with it.
 
 ### Classification
 

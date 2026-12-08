@@ -116,6 +116,13 @@ def test_constrained_fit_rejects_an_unreachable_bound():
         lasso.Lasso().fit_constrained(X, y, 1.0)
 
 
+def test_constrained_fit_rejects_a_bound_a_constant_feature_misses():
+    X = ch.ones(10, 1, dtype=ch.float64)
+    y = ch.tensor([0.0, 2.0] * 5, dtype=ch.float64)
+    with pytest.raises(errors.EstimationError, match="uncorrelated"):
+        lasso.Lasso().fit_constrained(X, y, 0.1)
+
+
 def test_returns_the_design_dtype():
     X, y = _sparse_problem(100, 30, seed=8)
     fit = lasso.Lasso(0.1).fit(X.float(), y.float())

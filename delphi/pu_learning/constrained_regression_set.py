@@ -68,8 +68,10 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         rounds_: The rounds run against each reference.
         reference_mass_: The learned set's mass under each reference,
             estimated on fresh draws.
-        coverage_: The fraction of the positives the learned set holds; with
-            several references, of the held-out positives.
+        coverage_: The fraction of the positives the learned set holds. With
+            one reference, these are the training positives, so it is
+            in-sample and overstates coverage of new positives; with several,
+            it is of the held-out positives.
     """
 
     def __init__(

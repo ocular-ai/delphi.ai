@@ -40,6 +40,10 @@ class Standardization(Transformation):
 
         Returns:
             self.
+
+        Raises:
+            errors.EstimationError: If the covariance is not positive
+                definite, as for constant data; the previous fit is kept.
         """
         x = x.to(ch.float64)
         dims = x.size(1)
@@ -48,8 +52,13 @@ class Standardization(Transformation):
             if self.covariance_matrix is None
             else self.covariance_matrix.to(ch.float64)
         )
-        self.mean = x.mean(0)
-        self.scale = ch.linalg.cholesky(covariance_matrix)  # pylint: disable=not-callable
+        try:
+            scale = ch.linalg.cholesky(covariance_matrix)  # pylint: disable=not-callable
+        except ch.linalg.LinAlgError as e:
+            raise errors.EstimationError(
+                f"the covariance is not positive definite: {e}"
+            ) from e
+        self.mean, self.scale = x.mean(0), scale
         return self
 
     def transform(self, x: ch.Tensor) -> ch.Tensor:
@@ -73,9 +82,10 @@ class Standardization(Transformation):
             covariance_matrix: Covariance in standardized coordinates.
 
         Returns:
-            ``(L loc + mean, L covariance_matrix L^T)``.
+            ``(L loc + mean, L covariance_matrix L^T)``, in float64.
         """
         mean, scale = self._fitted()
+        loc, covariance_matrix = loc.to(scale), covariance_matrix.to(scale)
         return scale @ loc + mean, scale @ covariance_matrix @ scale.T
 
     def _fitted(self) -> tuple[ch.Tensor, ch.Tensor]:

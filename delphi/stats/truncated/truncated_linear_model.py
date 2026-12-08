@@ -101,6 +101,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         )
         self.phi = phi
         self.alpha = alpha
+        # The caller's start; each fit derives emp_weight anew when it is None.
+        self._given_emp_weight = emp_weight
         # alpha bounds the radius that holds the truth, so one phase runs.
         self.fixed_radius = alpha is not None
         # Seeds the draws that must repeat on every call, as evaluate's.
@@ -192,6 +194,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
                 > d samples.
         """
         self._check_inputs(X, y)
+        self.emp_weight = self._given_emp_weight
         self.d, self.k = X.size(1), y.size(1)
         self.covariate_scale = 1.0
         X = self.design_matrix(X)  # pylint: disable=invalid-name

@@ -4,6 +4,7 @@
 import pytest
 import torch as ch
 
+from delphi.base import errors
 from delphi.transformations import standardization, transformation
 
 
@@ -62,3 +63,35 @@ def test_pipeline_chains_and_undoes_in_reverse():
 def test_transforming_before_fit_raises():
     with pytest.raises(RuntimeError, match="fit"):
         standardization.Standardization().transform(ch.zeros(3, 2))
+
+
+def test_a_failed_refit_keeps_the_previous_fit():
+    x = _correlated_sample()
+    step = standardization.Standardization().fit(x)
+    mean, scale = step.mean, step.scale
+    with pytest.raises(errors.EstimationError, match="positive definite"):
+        step.fit(ch.ones(10, 2))
+    assert step.mean is mean and step.scale is scale
+
+
+def test_maps_float32_gaussian_parameters_back():
+    x = _correlated_sample()
+    step = standardization.Standardization().fit(x)
+    loc, covariance_matrix = step.inverse_transform_gaussian(ch.zeros(2), ch.eye(2))
+    ch.testing.assert_close(loc, step.mean)
+    ch.testing.assert_close(covariance_matrix, step.scale @ step.scale.T)
+
+
+def test_a_failed_pipeline_refit_keeps_every_step():
+    x = _correlated_sample()
+    pipeline = transformation.Pipeline(
+        [standardization.Standardization(), standardization.Standardization()]
+    ).fit(x)
+    first, second = pipeline.steps
+    mean = first.mean
+    # The first step refits on x + 1, and the second then fails.
+    pipeline.steps[1].covariance_matrix = -ch.eye(2, dtype=ch.float64)
+    with pytest.raises(errors.EstimationError):
+        pipeline.fit(x + 1.0)
+    assert pipeline.steps == [first, second]
+    assert first.mean is mean

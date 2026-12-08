@@ -157,8 +157,16 @@ class Polynomial(abc.ABC):
 
         Returns:
             self.
+
+        Raises:
+            errors.InvalidArgumentValueError: If x has no rows or the wrong
+                width.
         """
         x = self._as_batch(x)
+        if x.size(0) == 0:
+            raise errors.InvalidArgumentValueError(
+                "cannot fit coefficients to an empty batch."
+            )
         total = ch.zeros(self.num_terms, dtype=x.dtype, device=x.device)
         for chunk in x.split(self.chunk_size()):
             total += self.basis(chunk).sum(0)
@@ -202,6 +210,8 @@ class Polynomial(abc.ABC):
     def _as_batch(self, x: ch.Tensor) -> ch.Tensor:
         """Return x shaped ``(n, dims)``, accepting ``(n,)`` when dims is one.
 
+        An integer x is promoted to torch's default floating dtype.
+
         Raises:
             errors.InvalidArgumentValueError: If x is neither shape.
         """
@@ -211,6 +221,8 @@ class Polynomial(abc.ABC):
             raise errors.InvalidArgumentValueError(
                 f"expected a batch of shape (n, {self.dims}); got {tuple(x.shape)}."
             )
+        if not x.is_floating_point():
+            x = x.to(ch.get_default_dtype())
         return x
 
 

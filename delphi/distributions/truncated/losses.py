@@ -64,7 +64,7 @@ class TruncatedExponentialFamilyDistributionNLL(  # pylint: disable=abstract-met
         return -ll.mean()
 
     @staticmethod
-    def backward(ctx, _grad_output):  # pylint: disable=arguments-differ,invalid-name
+    def backward(ctx, grad_output):  # pylint: disable=arguments-differ
         """Compute gradients of truncated NLL w.r.t. theta."""
         s, S_suff_stat = ctx.saved_tensors  # pylint: disable=invalid-name
         trunc_const_suff_stat = ctx.calc_suff_stat(s).mean(0)
@@ -72,7 +72,7 @@ class TruncatedExponentialFamilyDistributionNLL(  # pylint: disable=abstract-met
         # same shape as theta (the first input), regardless of batch size.
         grad = (-S_suff_stat + trunc_const_suff_stat).mean(0)
         return (
-            grad,
+            grad_output * grad,
             None,
             None,
             None,

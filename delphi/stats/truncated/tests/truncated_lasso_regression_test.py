@@ -18,6 +18,7 @@ import math
 import pytest
 import torch as ch
 
+from delphi.base import errors
 from delphi.stats.linear import lasso
 from delphi.stats.truncated import truncated_lasso_regression
 from delphi.stats.truncated.tests import regression
@@ -230,6 +231,17 @@ def test_fits_through_the_trainer_on_fewer_samples_than_dimensions():
     assert "l1 penalty" in model.summary()
     for name in constants.Estimator:
         assert getattr(model, f"{name}_intercept_").shape == (1,)
+
+
+def test_rejects_a_radius_no_start_meets():
+    # Constant covariates leave the residual at the targets' spread, 5.
+    X = ch.ones(20, 2)  # pylint: disable=invalid-name
+    y = ch.tensor([0.0, 10.0] * 10)[:, None]
+    model = truncated_lasso_regression.TruncatedLassoRegression(
+        regression.intervals((-INF, INF)), 1.0
+    )
+    with pytest.raises(errors.EstimationError, match="radius"):
+        model.fit(X, y)
 
 
 @pytest.mark.parametrize(

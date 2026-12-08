@@ -22,6 +22,7 @@ Usage::
     detector.truncated_
 """
 
+import math
 from typing import Optional
 
 import torch as ch
@@ -45,10 +46,17 @@ class TruncationDetector:
         beta: The least mass a truncation removes from Q, in (0, 1).
         hyperparameters: The ``ConstrainedRegressionSetConfig``.
         generator: The source of the learner's draws, or None.
-        truncated_: Whether the sample was judged truncated.
+        truncated_: Whether ``reference_mass_`` is at most ``1 - beta / 2``.
+            A threshold on a Monte Carlo estimate, so near the threshold the
+            verdict can flip with the draws; compare the gap to
+            ``reference_mass_stderr_``.
         truncation_set_: The learned support of the sample, T'.
         reference_mass_: ``Q(T')``, estimated on fresh draws from the
             reference.
+        evaluation_samples_: The draws ``reference_mass_`` is estimated on.
+        reference_mass_stderr_: The Monte Carlo standard error of
+            ``reference_mass_``. It omits the error in learning T' and, for
+            an approximate reference, the reference's own error.
     """
 
     def __init__(
@@ -86,6 +94,8 @@ class TruncationDetector:
         self.truncated_: Optional[bool] = None
         self.truncation_set_: Optional[delphi.oracle.Oracle] = None
         self.reference_mass_: Optional[float] = None
+        self.evaluation_samples_: Optional[int] = None
+        self.reference_mass_stderr_: Optional[float] = None
 
     def fit(
         self, sample: ch.Tensor, reference: torch.distributions.Distribution
@@ -105,7 +115,10 @@ class TruncationDetector:
             generator=self.generator,
         ).fit(sample, [reference])
         mass = learned.reference_mass_[0]
+        draws = self.hyperparameters.evaluation_samples
         self.truncation_set_ = learned
         self.reference_mass_ = mass
+        self.evaluation_samples_ = draws
+        self.reference_mass_stderr_ = math.sqrt(mass * (1.0 - mass) / draws)
         self.truncated_ = mass <= 1.0 - self.beta / 2
         return self
