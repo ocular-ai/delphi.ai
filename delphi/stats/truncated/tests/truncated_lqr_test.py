@@ -1,8 +1,11 @@
-"""
-Test suite for evaluating truncated lqr algorithm.
-"""
+# Author: pstefanou12@
+"""Test suite for evaluating truncated lqr algorithm."""
+
+import math
+from typing import Optional
 
 import pytest
+import torch as ch
 
 from delphi.base import errors
 from delphi.configs.stats import linear
@@ -10,105 +13,129 @@ from delphi.configs.stats.truncated import lqr
 import delphi.oracle
 from delphi.stats.truncated import truncated_lqr
 
-# import torch as ch
-
-# from delphi import oracle
-# from delphi.stats.truncated.truncated_lqr import TruncatedLQR
-# from delphi.utils.helpers import Parameters, calc_spectral_norm
+_COLLECTORS = ["generate_samples_A", "generate_samples_B"]
 
 
-# TODO: pstefanou12@ - the body below is commented out and its data generator,
-# tests/test_utils.py, was deleted alongside this change; recover it from
-# history when truncated LQR is revived. Skipped rather than left as
-# `assert True`, which reported a pass while covering nothing.
-@pytest.mark.skip(reason="truncated LQR has no live test; body is commented out")
-def test_truncated_lqr():
-    pass
-    # RAND_SEED = 69
-    # ch.manual_seed(RAND_SEED)
-    # gamma = 2.0
-    # R = 3.0
-    # D = 3
-    # M = 3
-    # NUM_TRAJ = 100
-    # assert M >= D, f'M is currently: {M}, but it needs to be greater than or equal to D: {D}'
+class _LinearSystem:  # pylint: disable=too-few-public-methods
+    """``x_{t+1} = x_t A + u_t B + w_t``, observed while ``|x_{t+1}| <= bound``."""
 
-    # NOISE_VAR = ch.eye(D)
-    # assert M >= D, f'M is currently: {M}, but it needs to be larger than D: {D}'
+    def __init__(
+        self,
+        transition: ch.Tensor,
+        control: ch.Tensor,
+        bound: float = math.inf,
+        seed: int = 0,
+    ):
+        self.transition, self.control, self.bound = transition, control, bound
+        self.noise_var = ch.eye(transition.size(0))
+        self.generator = ch.Generator().manual_seed(seed)
+        self.calls = 0
 
-    # A = ch.tensor([[1.01, .01, 0],
-    #             [.01, 1.01, .01],
-    #             [0, .01, 1.01]])
-    # B = ch.eye(M)
+    def __call__(
+        self, x_t: ch.Tensor, u_t: ch.Tensor
+    ) -> Optional[tuple[ch.Tensor, ch.Tensor]]:
+        self.calls += 1
+        noise = ch.randn(x_t.shape, generator=self.generator)
+        x_next = x_t @ self.transition + u_t @ self.control + noise
+        if x_next.abs().max() > self.bound:
+            return None
+        return x_next, u_t
 
-    # # membership oracle
-    # phi = oracle.LogitBall(R)
-    # gen_data = GenerateTruncatedLQRData(phi, A, B, noise_var=NOISE_VAR)
+    def phi(self, x: ch.Tensor) -> ch.Tensor:
+        """Return whether each row of x lies in the box."""
+        return (x.abs() <= self.bound).all(-1, keepdim=True)
 
-    # U_A = float(calc_spectral_norm(A))
-    # U_B = float(calc_spectral_norm(B))
 
-    # TRAIN_KWARGS = Parameters({
-    #     'phi': phi,
-    #     'c_gamma': 2.0,
-    #     'fit_intercept': False,
-    #     'epochs': 2,
-    #     'trials': 1,
-    #     'batch_size': 10,
-    #     'num_samples': 10,
-    #     'tol': 1e-2,
-    #     'R': R,
-    #     'U_A': U_A,
-    #     'U_B': U_B,
-    #     'delta': .9,
-    #     'gamma': gamma,
-    #     'repeat': 1,
-    #     'num_traj_phase_one': NUM_TRAJ // 4,
-    #     'num_traj_phase_two': NUM_TRAJ // 4,
-    #     'num_traj_gen_samples_A': NUM_TRAJ // 4,
-    #     'num_traj_gen_samples_B': NUM_TRAJ // 4,
-    #     'shuffle': False,
-    #     'c_eta': .1,
-    # })
+def _warm_model(system: _LinearSystem, **hyperparameters):
+    """Return a 1-d model past the cold start, its estimates the truth."""
+    model = truncated_lqr.TruncatedLQR(
+        system,
+        1,
+        1,
+        hyperparameters={
+            "phi": delphi.oracle.Identity(),
+            "R": 5.0,
+            "U_A": 1.0,
+            "U_B": 1.0,
+            "delta": 0.5,
+            "gamma": 2.0,
+            "num_traj_gen_samples_A": 1,
+            "num_traj_gen_samples_B": 1,
+            **hyperparameters,
+        },
+    )
+    model.A_hat_, model.B_hat_ = system.transition, system.control
+    return model
 
-    # trunc_lqr = TruncatedLQR(TRAIN_KWARGS,
-    #                             gen_data,
-    #                             D,
-    #                             M,
-    #                             rand_seed=RAND_SEED)
-    # trunc_lqr.fit()
 
-    # A_yao, B_yao = trunc_lqr.A_, trunc_lqr.B_
-    # A_sarah_dean_plev, B_sarah_dean_plev, A_sarah_dean_ols, B_sarah_dean_ols = calc_sarah_dean(TRAIN_KWARGS,
-    #                                                                                             gen_data,
-    #                                                                                             NUM_TRAJ,
-    #                                                                                             D,
-    #                                                                                             M,
-    #                                                                                             rand_seed=RAND_SEED)
+@pytest.mark.parametrize("collector", _COLLECTORS)
+def test_a_collector_stops_at_its_step_budget(collector):
+    system = _LinearSystem(ch.tensor([[0.5]]), ch.tensor([[1.0]]))
+    model = _warm_model(system, T_gen_samples_A=2, T_gen_samples_B=2)
+    states, _, _ = getattr(model, collector)()
+    assert states.size(0) == 2
+    # The A collector's excitation step records no row.
+    assert system.calls == (3 if collector == "generate_samples_A" else 2)
 
-    # A_yao_spec_norm = calc_spectral_norm(A_yao - A)
-    # B_yao_spec_norm = calc_spectral_norm(B_yao - B)
 
-    # print(f'A yao spectral norm: {A_yao_spec_norm}')
-    # print(f'B yao spectral norm: {B_yao_spec_norm}')
+@pytest.mark.parametrize("collector", _COLLECTORS)
+def test_a_never_truncated_trajectory_exhausts_the_call_budget(collector):
+    system = _LinearSystem(ch.tensor([[0.5]]), ch.tensor([[1.0]]))
+    model = _warm_model(system, max_generator_calls=5)
+    with pytest.raises(errors.SamplingBudgetExceeded, match="max_generator_calls"):
+        getattr(model, collector)()
+    assert system.calls == 5
 
-    # A_sd_plevr_spec_norm = calc_spectral_norm(A_sarah_dean_plev - A)
-    # B_sd_plevr_spec_norm = calc_spectral_norm(B_sarah_dean_plev - B)
 
-    # print(f'A sd plevr spectral norm: {A_sd_plevr_spec_norm}')
-    # print(f'B sd plevr spectral norm: {B_sd_plevr_spec_norm}')
+def _fit(system: _LinearSystem, steps: int) -> truncated_lqr.TruncatedLQR:
+    """Fit a model to system's trajectories, steps rows per collection."""
+    dims = system.transition.size(0)
+    model = truncated_lqr.TruncatedLQR(
+        system,
+        dims,
+        dims,
+        hyperparameters={
+            "phi": system.phi,
+            "alpha": 0.5,
+            "R": 5.0 * math.sqrt(dims),
+            "U_A": 1.0,
+            "U_B": 1.0,
+            "delta": 0.5,
+            "gamma": 2.0,
+            "repeat": 1,
+            "T_phase_one": steps,
+            "T_phase_two": steps,
+            "T_gen_samples_A": steps,
+            "T_gen_samples_B": steps,
+        },
+        generator=ch.Generator().manual_seed(1),
+    )
+    model.fit()
+    return model
 
-    # A_sd_ols_spec_norm = calc_spectral_norm(A_sarah_dean_ols - A)
-    # B_sd_ols_spec_norm = calc_spectral_norm(B_sarah_dean_ols - B)
 
-    # print(f'A sd ols spectral norm: {A_sd_ols_spec_norm}')
-    # print(f'B sd ols spectral norm: {B_sd_ols_spec_norm}')
+def _spectral_error(estimate: ch.Tensor, truth: ch.Tensor) -> float:
+    return float(ch.linalg.matrix_norm(estimate - truth, ord=2))  # pylint: disable=not-callable
 
-    # assert A_yao_spec_norm < A_sd_ols_spec_norm, f"A yao spectral norm is: {A_yao_spec_norm}, and A sarah dean ols spectral norm is: {A_sd_ols_spec_norm}"
-    # assert B_yao_spec_norm < B_sd_ols_spec_norm, f"B yao spectral norm is: {B_yao_spec_norm}, and B sarah dean ols spectral norm is: {B_sd_ols_spec_norm}"
 
-    # assert A_yao_spec_norm < A_sd_plevr_spec_norm, f"A yao spectral norm is: {A_yao_spec_norm}, and A sarah dean plevrakis spectral norm is: {A_sd_plevr_spec_norm}"
-    # assert B_yao_spec_norm < B_sd_plevr_spec_norm, f"B yao spectral norm is: {B_yao_spec_norm}, and B sarah dean plevrakis spectral norm is: {B_sd_plevr_spec_norm}"
+# The final fit sees 2000 rows, a standard error near 0.03, and eight seeds
+# missed by at most 0.085; least squares on them misses A by about 0.2 and B
+# by about 0.4.
+def test_fit_recovers_a_1d_system():
+    system = _LinearSystem(ch.tensor([[0.5]]), ch.tensor([[1.0]]), bound=2.0)
+    model = _fit(system, 1000)
+    assert _spectral_error(model.A_, system.transition) < 0.15
+    assert _spectral_error(model.B_, system.control) < 0.15
+
+
+# Eight seeds missed by at most 0.14; least squares on the same 2000 rows
+# misses B by about 0.25.
+def test_fit_recovers_a_2d_system():
+    transition = ch.tensor([[0.5, 0.1], [0.0, 0.4]])
+    system = _LinearSystem(transition, ch.eye(2), bound=2.5)
+    model = _fit(system, 1000)
+    assert _spectral_error(model.A_, transition) < 0.2
+    assert _spectral_error(model.B_, ch.eye(2)) < 0.2
 
 
 _LQR_HYPERPARAMETERS = {
