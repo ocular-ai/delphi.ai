@@ -24,8 +24,8 @@ def _recovers(
     baseline_must_fail: bool = True,
     known: helpers.Known = True,
     **unknown: Any,
-) -> None:
-    helpers.assert_family_recovers(
+) -> Any:
+    return helpers.assert_family_recovers(
         model_class=truncated_poisson.TruncatedPoisson,
         target=torch.distributions.Poisson(rate),
         phi=phi,
@@ -248,3 +248,12 @@ def test_phases_widen_a_budget_too_small_for_the_fit():
     assert len(fits["phases"].procedure.phases) > 1
     # It ends on its own, once a budget no longer binds.
     assert fits["phases"].procedure.stop_reason == "radius_not_binding"
+
+
+def test_one_dimension_newton():
+    model = _recovers(
+        rate=ch.tensor([1.0]),
+        phi=lambda z: z > 1,
+        hyperparameters={"optimizer": "newton"},
+    )
+    helpers.assert_newton_converged(model)

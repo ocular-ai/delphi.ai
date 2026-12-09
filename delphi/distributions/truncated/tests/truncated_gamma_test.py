@@ -24,8 +24,8 @@ def _recovers(
     baseline_must_fail: bool = True,
     known: helpers.Known = True,
     **unknown: Any,
-) -> None:
-    helpers.assert_family_recovers(
+) -> Any:
+    return helpers.assert_family_recovers(
         model_class=truncated_gamma.TruncatedGamma,
         target=torch.distributions.Gamma(concentration, rate),
         phi=phi,
@@ -190,3 +190,13 @@ def test_twenty_dimensions_sum_threshold():
         tolerances={"ema": 0.0035, "avg": 0.0038},
         max_coordinate=0.00072,
     )
+
+
+def test_one_dimension_newton():
+    model = _recovers(
+        concentration=ch.tensor([2.0]),
+        rate=ch.tensor([1.0]),
+        phi=lambda z: z[:, 0] > 2.0,
+        hyperparameters={"optimizer": "newton"},
+    )
+    helpers.assert_newton_converged(model)

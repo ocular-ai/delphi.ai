@@ -25,6 +25,7 @@ from delphi.configs import base as base_configs
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
 from delphi.models.psgd import PSGDModel
+from delphi.optim import newton
 import delphi.oracle
 from delphi.probability.exponential_family import exponential_family_distribution
 from delphi.projection_sets import sublevel
@@ -231,6 +232,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self._gradient_hook: Optional[ch.utils.hooks.RemovableHandle] = None
         # Theta before the current step, which the step falls back toward.
         self._step_start: Optional[ch.Tensor] = None
+        # Rejection draws behind each gradient and Hessian; Newton grows them.
+        self._draws = self.hyperparameters.num_samples
+        self._warm_starting = False
 
     @property
     def emp_theta(self) -> ch.Tensor:
@@ -317,14 +321,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         if self.learns_truncation_set:
             S = self._learn_truncation_set(S)  # pylint: disable=invalid-name
             self._check_shape(S)
-        self.criterion_params = [
-            self.phi,
-            self.dims,
-            self._unvalidated_dist,
-            self.calc_suff_stat,
-            self.hyperparameters.num_samples,
-            self.hyperparameters.eps,
-        ]
+        self._set_draws(self.hyperparameters.num_samples)
         self.warm_start_criterion = functools.partial(
             losses.ExponentialFamilyDistributionNLL.apply,
             dims=self.dims,
@@ -482,9 +479,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return None
 
     def post_warm_start_hook(self, result: delphi.trainer.RunResult) -> None:
-        """Start the procedure from the warm start's averaged iterate."""
+        """Start the procedure from the warm start's estimate; see ``_estimates``."""
         # The config requires record_params_every >= 1, so there are iterates.
-        start = _required(result.avg_params, "the warm start's avg_params")
+        start = _required(self._estimates(result)[1], "the warm start's estimate")
         self.emp_theta = self._constraints(start.detach().clone())
         with ch.no_grad():
             self._write_theta(self.emp_theta)
@@ -550,7 +547,19 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         final = result.final
         self.best_params, self.best_loss = final.best_params, final.best_loss
         self.final_params, self.final_loss = final.final_params, final.final_loss
-        self.ema_params, self.avg_params = final.ema_params, final.avg_params
+        self.ema_params, self.avg_params = self._estimates(final)
+
+    def _estimates(
+        self, run: delphi.trainer.RunResult
+    ) -> tuple[Optional[ch.Tensor], Optional[ch.Tensor]]:
+        """Return a run's (ema, avg) iterates; under Newton, both its last.
+
+        Newton's iterates converge rather than hover around the optimum, so
+        averaging them only mixes in the earlier, farther ones.
+        """
+        if self._newton:
+            return run.final_params, run.final_params
+        return run.ema_params, run.avg_params
 
     def _build_distribution(self) -> tuple[DistributionFactory, SufficientStatistic]:
         """Return the distribution factory and its sufficient statistic.
@@ -598,8 +607,30 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 self.dims,
                 self._unvalidated_dist,
                 self.calc_suff_stat,
-                self.hyperparameters.num_samples,
+                self._draws,
             )
+
+    def _set_draws(self, draws: int) -> None:
+        """Set the rejection draws behind the criterion and ``hessian``."""
+        self._draws = draws
+        self.criterion_params = [
+            self.phi,
+            self.dims,
+            self._unvalidated_dist,
+            self.calc_suff_stat,
+            draws,
+            self.hyperparameters.eps,
+        ]
+
+    @property
+    def _newton(self) -> bool:
+        """Whether the run steps by the newton optimizer."""
+        return self.hyperparameters.optimizer.lower() == constants.OptimizerType.NEWTON
+
+    def make_optimizer_and_schedule(self, checkpoint=None, warm_start=False):
+        """Note which stage the run is, which Newton's draws and stop read."""
+        self._warm_starting = warm_start
+        return super().make_optimizer_and_schedule(checkpoint, warm_start)
 
     def _choose_schedule_hessian(
         self, warm_start: bool
@@ -617,7 +648,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         scaled by it left the Wishart's domain at once.
         """
         self._preconditioner = None
-        if warm_start or not self.hyperparameters.precondition:
+        # Newton is affine invariant, so preconditioning would change nothing.
+        if warm_start or self._newton or not self.hyperparameters.precondition:
             return super()._choose_schedule_hessian(warm_start)
         factor = ch.linalg.cholesky(self._empirical_hessian())  # pylint: disable=not-callable
         self._preconditioner = ch.cholesky_inverse(factor)
@@ -785,7 +817,45 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return family.to_canonical(theta).chunk(len(self.estimate_suffixes))
 
     def step_pre_hook(self, optimizer, args, kwargs) -> None:
+        """Note the step's start; under Newton, double the draws per step.
+
+        The warm start's criterion is exact, so it draws nothing.
+        """
         self._step_start = self.theta.detach().clone()
+        if self._newton and not self._warm_starting:
+            hp = self.hyperparameters
+            self._set_draws(
+                min(hp.newton_initial_samples * 2**optimizer.steps, self._max_draws)
+            )
+
+    @property
+    def _max_draws(self) -> int:
+        """The cap on Newton's draws, ``newton_max_samples`` per training row."""
+        return math.ceil(
+            self.hyperparameters.newton_max_samples * len(self._train_dataset)
+        )
+
+    def should_stop(self) -> tuple[bool, Optional[str]]:
+        """Under Newton, stop once the decrement is within the noise.
+
+        The squared decrement estimates twice the NLL above the optimum,
+        whose statistical scale is ``k / n``; its own sampling noise is
+        about ``k / draws``, below which it cannot fall.
+        """
+        if not isinstance(self.optimizer, newton.Newton):
+            return False, None
+        decrement = self.optimizer.decrement
+        if decrement is None:
+            return False, None
+        k, n = self.theta.numel(), len(self._train_dataset)
+        tol = self.hyperparameters.newton_decrement_tol * k / n
+        if not self._warm_starting:
+            if self._draws < self._max_draws:
+                return False, None
+            tol = max(tol, 2.0 * k / self._draws)
+        if decrement**2 < tol:
+            return True, "newton_decrement"
+        return False, None
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Keep theta in its domain, and optionally on the NLL sublevel set.

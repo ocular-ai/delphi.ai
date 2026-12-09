@@ -23,8 +23,8 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
     baseline_must_fail: bool = True,
     known: helpers.Known = True,
     **unknown: Any,
-) -> None:
-    helpers.assert_family_recovers(
+) -> Any:
+    return helpers.assert_family_recovers(
         model_class=truncated_geometric.TruncatedGeometric,
         target=torch.distributions.Geometric(probs),
         phi=phi,
@@ -151,3 +151,12 @@ def test_twenty_dimensions_sum_threshold():
         tolerances={"ema": 0.0025, "avg": 0.0021},
         max_coordinate=0.00041,
     )
+
+
+def test_one_dimension_newton():
+    model = _recovers(
+        probs=ch.tensor([0.3]),
+        phi=lambda z: z[:, 0] > 2,
+        hyperparameters={"optimizer": "newton"},
+    )
+    helpers.assert_newton_converged(model)
