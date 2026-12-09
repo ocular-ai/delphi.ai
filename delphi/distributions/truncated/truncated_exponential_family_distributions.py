@@ -477,7 +477,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def default_projection_set(self) -> sublevel.SublevelSet:
         """Anchor the NLL's sublevel set at the start point, at its first budget."""
         sublevel_set = sublevel.SublevelSet(
-            self.emp_theta, self._compute_nll, self._initial_radius()
+            self.emp_theta, self._projection_loss(), self._initial_radius()
         )
         self.nll_init = sublevel_set.level
         return sublevel_set
@@ -690,6 +690,38 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             S = self._train_dataset.S  # pylint: disable=invalid-name
             D = self.dist(theta, self.dims)  # pylint: disable=invalid-name
             return -D.log_prob(S).mean().item()
+
+    def _projection_loss(self) -> Callable[[ch.Tensor], float]:
+        """Return ``_compute_nll`` at a cost independent of the sample size.
+
+        The projection bisects on the NLL up to 50 times a step. With
+        ``log p(x) = θ·T(x) − A(θ) + log h(x)``, the mean NLL is
+        ``A(θ) − θ·mean T(S)`` plus a constant, and ``A(θ)`` is read off the
+        log density at one sample. The constant is matched to
+        ``_compute_nll`` at ``emp_theta``. A family whose log density is not
+        of that form overrides this to return ``_compute_nll``.
+
+        Returns:
+            Maps theta to the mean NLL of the training sample.
+        """
+        dataset = self._train_dataset
+        statistic = dataset.S_grad.double()
+        mean = statistic.mean(0)
+        # The sample nearest the mean statistic keeps both terms small.
+        nearest = int((statistic - mean).norm(dim=1).argmin())
+        point = dataset.S[nearest : nearest + 1]
+        shift = statistic[nearest] - mean
+
+        def loss(theta: ch.Tensor) -> float:
+            with ch.no_grad():
+                log_prob = self.dist(theta, self.dims).log_prob(point)
+                # _compute_nll averages every entry log_prob returns.
+                return float(theta.double() @ shift) / log_prob.numel() - float(
+                    log_prob.mean()
+                )
+
+        offset = self._compute_nll(self.emp_theta) - loss(self.emp_theta)
+        return lambda theta: loss(theta) + offset
 
     def summary(self) -> str:
         """Return a plain-text report on how the fit went.
