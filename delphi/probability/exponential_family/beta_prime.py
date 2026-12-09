@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Beta prime distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 import torch.distributions.constraints
@@ -26,13 +28,15 @@ class BetaPrime(exponential_family_distribution.ExponentialFamilyDistribution):
     }
     support = torch.distributions.constraints.positive
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
         self.concentration1, self.concentration0 = BetaPrime.to_canonical(theta).split(
             dims
         )
-        super().__init__(self.concentration1.shape)
+        super().__init__(self.concentration1.shape, validate_args=validate_args)
 
     @property
     def _natural_params(self) -> tuple[ch.Tensor, ch.Tensor]:

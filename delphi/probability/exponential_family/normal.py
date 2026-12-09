@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Normal distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -18,14 +20,14 @@ class Normal(
     The canonical parameter vector is [variance, loc].
     """
 
-    def __init__(self, theta: ch.Tensor):
+    def __init__(self, theta: ch.Tensor, *, validate_args: Optional[bool] = None):
         """Initialize with natural parameter theta of shape (2,)."""
         T = theta[0]  # pylint: disable=invalid-name
         v = theta[1]
         variance = -0.5 / T
         loc = v * variance
         scale = ch.sqrt(variance)
-        super().__init__(loc, scale)
+        super().__init__(loc, scale, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

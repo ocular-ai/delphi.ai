@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Pareto distribution with known scale, in natural parameterization."""
 
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -15,10 +15,17 @@ class Pareto(
 ):
     """Pareto distribution with known scale, parameterized by its tail index."""
 
-    def __init__(self, scale: Union[ch.Tensor, float], theta: ch.Tensor, dims: int):
+    def __init__(
+        self,
+        scale: Union[ch.Tensor, float],
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
+    ):
         """Initialize with known scale, natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(scale, -theta - 1)
+        super().__init__(scale, -theta - 1, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

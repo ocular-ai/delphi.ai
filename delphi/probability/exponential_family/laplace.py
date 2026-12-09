@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Laplace distribution with known location, in natural parameterization."""
 
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -15,10 +15,17 @@ class Laplace(
 ):
     """Laplace distribution with known location, parameterized by its scale."""
 
-    def __init__(self, loc: Union[ch.Tensor, float], theta: ch.Tensor, dims: int):
+    def __init__(
+        self,
+        loc: Union[ch.Tensor, float],
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
+    ):
         """Initialize with known location, natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(loc, -1.0 / theta)
+        super().__init__(loc, -1.0 / theta, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(loc: Union[ch.Tensor, float], x: ch.Tensor) -> ch.Tensor:

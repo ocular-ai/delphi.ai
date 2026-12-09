@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Multinomial distribution with known trials, in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -18,10 +20,21 @@ class Multinomial(
     minimal representation drops it.
     """
 
-    def __init__(self, total_count: int, theta: ch.Tensor, dims: int):
+    def __init__(
+        self,
+        total_count: int,
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
+    ):
         """Initialize with known trials, natural parameter theta and categories."""
         self.dims = dims
-        super().__init__(total_count, logits=ch.cat([theta, theta.new_zeros(1)]))
+        super().__init__(
+            total_count,
+            logits=ch.cat([theta, theta.new_zeros(1)]),
+            validate_args=validate_args,
+        )
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

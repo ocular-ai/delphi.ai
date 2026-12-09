@@ -272,6 +272,18 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return self.dist(_required(theta, name).detach(), self.dims)
 
     @property
+    def _unvalidated_dist(self) -> DistributionFactory:
+        """Return ``dist`` without torch's argument checks, for every step.
+
+        ``step_post_hook`` keeps theta in the domain, fit checks the sample
+        once, and draws lie in the support, so checking them on every step
+        only cost time.
+        """
+        # Every family takes validate_args, which DistributionFactory omits.
+        factory = cast(Callable[..., torch.distributions.Distribution], self.dist)
+        return functools.partial(factory, validate_args=False)
+
+    @property
     def _train_dataset(self) -> datasets.TruncatedExponentialDistributionDataset:
         """The training split, which fit sets."""
         loader = _required(self.train_loader_, "train_loader_")
@@ -308,7 +320,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.criterion_params = [
             self.phi,
             self.dims,
-            self.dist,
+            self._unvalidated_dist,
             self.calc_suff_stat,
             self.hyperparameters.num_samples,
             self.hyperparameters.eps,
@@ -316,7 +328,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.warm_start_criterion = functools.partial(
             losses.ExponentialFamilyDistributionNLL.apply,
             dims=self.dims,
-            dist=self.dist,
+            dist=self._unvalidated_dist,
         )
         self.warm_start_hessian = self._untruncated_hessian
 
@@ -334,6 +346,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # _calc_emp_model registers a fresh theta, which needs its own hook.
         self._gradient_hook = None
         self._calc_emp_model()
+        # The steps skip torch's checks, so the sample is checked here once.
+        with ch.no_grad():
+            self.dist(self.emp_theta.detach(), self.dims).log_prob(S)
         self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
         self.procedure = self.trainer.train_model(self.train_loader_, self.val_loader_)
         self._adopt_results(self.procedure)
@@ -581,7 +596,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 theta,
                 self.phi,
                 self.dims,
-                self.dist,
+                self._unvalidated_dist,
                 self.calc_suff_stat,
                 self.hyperparameters.num_samples,
             )
@@ -624,7 +639,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """Return the Hessian of the warm-start criterion, as ``hessian`` does."""
         theta = self.emp_theta if theta is None else theta
         return losses.ExponentialFamilyDistributionNLL.hessian(
-            theta, self._train_dataset.S, self.dims, self.dist
+            theta, self._train_dataset.S, self.dims, self._unvalidated_dist
         )
 
     def mass_on_set(self, theta: ch.Tensor) -> float:
@@ -688,7 +703,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         with ch.no_grad():
             S = self._train_dataset.S  # pylint: disable=invalid-name
-            D = self.dist(theta, self.dims)  # pylint: disable=invalid-name
+            D = self._unvalidated_dist(theta, self.dims)  # pylint: disable=invalid-name
             return -D.log_prob(S).mean().item()
 
     def _projection_loss(self) -> Callable[[ch.Tensor], float]:
@@ -714,7 +729,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         def loss(theta: ch.Tensor) -> float:
             with ch.no_grad():
-                log_prob = self.dist(theta, self.dims).log_prob(point)
+                log_prob = self._unvalidated_dist(theta, self.dims).log_prob(point)
                 # _compute_nll averages every entry log_prob returns.
                 return float(theta.double() @ shift) / log_prob.numel() - float(
                     log_prob.mean()
