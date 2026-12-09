@@ -13,6 +13,7 @@ from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import regression
 import delphi.delphi
 from delphi.delphi import DelphiModel
+from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
@@ -223,3 +224,25 @@ def test_a_config_of_another_model_raises() -> None:
         errors.InvalidArgumentTypeError, match="TruncatedRegressionConfig"
     ):
         Model(linear.LassoConfig())
+
+
+def test_newton_refuses_a_model_without_a_hessian() -> None:
+    with pytest.raises(ValueError, match="hessian"):
+        Model({"optimizer": "newton", "constant": True}).make_optimizer_and_schedule()
+
+
+def test_newton_reads_the_model_hessian() -> None:
+    """The Hessian takes the parameters flattened in group order."""
+
+    class CurvedModel(Model):  # pylint: disable=too-few-public-methods
+        """Model whose Hessian is twice the identity."""
+
+        def hessian(self, theta: torch.Tensor) -> torch.Tensor:
+            """Return twice the identity, sized to theta."""
+            return 2.0 * torch.eye(theta.numel())
+
+    optimizer, _ = CurvedModel(
+        {"optimizer": "newton", "constant": True}
+    ).make_optimizer_and_schedule()
+    assert isinstance(optimizer, newton.Newton)
+    assert optimizer.hessian(torch.zeros(3)).shape == (3, 3)

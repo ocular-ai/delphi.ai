@@ -99,10 +99,29 @@ class LBFGSConfig(pydantic.BaseModel):
     )
 
 
+class NewtonConfig(pydantic.BaseModel):
+    """Configuration specific to delphi.optim.newton.Newton.
+
+    Attributes:
+        newton_damping_threshold: The Newton decrement above which steps are
+            damped by ``1 / (1 + decrement)``.
+        newton_ridge: Added to the Hessian's diagonal, as a fraction of its
+            mean diagonal entry.
+    """
+
+    newton_damping_threshold: float = pydantic.Field(
+        default=0.25, ge=0.0, serialization_alias="damping_threshold"
+    )
+    newton_ridge: float = pydantic.Field(
+        default=1e-8, ge=0.0, serialization_alias="ridge"
+    )
+
+
 class OptimizerConfig(  # pylint: disable=too-many-ancestors
     SGDConfig,
     AdamConfig,
     LBFGSConfig,
+    NewtonConfig,
     schedulers.StepLRConfig,
     schedulers.MultiStepLRConfig,
     schedulers.ExponentialLRConfig,
@@ -121,7 +140,7 @@ class OptimizerConfig(  # pylint: disable=too-many-ancestors
     ``optimizer`` selects.
 
     Attributes:
-        optimizer: Optimizer type ('sgd', 'adam', 'adamw', 'lbfgs').
+        optimizer: Optimizer type ('sgd', 'adam', 'adamw', 'lbfgs', 'newton').
         lr: Learning rate.
         weight_decay: L2 regularization weight.
         maximize: Maximize the objective instead of minimizing.

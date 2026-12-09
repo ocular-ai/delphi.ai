@@ -14,6 +14,7 @@ import torch.optim.lr_scheduler
 from delphi.configs import base
 from delphi.configs import optimizers as optimizers_configs
 from delphi.configs import schedulers as schedulers_configs
+from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
 from delphi.utils import constants, helpers
 
@@ -202,7 +203,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """
         groups = self.parameter_groups()
 
-        self.optimizer = self._create_optimizer(groups)
+        self.optimizer = self._create_optimizer(groups, warm_start)
         self.optimizer.register_step_pre_hook(self.step_pre_hook)
         self.optimizer.register_step_post_hook(self.step_post_hook)
 
@@ -275,15 +276,20 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 return registry[name]
         return None
 
-    def _create_optimizer(self, params: list[dict]) -> torch.optim.Optimizer:
+    def _create_optimizer(
+        self, params: list[dict], warm_start: bool = False
+    ) -> torch.optim.Optimizer:
         """Create and return the configured optimizer.
 
         A factory registered via ``register_optimizer`` takes precedence, so a
         built-in name can be replaced; otherwise the optimizer is built from
-        its entry in ``OPTIMIZER_SECTIONS``.
+        its entry in ``OPTIMIZER_SECTIONS``, or for ``newton`` from the
+        model's Hessian.
 
         Args:
             params: Parameter groups to optimize.
+            warm_start: Whether the run is the warm start, whose Hessian is
+                ``warm_start_hessian``.
 
         Returns:
             The constructed optimizer.
@@ -298,6 +304,18 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         if factory is not None:
             return factory(self, params)
 
+        if optimizer_type == constants.OptimizerType.NEWTON:
+            # parameter_groups may return bare tensors, as torch allows.
+            params = list(params)
+            if params and isinstance(params[0], ch.Tensor):
+                params = [{"params": params}]
+            return newton.Newton(
+                params,
+                self._newton_hessian(params, warm_start),
+                lr=self.hyperparameters.lr,
+                **self._kwargs_for(optimizers_configs.NewtonConfig),
+            )
+
         if optimizer_type in OPTIMIZER_SECTIONS:
             target, section = OPTIMIZER_SECTIONS[optimizer_type]
             kwargs = self._shared_optimizer_kwargs(target)
@@ -305,6 +323,35 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             return target(params, **kwargs)
 
         raise ValueError(f"Unsupported optimizer: {optimizer_type}")
+
+    def _newton_hessian(
+        self, params: list[dict], warm_start: bool
+    ) -> Callable[[ch.Tensor], ch.Tensor]:
+        """Return the run's Hessian as a function of the flattened parameter.
+
+        Args:
+            params: Parameter groups to optimize.
+            warm_start: Whether the run is the warm start.
+
+        Returns:
+            The Hessian of the flattened parameter; with several tensors,
+            the model's Hessian takes their concatenation in group order.
+
+        Raises:
+            ValueError: If the model has no Hessian for the run.
+        """
+        name = "warm_start_hessian" if warm_start else "hessian"
+        # nn.Module.__getattr__ types every attribute as a Tensor.
+        hessian = cast(Optional[Callable[..., ch.Tensor]], getattr(self, name, None))
+        if hessian is None:
+            raise ValueError(
+                f"{type(self).__name__} has no {name}, which the newton "
+                "optimizer needs."
+            )
+        tensors = [tensor for group in params for tensor in group["params"]]
+        if len(tensors) != 1:
+            return hessian
+        return lambda flat: hessian(flat.view_as(tensors[0]))  # pylint: disable=not-callable
 
     def _get_optimizer_type(self) -> str:
         """Return the lowercase optimizer type string from hyperparameters."""

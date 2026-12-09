@@ -25,6 +25,7 @@ from delphi.configs.distributions.truncated import exponential_family
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import lqr
 from delphi.configs.stats.truncated import regression as regression_configs
+from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
 
 # Taken from the getattr fallbacks delphi.delphi used, not from the
@@ -205,6 +206,7 @@ _SECTIONS: dict[str, tuple[type, type[pydantic.BaseModel]]] = {
     "sgd_": (torch.optim.SGD, optimizers.SGDConfig),
     "adam_": (torch.optim.Adam, optimizers.AdamConfig),
     "lbfgs_": (torch.optim.LBFGS, optimizers.LBFGSConfig),
+    "newton_": (newton.Newton, optimizers.NewtonConfig),
     "step_lr_": (torch.optim.lr_scheduler.StepLR, schedulers.StepLRConfig),
     "multi_step_": (torch.optim.lr_scheduler.MultiStepLR, schedulers.MultiStepLRConfig),
     "exponential_": (
@@ -352,3 +354,17 @@ def test_resolve_rejects_other_types(hyperparameters) -> None:
         errors.InvalidArgumentTypeError, match="TruncatedRegressionConfig"
     ):
         base.resolve(regression_configs.TruncatedRegressionConfig, hyperparameters)
+
+
+def test_newton_resets_the_unset_training_defaults() -> None:
+    """Newton runs full batch at unit, unscheduled steps; set values stay."""
+    config = exponential_family.TruncatedExponentialFamilyDistributionConfig
+    newton_config = config(optimizer="newton")
+    assert newton_config.scheduler is None
+    assert (newton_config.lr, newton_config.batch_size) == (1.0, -1)
+    assert newton_config.iterations == 30
+    explicit = config(optimizer="newton", lr=0.5, iterations=7)
+    assert (explicit.lr, explicit.iterations) == (0.5, 7)
+    warm = exponential_family.WarmStartedExponentialFamilyDistributionConfig
+    assert warm(optimizer="newton").warm_start_iterations == 30
+    assert config().scheduler == "fisher"
