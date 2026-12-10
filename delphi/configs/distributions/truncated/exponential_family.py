@@ -46,10 +46,19 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         truncation_set_num_samples: Reference draws for the set learner,
             per fit for ``"constrained"``; as many as the sample has when
             None.
+        newton_initial_samples: Under ``optimizer="newton"``, the draws
+            behind the first step's gradient and Hessian, doubled each step.
+        newton_max_samples: The cap on those draws, per training sample.
+        newton_decrement_tol: Under ``optimizer="newton"``, the fit stops
+            once the draws reach their cap and the squared Newton decrement
+            falls below this times ``k / n``, for k parameters and n training
+            samples, or below the sampling noise ``2 k / draws``.
 
     The training defaults are the values the test suite settled on across
     families: 2500 iterations at a learning rate of 1e-2 under the Fisher
-    schedule, with 1000 rejection samples per gradient step.
+    schedule, with 1000 rejection samples per gradient step. Under
+    ``optimizer="newton"`` the unset ones become a full batch, unscheduled
+    unit steps, and 30 iterations, as is any warm start.
     """
 
     model_config = pydantic.ConfigDict(extra="ignore")
@@ -81,6 +90,9 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         default=None, gt=0.0, lt=1.0
     )
     truncation_set_num_samples: Optional[int] = pydantic.Field(default=None, ge=1)
+    newton_initial_samples: int = pydantic.Field(default=1000, ge=1)
+    newton_max_samples: float = pydantic.Field(default=16.0, gt=0.0)
+    newton_decrement_tol: float = pydantic.Field(default=0.05, gt=0.0)
 
     @pydantic.model_validator(mode="after")
     def check_radius(self) -> "TruncatedExponentialFamilyDistributionConfig":
@@ -90,6 +102,28 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
                 f"min_radius ({self.min_radius}) must be <= "
                 f"max_radius ({self.max_radius})."
             )
+        return self
+
+    @pydantic.model_validator(mode="after")
+    def adapt_defaults_to_optimizer(
+        self,
+    ) -> "TruncatedExponentialFamilyDistributionConfig":
+        """Fit the unset training defaults to a non-SGD optimizer.
+
+        The Fisher schedule is SGD's. Newton runs on the full sample at unit
+        steps, and converges in tens of steps rather than thousands.
+        """
+        optimizer = self.optimizer.lower()
+        if optimizer == "sgd":
+            return self
+        update: dict = {"scheduler": None}
+        if optimizer == "newton":
+            update.update(lr=1.0, batch_size=-1, iterations=30)
+            if self.warm_start_iterations is not None:
+                update["warm_start_iterations"] = 30
+        for name, value in update.items():
+            if name not in self.model_fields_set:
+                object.__setattr__(self, name, value)
         return self
 
     @pydantic.model_validator(mode="after")

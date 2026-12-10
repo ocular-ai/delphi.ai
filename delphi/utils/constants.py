@@ -56,6 +56,7 @@ class OptimizerType(StrEnum):
     LBFGS = "lbfgs"
     ADAM = "adam"
     ADAMW = "adamw"
+    NEWTON = "newton"
 
 
 class SchedulerType(StrEnum):

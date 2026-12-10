@@ -5,6 +5,7 @@ import math
 
 import pytest
 import torch as ch
+import torch.distributions
 
 from delphi.distributions.truncated import truncated_exponential
 
@@ -30,3 +31,28 @@ def test_a_step_leaving_the_domain_stops_halfway_to_its_edge():
 @pytest.mark.parametrize("bad", [math.nan, math.inf])
 def test_a_non_finite_step_is_skipped(bad):
     assert ch.equal(_model()._interior_step(_START, ch.tensor([bad])), _START)
+
+
+def test_a_newton_step_keeps_the_domain():
+    ch.manual_seed(0)
+    model = truncated_exponential.TruncatedExponential(
+        lambda z: z[:, 0] > 0.0,
+        hyperparameters={"optimizer": "newton"},
+        generator=ch.Generator().manual_seed(0),
+    )
+    model.fit(torch.distributions.Exponential(1.0).sample([1000, 1]))
+    optimizer = model.required_optimizer
+    # A tiny curvature makes the step from rate 5 overshoot past rate 0.
+    optimizer.hessian = lambda flat: ch.full((1, 1), 1e-9, dtype=flat.dtype)
+    with ch.no_grad():
+        model.theta.fill_(-5.0)
+    batch = next(iter(model.train_loader_))
+
+    def closure() -> ch.Tensor:
+        optimizer.zero_grad()
+        loss = model.compute_loss(batch).sum()
+        loss.backward()
+        return loss
+
+    optimizer.step(closure)
+    assert -5.0 < float(model.theta.detach()) < 0.0

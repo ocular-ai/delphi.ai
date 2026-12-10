@@ -29,8 +29,8 @@ def _fit(
     """Fit on a standardized truncated sample and map the estimates back.
 
     Returns:
-        The estimate of each estimator, by name, and the naive fit: the
-        truncated sample's own mean and covariance.
+        The estimate of each estimator, by name, the naive fit, which is the
+        truncated sample's own mean and covariance, and the fitted model.
     """
     ch.manual_seed(0)
     S, alpha, _ = helpers.generate_truncated_distribution_dataset(  # pylint: disable=invalid-name
@@ -66,7 +66,7 @@ def _fit(
     naive = torch.distributions.MultivariateNormal(
         loc.flatten(), ch.atleast_2d(ch.cov(S.T))
     )
-    return estimate, naive
+    return estimate, naive, model
 
 
 def _recovers(  # pylint: disable=too-many-arguments
@@ -80,8 +80,8 @@ def _recovers(  # pylint: disable=too-many-arguments
     known: helpers.Known = True,
     unknown_tolerances: Optional[dict[str, float]] = None,
     set_tolerance: float = helpers.SET_TOLERANCE,
-) -> None:
-    estimate, naive = _fit(
+) -> known_truncated_multivariate_normal.KnownTruncationMultivariateNormal:
+    estimate, naive, model = _fit(
         target, phi, dataset_size, hyperparameters, pass_alpha, known, set_tolerance
     )
     helpers.assert_recovers(
@@ -95,6 +95,7 @@ def _recovers(  # pylint: disable=too-many-arguments
             else tolerances
         ),
     )
+    return model
 
 
 def _calibrated(
@@ -204,6 +205,18 @@ def test_ten_dimensions(known):
         bounds=(-10.0, 10.0),
     )
     _recovers(target, phi, known=known)
+
+
+def test_ten_dimensions_newton():
+    target = helpers.correlated_normal(10)
+    phi = _calibrated(
+        functools.partial(truncation_sets.coordinate_threshold, 0),
+        target,
+        target_alpha=(0.15, 0.25),
+        bounds=(-10.0, 10.0),
+    )
+    model = _recovers(target, phi, hyperparameters={"optimizer": "newton"})
+    helpers.assert_newton_converged(model)
 
 
 # Unknown truncation, degree 3: over seeds 0,1,2 the estimate's KL measured

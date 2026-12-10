@@ -11,6 +11,7 @@ import torch.distributions.kl
 
 from delphi.distributions.truncated import truncated_exponential_family_distributions
 import delphi.oracle
+from delphi.utils import constants
 
 # Read through .nonzero(), so a bool, int or float return all work.
 Oracle = Callable[[ch.Tensor], ch.Tensor]
@@ -418,7 +419,7 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
     unknown_tolerances: Optional[dict[str, float]] = None,
     set_tolerance: float = SET_TOLERANCE,
     unlearnable: bool = False,
-) -> None:
+) -> Any:
     """Fit a family on truncated data and assert it recovers the target.
 
     By default ``type(target)(estimate)`` is the fitted distribution and
@@ -457,6 +458,9 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
         unlearnable: The family's samples admit no polynomial basis, so the
             unknown variant asserts the fit raises instead.
 
+    Returns:
+        The fitted model, or None when the fit is asserted to raise.
+
     Raises:
         AssertionError: If any estimator, or the learned set, exceeds its
             bound.
@@ -475,7 +479,7 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
     if learns_set(known) and unlearnable:
         with pytest.raises(ValueError, match="truncation_set_degree"):
             truncated.fit(sample.S)
-        return
+        return None
     fit(truncated, sample.S)
     if learns_set(known):
         assert_learned_set(truncated, phi, target, set_tolerance)
@@ -491,6 +495,14 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
             or {"tolerances": tolerances, "max_coordinate": max_coordinate}
         ),
     )
+    return truncated
+
+
+def assert_newton_converged(model: Any) -> None:
+    """Assert a Newton fit stopped on its decrement, not its iteration cap."""
+    final = model.procedure.final
+    assert final.stop_reason == constants.StopReason.MODEL_STOP, final.stop_reason
+    assert final.iterations < final.config.iterations
 
 
 def assert_distinguishes(  # pylint: disable=too-many-arguments

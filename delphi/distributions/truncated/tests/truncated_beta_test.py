@@ -30,8 +30,8 @@ def _recovers(
     baseline_must_fail: bool = True,
     known: helpers.Known = True,
     **unknown: Any,
-) -> None:
-    helpers.assert_family_recovers(
+) -> Any:
+    return helpers.assert_family_recovers(
         model_class=truncated_beta.TruncatedBeta,
         target=torch.distributions.Beta(first, second),
         phi=phi,
@@ -159,3 +159,13 @@ def test_twenty_dimensions_sum_threshold():
         tolerances={"ema": 0.016, "avg": 0.0097},
         max_coordinate=0.0038,
     )
+
+
+def test_one_dimension_newton():
+    model = _recovers(
+        first=ch.tensor([2.0]),
+        second=ch.tensor([3.0]),
+        phi=lambda z: z[:, 0] > 0.5,
+        hyperparameters={"optimizer": "newton"},
+    )
+    helpers.assert_newton_converged(model)
