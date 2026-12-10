@@ -68,7 +68,7 @@ the rest is up to you and review. The points that come up most:
    ```bash
    just fmt
    just lint <changed files>
-   just typecheck <changed files>
+   just check <changed files>
    just test <changed test files> -m "not slow"
    ```
 

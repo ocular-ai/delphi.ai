@@ -1,6 +1,6 @@
 # Author: pstefanou12@
-# Every hook delegates to a just recipe, which in turn goes through poetry,
-# so there is no second, separately-pinned copy of the linters. Each checks
+# The hook delegates to a just recipe, which in turn goes through poetry,
+# so there is no second, separately-pinned copy of the linters. It checks
 # only the pushed Python files under delphi/; CI runs `just check` on all.
 
 default_stages: [pre-push]
@@ -8,23 +8,9 @@ default_stages: [pre-push]
 repos:
   - repo: local
     hooks:
-      - id: fmt-check
-        name: just fmt-check
-        entry: just fmt-check
-        language: system
-        types: [python]
-        files: ^delphi/
-
-      - id: lint-check
-        name: just lint-check
-        entry: just lint-check
-        language: system
-        types: [python]
-        files: ^delphi/
-
-      - id: typecheck
-        name: just typecheck
-        entry: just typecheck
+      - id: check
+        name: just check
+        entry: just check
         language: system
         types: [python]
         files: ^delphi/
