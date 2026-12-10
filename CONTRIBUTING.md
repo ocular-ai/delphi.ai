@@ -19,8 +19,8 @@ just install    # poetry install --with dev
 just hooks      # pre-push hooks that run the static checks
 ```
 
-Run everything through `just` or `poetry run`, so your environment matches
-CI's.
+Run everything through a `just` recipe (`just --list`), so your environment
+matches CI's; never call `poetry run` or a tool directly.
 
 ## Code style
 
@@ -66,10 +66,9 @@ the rest is up to you and review. The points that come up most:
 4. Check what you touched:
 
    ```bash
-   just lint
    just fmt
-   poetry run pylint --errors-only <changed files>
-   poetry run mypy <changed files>
+   just lint <changed files>
+   just typecheck <changed files>
    just test <changed test files> -m "not slow"
    ```
 

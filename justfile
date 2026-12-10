@@ -33,22 +33,24 @@ fmt:
 fmt-check *PATHS:
     poetry run ruff format --check "${@:-delphi/}"
 
-# Lint and apply safe fixes.
-lint:
-    poetry run ruff check --fix delphi/
-
-# Lint the given paths or delphi/ without modifying files. ch.Tensor(...)
-# is the legacy constructor: it ignores the data's dtype, takes no dtype
-# argument, and ch.Tensor(3) is an uninitialized length-3 tensor. Build
-# tensors with ch.tensor(...); ch.Tensor stays for annotations and
-# isinstance, which the grep skips.
-lint-check *PATHS:
-    poetry run ruff check "${@:-delphi/}"
+# Every linter runs here, so no one needs to know which tool catches what:
+# ruff covers style, bugs and imports; pylint the logical errors ruff
+# misses; the grep bans the legacy ch.Tensor(...) constructor, which
+# ignores the data's dtype, takes no dtype argument, and makes ch.Tensor(3)
+# an uninitialized length-3 tensor. Build tensors with ch.tensor(...);
+# ch.Tensor stays for annotations and isinstance, which the grep skips.
+#
+# Lint the given paths or delphi/, applying safe fixes.
+lint *PATHS:
+    poetry run ruff check --fix "${@:-delphi/}"
+    poetry run pylint --errors-only "${@:-delphi/}"
     ! grep -rnE --include='*.py' '\b(ch|torch)\.Tensor\(' "${@:-delphi/}"
 
-# Detect logical errors with pylint, in the given paths or delphi/.
-pylint *PATHS:
+# The same linters as lint, without modifying files.
+lint-check *PATHS:
+    poetry run ruff check "${@:-delphi/}"
     poetry run pylint --errors-only "${@:-delphi/}"
+    ! grep -rnE --include='*.py' '\b(ch|torch)\.Tensor\(' "${@:-delphi/}"
 
 # Type-check the given paths or delphi/ with mypy.
 typecheck *PATHS:
@@ -83,7 +85,7 @@ hooks:
     poetry run pre-commit install --hook-type pre-push
 
 # Static gate: exactly what pre-commit runs on push. Does not run the suite.
-check: fmt-check lint-check pylint typecheck
+check: fmt-check lint-check typecheck
 
 # Full gate: the static checks plus the test suite.
 ci: check test

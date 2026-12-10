@@ -826,7 +826,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the pull request flow and
 releases, and [AGENTS.md](AGENTS.md) for the coding conventions.
 
 ```bash
-just check                 # ruff format, ruff check, pylint --errors-only, mypy
+just check                 # format check, lint, type check
 just test                  # tests affected by your changes
 just test --testmon-noselect   # the full suite
 just test -m "not slow"    # skip fits over a minute, as the merge queue does

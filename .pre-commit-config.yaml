@@ -22,13 +22,6 @@ repos:
         types: [python]
         files: ^delphi/
 
-      - id: pylint
-        name: just pylint
-        entry: just pylint
-        language: system
-        types: [python]
-        files: ^delphi/
-
       - id: typecheck
         name: just typecheck
         entry: just typecheck
