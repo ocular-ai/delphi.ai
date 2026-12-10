@@ -140,7 +140,7 @@ truth.
 | `TruncatedBetaPrime` | [`truncated_beta_prime`](delphi/distributions/truncated/truncated_beta_prime.py) | |
 | `TruncatedInverseGammaUnknownConcentration` | [`truncated_inverse_gamma_unknown_concentration`](delphi/distributions/truncated/truncated_inverse_gamma_unknown_concentration.py) | |
 | `TruncatedInverseWishart` | [`truncated_inverse_wishart`](delphi/distributions/truncated/truncated_inverse_wishart.py) | |
-| `TruncatedExponentialSeries` | [`truncated_exponential_series`](delphi/distributions/truncated/truncated_exponential_series.py) | |
+| `TruncatedPDF` | [`truncated_pdf`](delphi/distributions/truncated/truncated_pdf.py) | |
 
 `TruncatedMultivariateNormal` covers every case of the normal: pass `phi`
 when the set can be queried, leave it out when it cannot (see
