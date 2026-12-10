@@ -8,6 +8,7 @@ import torch as ch
 import torch.distributions
 
 from delphi.distributions.truncated import truncated_exponential
+from delphi.distributions.truncated.tests import helpers
 
 # The exponential's natural parameter is -rate, so its domain is theta < 0.
 _START = ch.tensor([-1.0])
@@ -56,3 +57,16 @@ def test_a_newton_step_keeps_the_domain():
 
     optimizer.step(closure)
     assert -5.0 < float(model.theta.detach()) < 0.0
+
+
+def test_newton_stops_on_the_boundary_of_a_binding_projection():
+    ch.manual_seed(0)
+    sample = torch.distributions.Exponential(1.0).sample([20000, 1])
+    model = truncated_exponential.TruncatedExponential(
+        lambda z: z[:, 0] > 1.0,
+        hyperparameters={"optimizer": "newton", "min_radius": 0.01, "max_phases": 1},
+        generator=ch.Generator().manual_seed(0),
+    )
+    model.fit(sample[sample[:, 0] > 1.0][:5000])
+    assert model.procedure.final.metrics["projections"] > 0
+    helpers.assert_newton_converged(model)

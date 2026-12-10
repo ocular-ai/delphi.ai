@@ -103,3 +103,25 @@ def test_state_records_the_decrement():
     state = optimizer.state[x]
     assert state["decrement"] == pytest.approx(_decrement(start))
     assert state["step"] == optimizer.steps == 1
+
+
+def test_decrement_of_the_step_taken_is_the_decrement():
+    start = ch.tensor([5.0, -5.0], dtype=ch.float64)
+    x, optimizer, closure = _quadratic(start)
+    optimizer.step(closure)
+    taken = optimizer.decrement_of((start - x).detach())
+    assert taken == pytest.approx(optimizer.decrement)
+
+
+def test_decrement_of_a_shortened_step_shrinks():
+    start = ch.tensor([5.0, -5.0], dtype=ch.float64)
+    x, optimizer, closure = _quadratic(start)
+    optimizer.step(closure)
+    half = optimizer.decrement_of((start - x).detach() / 2)
+    assert half == pytest.approx(optimizer.decrement / 2)
+
+
+def test_decrement_of_needs_a_step():
+    _, optimizer, _ = _quadratic(ch.zeros(2, dtype=ch.float64))
+    with pytest.raises(RuntimeError, match="no step"):
+        optimizer.decrement_of(ch.zeros(2))

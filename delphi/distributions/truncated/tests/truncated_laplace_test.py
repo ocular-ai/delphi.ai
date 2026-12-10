@@ -101,7 +101,7 @@ def test_ten_dimensions_identity(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_one_dimension_small_mass(known):
     loc, scale = ch.tensor([0.0]), ch.tensor([1.0])
     calibrated = truncation_sets.calibrate(
@@ -168,6 +168,7 @@ def test_twenty_dimensions_norm_threshold():
         bounds=(0.0, 200.0),
     )
     _recovers(
+        known=helpers.PSGD,
         loc=loc,
         scale=scale,
         phi=calibrated.phi,

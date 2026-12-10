@@ -118,7 +118,7 @@ def test_three_categories_small_mass(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN_CI
+@helpers.known_and_unknown(ci=True, newton=False)
 def test_ten_categories_norm_threshold(known):
     concentration = ch.linspace(1.0, 5.0, 10)
     calibrated = truncation_sets.calibrate(

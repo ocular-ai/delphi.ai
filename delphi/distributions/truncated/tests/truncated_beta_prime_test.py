@@ -66,7 +66,7 @@ def test_one_dimension(known):
 # Unknown truncation needs degree 6 here; over seeds 0,1,2 it meets the shared
 # bounds.
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_two_dimensions(known):
     concentration1, concentration0 = ch.tensor([3.0, 2.0]), ch.tensor([4.0, 6.0])
     calibrated = truncation_sets.calibrate(
@@ -118,7 +118,7 @@ def test_one_dimension_identity(known):
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_identity(known):
     _recovers(
         concentration1=ch.linspace(1.5, 5.0, 10),
@@ -132,7 +132,7 @@ def test_ten_dimensions_identity(known):
 
 # Unknown truncation, degree 6: over seeds 0,1,2 the estimate's KL measured
 # 0.011 to 0.237 (ema), 0.010 to 0.237 (avg).
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_one_dimension_small_mass(known):
     concentration1, concentration0 = ch.tensor([3.0]), ch.tensor([4.0])
     calibrated = truncation_sets.calibrate(
@@ -156,7 +156,8 @@ def test_one_dimension_small_mass(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the estimate's KL reaches 0.43 against the naive fit's 0.88",
-    )
+    ),
+    newton=False,
 )
 def test_ten_dimensions_sum_threshold(known):
     concentration1 = ch.linspace(1.5, 5.0, 10)
@@ -207,7 +208,8 @@ def test_indistinguishable_pair(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the estimate's KL 3.3 to 3.5 exceeds the naive fit's 2.8 (seeds 0-1)",
-    )
+    ),
+    newton=False,
 )
 def test_twenty_dimensions_small_mass(known):
     concentration1 = ch.linspace(1.5, 5.0, 20)

@@ -40,7 +40,7 @@ def _recovers(
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(psgd_ci=True)
 def test_one_dimension(known):
     _recovers(
         rate=ch.tensor([1.0]),

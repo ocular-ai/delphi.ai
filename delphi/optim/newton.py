@@ -22,7 +22,8 @@ class Newton(torch.optim.Optimizer):
     ``damping_threshold`` the step is shrunk by ``1 / (1 + lambda)``,
     Nesterov's damped Newton, which converges from a start where full steps
     overshoot; below it the step is full, scaled by ``lr``. Each step records
-    ``decrement`` and ``step`` in the state of the group's first parameter.
+    ``decrement``, ``step``, and the ``hessian`` and ``scale`` it stepped by in
+    the state of the group's first parameter.
 
     Attributes:
         hessian: Maps the flattened parameters to their (k, k) Hessian.
@@ -116,6 +117,7 @@ class Newton(torch.optim.Optimizer):
         state = self._state
         state["decrement"] = decrement
         state["step"] = state.get("step", 0) + 1
+        state["hessian"], state["scale"] = hess, scale
         return loss
 
     @property
@@ -127,6 +129,27 @@ class Newton(torch.optim.Optimizer):
     def decrement(self) -> Optional[float]:
         """The last step's Newton decrement, or None before the first."""
         return self._state.get("decrement")
+
+    def decrement_of(self, change: ch.Tensor) -> float:
+        """Return the decrement of the last step, had it moved by change.
+
+        A caller that moves the parameters after the step, as a projection
+        does, measures the step it kept: ``sqrt(c^T H c) / scale``, which is
+        ``decrement`` for the step as taken.
+
+        Args:
+            change: The parameters before the step less those after it,
+                flattened in group order.
+
+        Raises:
+            RuntimeError: Before the first step.
+        """
+        state = self._state
+        if "hessian" not in state:
+            raise RuntimeError("Newton has taken no step yet.")
+        change = change.reshape(-1).to(state["hessian"].dtype)
+        quadratic = (change @ state["hessian"] @ change).clamp_min(0.0)
+        return float(quadratic.sqrt()) / state["scale"]
 
     @property
     def steps(self) -> int:
