@@ -29,26 +29,24 @@ sync:
 fmt:
     poetry run ruff format delphi/
 
-# Check formatting without modifying files, of the given paths or delphi/.
-fmt-check *PATHS:
-    poetry run ruff format --check "${@:-delphi/}"
+# Every linter runs in lint and check, so no one needs to know which tool
+# catches what: ruff covers style, bugs and imports; pylint the logical
+# errors ruff misses; the grep bans the legacy ch.Tensor(...) constructor,
+# which ignores the data's dtype, takes no dtype argument, and makes
+# ch.Tensor(3) an uninitialized length-3 tensor. Build tensors with
+# ch.tensor(...); ch.Tensor stays for annotations and isinstance, which the
+# grep skips.
+#
+# Lint the given paths or delphi/, applying safe fixes.
+lint *PATHS:
+    poetry run ruff check --fix "${@:-delphi/}"
+    just _lint-rules "$@"
 
-# Lint and apply safe fixes.
-lint:
-    poetry run ruff check --fix delphi/
-
-# Lint the given paths or delphi/ without modifying files. ch.Tensor(...)
-# is the legacy constructor: it ignores the data's dtype, takes no dtype
-# argument, and ch.Tensor(3) is an uninitialized length-3 tensor. Build
-# tensors with ch.tensor(...); ch.Tensor stays for annotations and
-# isinstance, which the grep skips.
-lint-check *PATHS:
-    poetry run ruff check "${@:-delphi/}"
-    ! grep -rnE --include='*.py' '\b(ch|torch)\.Tensor\(' "${@:-delphi/}"
-
-# Detect logical errors with pylint, in the given paths or delphi/.
-pylint *PATHS:
+# The linters lint and check share beyond ruff.
+[private]
+_lint-rules *PATHS:
     poetry run pylint --errors-only "${@:-delphi/}"
+    ! grep -rnE --include='*.py' '\b(ch|torch)\.Tensor\(' "${@:-delphi/}"
 
 # Type-check the given paths or delphi/ with mypy.
 typecheck *PATHS:
@@ -82,8 +80,14 @@ cov *ARGS:
 hooks:
     poetry run pre-commit install --hook-type pre-push
 
-# Static gate: exactly what pre-commit runs on push. Does not run the suite.
-check: fmt-check lint-check pylint typecheck
+# The static gate: exactly what pre-commit runs on push, and CI on delphi/.
+#
+# Check formatting, every linter and types on the given paths or delphi/, without modifying files.
+check *PATHS:
+    poetry run ruff format --check "${@:-delphi/}"
+    poetry run ruff check "${@:-delphi/}"
+    just _lint-rules "$@"
+    just typecheck "$@"
 
 # Full gate: the static checks plus the test suite.
 ci: check test

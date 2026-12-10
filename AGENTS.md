@@ -8,8 +8,8 @@ This file defines coding conventions for delphi.ai. All code must follow the
 
 ## Development
 
-- Install dependencies with `just install`; run tools through `just` or
-  `poetry run`.
+- Install dependencies with `just install`, and run every tool through a
+  `just` recipe (`just --list`), never `poetry run` or the tool itself.
 - Read nearby code, configs, and tests before editing. Follow existing model
   interfaces and hooks; keep training orchestration in the trainer.
 - Keep changes focused. Add or update tests when behavior changes.
@@ -22,9 +22,9 @@ This file defines coding conventions for delphi.ai. All code must follow the
 The pre-push hooks check the pushed files; CI runs every check and the whole
 suite. Locally, check only what the change touches:
 
-- Run `just lint` and `just fmt`, and review any unrelated changes they
-  produce. Do not run `just check`: its pylint and mypy cover the whole
-  package. Run them on the changed files instead.
+- Run `just fmt`, then `just lint` and `just check` on the changed files,
+  and review any unrelated changes they produce. `just check` with no
+  paths covers the whole package; leave that to CI.
 - Run the tests of the changed modules, skipping the slow fits unless the
   change is to one. Testmon then reruns only tests whose code changed.
 - Run the full suite (`just test` with no paths) only when the change
@@ -34,10 +34,9 @@ suite. Locally, check only what the change touches:
   `just test --testmon-noselect` to force all tests locally.
 
 ```bash
-just lint
 just fmt
-poetry run pylint --errors-only <changed files>
-poetry run mypy <changed files>
+just lint <changed files>
+just check <changed files>
 just test <changed test files> -m "not slow"
 ```
 
