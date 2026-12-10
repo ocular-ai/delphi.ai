@@ -4,6 +4,7 @@
 from collections.abc import Callable, Iterable
 import copy
 import dataclasses
+import functools
 import logging
 import os
 from time import time
@@ -18,7 +19,10 @@ from tqdm import tqdm
 from delphi.configs import base
 import delphi.delphi
 from delphi.sampling import rng
-from delphi.utils import constants, helpers
+from delphi.utils import constants, datasets, helpers
+
+# The stage name of a model's polish, which the trainer runs last.
+POLISH = "polish"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -92,17 +96,18 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
 
 @dataclasses.dataclass(frozen=True)
 class ProcedureResult:
-    """The record of a whole procedure: an optional warm start, then phases."""
+    """The record of a procedure: an optional warm start, phases, a polish."""
 
     warm_start: Optional[RunResult]
     phases: tuple[RunResult, ...]
     stop_reason: Optional[str]
     seconds: float
+    polish: Optional[RunResult] = None
 
     @property
     def final(self) -> RunResult:
-        """Return the last phase, which the estimates come from."""
-        return self.phases[-1]
+        """Return the run the estimates come from: the polish, else the last phase."""
+        return self.polish or self.phases[-1]
 
     @property
     def iterations(self) -> int:
@@ -280,11 +285,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             phases, reason = self._train_phases(
                 train_loader, val_loader, store, checkpoint
             )
+            polish = self._polish(phases[-1], train_loader, store)
         self.procedure = ProcedureResult(
             warm_start=warm_start,
             phases=phases,
             stop_reason=reason,
             seconds=time() - started,
+            polish=polish,
         )
         self.logger.info(f"stopped after {len(phases)} phase(s): {reason}")
         self.model.post_training_hook()
@@ -306,6 +313,35 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             criterion=self.model.warm_start_criterion,
             warm_start=True,
         )
+
+    def _polish(
+        self,
+        last: RunResult,
+        train_loader: Optional[torch.utils.data.DataLoader],
+        store: Optional[Store],
+    ) -> Optional[RunResult]:
+        """Run the model's polish stage on the full sample, if it has one.
+
+        Raises:
+            ValueError: If the model polishes without a training loader.
+        """
+        config = self.model.polish_config()
+        if config is None:
+            return None
+        if train_loader is None:
+            raise ValueError("the polish stage needs a training loader.")
+        dataset = train_loader.dataset
+        full_batch = datasets.batch_loader(
+            dataset,
+            len(dataset),  # type: ignore[arg-type]
+            shuffle=False,
+        )
+        stage = Stage(
+            name=POLISH,
+            config=config,
+            pre_hook=functools.partial(self.model.pre_polish_hook, last),
+        )
+        return self._run_stage(stage, full_batch, None, store)
 
     def _train_phases(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,

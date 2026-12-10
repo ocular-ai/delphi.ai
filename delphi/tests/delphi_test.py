@@ -18,17 +18,23 @@ from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
 
-class Model(DelphiModel[regression.TruncatedRegressionConfig]):
+class SGDTruncatedRegressionConfig(regression.TruncatedRegressionConfig):
+    """The regression config under SGD, whose schedules these tests vary."""
+
+    optimizer: str = "sgd"
+
+
+class Model(DelphiModel[SGDTruncatedRegressionConfig]):
     """Minimal concrete model with a parameter to optimize."""
 
-    defaults = regression.TruncatedRegressionConfig
+    defaults = SGDTruncatedRegressionConfig
 
     def __init__(self, hyperparameters: base.Hyperparameters):
         super().__init__(hyperparameters=hyperparameters)
         self.linear = torch.nn.Linear(2, 1)
 
 
-class SiblingModel(DelphiModel[regression.TruncatedRegressionConfig]):
+class SiblingModel(DelphiModel[SGDTruncatedRegressionConfig]):
     """A sibling of Model, deriving from DelphiModel independently.
 
     Separate from Model rather than a child of it, because inheriting a
@@ -36,7 +42,7 @@ class SiblingModel(DelphiModel[regression.TruncatedRegressionConfig]):
     seeing another's.
     """
 
-    defaults = regression.TruncatedRegressionConfig
+    defaults = SGDTruncatedRegressionConfig
 
     def __init__(self, hyperparameters: base.Hyperparameters):
         super().__init__(hyperparameters=hyperparameters)

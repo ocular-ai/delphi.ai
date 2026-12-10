@@ -28,7 +28,9 @@ import torch as ch
 import torch.autograd.functional
 import torch.nn.functional
 
+from delphi.base import errors
 from delphi.configs.stats.truncated import regression as regression_configs
+from delphi.optim import newton
 import delphi.oracle
 from delphi.stats.truncated import truncated_linear_regression
 from delphi.stats.truncated.tests import regression
@@ -38,16 +40,31 @@ INF = math.inf
 # The (low, high) intervals whose union is a truncation set.
 Bounds = Sequence[tuple[float, float]]
 
-_VARIANTS = pytest.mark.parametrize(
-    "variance_known", [True, False], ids=["known_variance", "unknown_variance"]
-)
+# The known variance's PSGD steps then polish, as the papers' fit does.
+_PSGD_POLISH_STEPS = 30
 
-# Learning the variance takes these cases past ten seconds.
-_VARIANTS_UNKNOWN_LONG = pytest.mark.parametrize(
-    "variance_known",
-    [True, pytest.param(False, marks=pytest.mark.long)],
-    ids=["known_variance", "unknown_variance"],
-)
+
+def _variants(*, psgd_ci: bool = False) -> pytest.MarkDecorator:
+    """Return a parametrize over the variance and the optimizer.
+
+    Each case runs by Newton, the default, and again by PSGD, which is
+    marked slow unless ``psgd_ci``; then only its learned variance, past
+    ten seconds, is marked long.
+    """
+    params = []
+    for variance_known in (True, False):
+        name = "known_variance" if variance_known else "unknown_variance"
+        params.append(pytest.param(variance_known, "newton", id=name))
+        marks = [pytest.mark.long] if not variance_known else []
+        if not psgd_ci:
+            marks = [pytest.mark.slow]
+        params.append(
+            pytest.param(variance_known, "sgd", marks=marks, id=f"{name}_psgd")
+        )
+    return pytest.mark.parametrize("variance_known, optimizer", params)
+
+
+_VARIANTS = _variants()
 
 
 def _fit(  # pylint: disable=too-many-arguments
@@ -56,6 +73,7 @@ def _fit(  # pylint: disable=too-many-arguments
     known: float,
     unknown: tuple[float, float],
     *,
+    optimizer: str,
     alpha_known: bool = True,
     ols_margin: Optional[float] = 0.5,
     fit_intercept: bool = True,
@@ -67,15 +85,20 @@ def _fit(  # pylint: disable=too-many-arguments
         variance_known: Whether the model is given the noise variance.
         known: The weight's tolerance when the variance is given.
         unknown: The weight's and the variance's tolerances when it is not.
+        optimizer: ``newton``, or ``sgd`` for PSGD.
         alpha_known: Whether the model is given the survival mass.
         ols_margin: As ``regression.assert_recovers``.
         fit_intercept: Whether to fit an intercept.
     """
+    hyperparameters: dict = {"optimizer": optimizer}
+    if optimizer == "sgd" and variance_known:
+        hyperparameters["newton_steps"] = _PSGD_POLISH_STEPS
     model = truncated_linear_regression.TruncatedLinearRegression(
         simulation.phi,
         simulation.alpha if alpha_known else None,
         noise_var=simulation.noise_var if variance_known else None,
         fit_intercept=fit_intercept,
+        hyperparameters=hyperparameters,
         generator=ch.Generator().manual_seed(0),
     )
     tolerance, variance_tolerance = (known, None) if variance_known else unknown
@@ -200,9 +223,8 @@ def _simulate(case: str, seed: int = 0) -> regression.Simulation:
     return _CASES[case](seed)
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_1d_no_truncation(variance_known):
+def test_1d_no_truncation(variance_known, optimizer):
     _fit(
         _simulate("1d_no_truncation"),
         variance_known,
@@ -210,72 +232,128 @@ def test_1d_no_truncation(variance_known):
         (0.04, 0.02),
         alpha_known=False,
         ols_margin=None,
+        optimizer=optimizer,
     )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_left_truncation(variance_known):
-    _fit(_simulate("1d_left_truncation"), variance_known, 0.18, (0.31, 0.10))
+@_variants(psgd_ci=True)
+def test_1d_left_truncation(variance_known, optimizer):
+    _fit(
+        _simulate("1d_left_truncation"),
+        variance_known,
+        0.18,
+        (0.31, 0.10),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_1d_left_truncation_no_intercept(variance_known):
+def test_1d_left_truncation_no_intercept(variance_known, optimizer):
     simulation = _simulate("1d_left_truncation_no_intercept")
-    _fit(simulation, variance_known, 0.005, (0.02, 0.14), fit_intercept=False)
+    _fit(
+        simulation,
+        variance_known,
+        0.005,
+        (0.02, 0.14),
+        fit_intercept=False,
+        optimizer=optimizer,
+    )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_right_truncation(variance_known):
-    _fit(_simulate("1d_right_truncation"), variance_known, 0.06, (0.05, 0.11))
-
-
-@pytest.mark.long
 @_VARIANTS
-def test_1d_interval(variance_known):
-    _fit(_simulate("1d_interval"), variance_known, 0.35, (0.54, 0.10))
+def test_1d_right_truncation(variance_known, optimizer):
+    _fit(
+        _simulate("1d_right_truncation"),
+        variance_known,
+        0.06,
+        (0.05, 0.11),
+        optimizer=optimizer,
+    )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_union_of_intervals(variance_known):
-    _fit(_simulate("1d_union_of_intervals"), variance_known, 0.02, (0.02, 0.05))
-
-
-@pytest.mark.long
 @_VARIANTS
-def test_1d_small_mass(variance_known):
+def test_1d_interval(variance_known, optimizer):
+    _fit(
+        _simulate("1d_interval"),
+        variance_known,
+        0.35,
+        (0.54, 0.10),
+        optimizer=optimizer,
+    )
+
+
+@_variants(psgd_ci=True)
+def test_1d_union_of_intervals(variance_known, optimizer):
+    _fit(
+        _simulate("1d_union_of_intervals"),
+        variance_known,
+        0.02,
+        (0.02, 0.05),
+        optimizer=optimizer,
+    )
+
+
+@_VARIANTS
+def test_1d_small_mass(variance_known, optimizer):
     # The sampled loss picking best_ cannot resolve this flat valley (Hessian
     # condition number 2,300): best_ lands at 0.39 and variance error 0.08,
     # the others at 0.16 and 0.03.
-    _fit(_simulate("1d_small_mass"), variance_known, 0.15, (0.45, 0.09))
+    _fit(
+        _simulate("1d_small_mass"),
+        variance_known,
+        0.15,
+        (0.45, 0.09),
+        optimizer=optimizer,
+    )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_2d_union_of_intervals(variance_known):
-    _fit(_simulate("2d_union_of_intervals"), variance_known, 0.09, (0.08, 0.03))
-
-
-@_VARIANTS_UNKNOWN_LONG
-def test_2d_two_sided_tails(variance_known):
-    _fit(_simulate("2d_two_sided_tails"), variance_known, 0.08, (0.07, 0.05))
-
-
-@pytest.mark.long
 @_VARIANTS
-def test_10d_left_truncation(variance_known):
+def test_2d_union_of_intervals(variance_known, optimizer):
+    _fit(
+        _simulate("2d_union_of_intervals"),
+        variance_known,
+        0.09,
+        (0.08, 0.03),
+        optimizer=optimizer,
+    )
+
+
+@_VARIANTS
+def test_2d_two_sided_tails(variance_known, optimizer):
+    _fit(
+        _simulate("2d_two_sided_tails"),
+        variance_known,
+        0.08,
+        (0.07, 0.05),
+        optimizer=optimizer,
+    )
+
+
+@_VARIANTS
+def test_10d_left_truncation(variance_known, optimizer):
     # Daskalakis et al. (2020), Section 6: w = 1, kept only where y > 4.
-    _fit(_simulate("10d_left_truncation"), variance_known, 0.16, (0.12, 0.04))
+    _fit(
+        _simulate("10d_left_truncation"),
+        variance_known,
+        0.16,
+        (0.12, 0.04),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_union_of_intervals(variance_known):
-    _fit(_simulate("10d_union_of_intervals"), variance_known, 0.11, (0.11, 0.01))
+def test_10d_union_of_intervals(variance_known, optimizer):
+    _fit(
+        _simulate("10d_union_of_intervals"),
+        variance_known,
+        0.11,
+        (0.11, 0.01),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_no_truncation(variance_known):
+def test_10d_no_truncation(variance_known, optimizer):
     _fit(
         _simulate("10d_no_truncation"),
         variance_known,
@@ -283,84 +361,108 @@ def test_10d_no_truncation(variance_known):
         (0.09, 0.02),
         alpha_known=False,
         ols_margin=None,
+        optimizer=optimizer,
     )
 
 
-@pytest.mark.slow
 @_VARIANTS
-def test_100d_union_of_intervals(variance_known):
-    _fit(_simulate("100d_union_of_intervals"), variance_known, 0.15, (0.15, 0.01))
+def test_100d_union_of_intervals(variance_known, optimizer):
+    _fit(
+        _simulate("100d_union_of_intervals"),
+        variance_known,
+        0.15,
+        (0.15, 0.01),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_randomized_truncation(variance_known):
+def test_10d_randomized_truncation(variance_known, optimizer):
     simulation = _simulate("10d_randomized_truncation")
-    _fit(simulation, variance_known, 0.13, (0.15, 0.02))
+    _fit(simulation, variance_known, 0.13, (0.15, 0.02), optimizer=optimizer)
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_alpha_unknown(variance_known):
+def test_10d_alpha_unknown(variance_known, optimizer):
     simulation = _simulate("10d_left_truncation")
-    _fit(simulation, variance_known, 0.16, (0.12, 0.04), alpha_known=False)
+    _fit(
+        simulation,
+        variance_known,
+        0.16,
+        (0.12, 0.04),
+        alpha_known=False,
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_ill_conditioned_covariates(variance_known):
+def test_10d_ill_conditioned_covariates(variance_known, optimizer):
     simulation = _simulate("10d_ill_conditioned_covariates")
     # The least-variance direction, 1e-3, sets the MLE's error: 0.93.
-    _fit(simulation, variance_known, 1.3, (1.3, 0.09), ols_margin=0.8)
+    _fit(
+        simulation,
+        variance_known,
+        1.3,
+        (1.3, 0.09),
+        ols_margin=0.8,
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_rescaled_covariates(variance_known):
-    _fit(_simulate("10d_rescaled_covariates"), variance_known, 0.12, (0.05, 0.04))
+def test_10d_rescaled_covariates(variance_known, optimizer):
+    _fit(
+        _simulate("10d_rescaled_covariates"),
+        variance_known,
+        0.12,
+        (0.05, 0.04),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
 @_VARIANTS
 @pytest.mark.parametrize(
     "seed, unknown", [(1, (0.15, 0.02)), (2, (0.12, 0.02)), (3, (0.29, 0.13))]
 )
-def test_10d_seeds(variance_known, seed, unknown):
-    _fit(_simulate("10d_left_truncation", seed), variance_known, 0.13, unknown)
+def test_10d_seeds(variance_known, optimizer, seed, unknown):
+    _fit(
+        _simulate("10d_left_truncation", seed),
+        variance_known,
+        0.13,
+        unknown,
+        optimizer=optimizer,
+    )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_left_truncation_noise_var_5(variance_known):
+@_VARIANTS
+def test_1d_left_truncation_noise_var_5(variance_known, optimizer):
     simulation = _simulate("1d_left_truncation_noise_var_5")
-    _fit(simulation, variance_known, 0.07, (0.91, 1.49))
+    _fit(simulation, variance_known, 0.07, (0.91, 1.49), optimizer=optimizer)
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_left_truncation_noise_var_10(variance_known):
+@_VARIANTS
+def test_1d_left_truncation_noise_var_10(variance_known, optimizer):
     simulation = _simulate("1d_left_truncation_noise_var_10")
-    _fit(simulation, variance_known, 0.33, (0.37, 1.47))
+    _fit(simulation, variance_known, 0.33, (0.37, 1.47), optimizer=optimizer)
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_left_truncation_noise_var_5(variance_known):
+def test_10d_left_truncation_noise_var_5(variance_known, optimizer):
     simulation = _simulate("10d_left_truncation_noise_var_5")
-    _fit(simulation, variance_known, 0.26, (0.26, 0.12))
+    _fit(simulation, variance_known, 0.26, (0.26, 0.12), optimizer=optimizer)
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_left_truncation_noise_var_10(variance_known):
+def test_10d_left_truncation_noise_var_10(variance_known, optimizer):
     simulation = _simulate("10d_left_truncation_noise_var_10")
     # The EMA, which the Newton steps do not refine, trails at 0.71.
-    _fit(simulation, variance_known, 0.47, (0.55, 0.8))
+    _fit(simulation, variance_known, 0.47, (0.55, 0.8), optimizer=optimizer)
 
 
-@pytest.mark.long
 @_VARIANTS
-def test_10d_union_of_intervals_noise_var_10(variance_known):
+def test_10d_union_of_intervals_noise_var_10(variance_known, optimizer):
     simulation = _simulate("10d_union_of_intervals_noise_var_10")
-    _fit(simulation, variance_known, 0.40, (0.39, 0.22))
+    _fit(simulation, variance_known, 0.40, (0.39, 0.22), optimizer=optimizer)
 
 
 _TRANSITION_2D = ch.tensor([[0.7, 0.2], [-0.1, 0.8]])
@@ -674,13 +776,123 @@ def _seeded_fit(seed: int, simulation: regression.Simulation) -> ch.Tensor:
 
 def test_a_generator_repeats_the_fit_and_leaves_the_global_rng():
     simulation = regression.simulate(
-        [1.0], 0.5, regression.intervals((0.0, INF)), 500, seed=0
+        [1.0], 0.5, regression.opaque_intervals((0.0, INF)), 500, seed=0
     )
     state = ch.random.get_rng_state()
     first = _seeded_fit(1, simulation)
     assert ch.equal(first, _seeded_fit(1, simulation))
     assert not ch.equal(first, _seeded_fit(2, simulation))
     assert ch.equal(state, ch.random.get_rng_state())
+
+
+def _newton_model(
+    phi: Callable, variance_known: bool = True, **hyperparameters
+) -> truncated_linear_regression.TruncatedLinearRegression:
+    simulation = _simulate("1d_left_truncation")
+    return truncated_linear_regression.TruncatedLinearRegression(
+        phi,
+        simulation.alpha,
+        noise_var=simulation.noise_var if variance_known else None,
+        hyperparameters=hyperparameters,
+        generator=ch.Generator().manual_seed(0),
+    ).fit(simulation.X, simulation.y)
+
+
+@pytest.mark.parametrize("variance_known", [True, False])
+def test_exact_newton_stops_once_its_decrement_is_tiny(variance_known):
+    model = _newton_model(_simulate("1d_left_truncation").phi, variance_known)
+    phase = model.procedure.phases[-1]
+    assert model.converged_ and phase.iterations <= 8
+    assert isinstance(model.optimizer, newton.Newton)
+    decrement = model.optimizer.decrement
+    tolerance = model.hyperparameters.newton_decrement_tol * model.weight.numel() / 2000
+    assert decrement is not None and decrement**2 < tolerance**2
+
+
+def test_sampled_newton_stops_once_the_draws_resolve_the_decrement():
+    model = _newton_model(regression.opaque_intervals((0.0, INF)))
+    hp = model.hyperparameters
+    assert model.converged_
+    # The fit stops on the decrement, short of the cap on the draws.
+    assert model._draws < hp.newton_max_samples  # pylint: disable=protected-access
+    assert model.procedure.phases[-1].iterations <= 4
+
+
+@pytest.mark.parametrize("variance_known", [True, False])
+def test_exact_and_sampled_fits_agree_within_monte_carlo_error(variance_known):
+    exact = _newton_model(_simulate("1d_left_truncation").phi, variance_known)
+    sampled = _newton_model(regression.opaque_intervals((0.0, INF)), variance_known)
+    gap = ch.cat(
+        [
+            (exact.coef_ - sampled.coef_).flatten(),
+            exact.intercept_ - sampled.intercept_,
+        ]
+    )
+    sd = exact.covariance().diagonal().sqrt()[: gap.numel()]
+    # m = 64 kept draws per row leave about sd / 8 of Monte Carlo error.
+    assert (gap.abs() <= 0.5 * sd).all(), (gap, sd)
+
+
+class _IndefiniteRegression(truncated_linear_regression.TruncatedLinearRegression):
+    """A regression whose Hessian is negative definite under Newton."""
+
+    def _hessian(self, X, weight, sampler=None):  # pylint: disable=invalid-name
+        hessian = super()._hessian(X, weight, sampler)
+        return -hessian if self._newton else hessian
+
+
+@pytest.mark.parametrize(
+    "build, hyperparameters, reason",
+    [
+        (_IndefiniteRegression, {}, "positive definite"),
+        (
+            truncated_linear_regression.TruncatedLinearRegression,
+            {"iterations": 1},
+            "1 steps",
+        ),
+        (
+            truncated_linear_regression.TruncatedLinearRegression,
+            {"newton_decrement_tol": 1e-30},
+            "stalled",
+        ),
+    ],
+)
+def test_a_failed_newton_fit_warns_and_falls_back_to_psgd(
+    build, hyperparameters, reason
+):
+    simulation = _simulate("1d_left_truncation")
+    model = build(
+        simulation.phi,
+        simulation.alpha,
+        noise_var=1.0,
+        hyperparameters=hyperparameters,
+        generator=ch.Generator().manual_seed(0),
+    )
+    with pytest.warns(errors.EstimationWarning, match=reason):
+        model.fit(simulation.X, simulation.y)
+    assert model.hyperparameters.optimizer == "sgd"
+    assert model.final_run.config.optimizer == "sgd"
+
+
+def test_psgd_without_polish_never_takes_a_newton_step():
+    model = _newton_model(_simulate("1d_left_truncation").phi, optimizer="sgd")
+    assert model.procedure.polish is None
+    assert not isinstance(model.optimizer, newton.Newton)
+    assert all(phase.config.optimizer == "sgd" for phase in model.procedure.phases)
+
+
+def test_the_polish_takes_its_newton_steps_from_the_psgd_average():
+    model = _newton_model(
+        _simulate("1d_left_truncation").phi, optimizer="sgd", newton_steps=3
+    )
+    polish = model.procedure.polish
+    assert polish is not None and model.final_run is polish
+    assert polish.iterations == 3 and polish.config.optimizer == "newton"
+    assert isinstance(model.optimizer, newton.Newton)
+    # The polish starts from the descent's average, which its first step leaves.
+    start = model.procedure.phases[-1].avg_params
+    assert not ch.equal(polish.param_history[0], start)
+    assert "polish" in model.summary()
 
 
 def test_dependent_step_is_an_online_newton_step():
@@ -825,7 +1037,6 @@ def _design_and_responses(
     return design, simulation.y.double().flatten()
 
 
-@pytest.mark.long
 def test_unknown_variance_covariance_inverts_the_exact_information():
     simulation = _simulate("2d_union_of_intervals")
     model = truncated_linear_regression.TruncatedLinearRegression(
@@ -848,7 +1059,6 @@ def test_unknown_variance_covariance_inverts_the_exact_information():
     assert error <= 0.02, (model.covariance(), expected)
 
 
-@pytest.mark.long
 def test_known_variance_covariance_inverts_the_exact_information():
     simulation = _simulate("2d_union_of_intervals")
     model = truncated_linear_regression.TruncatedLinearRegression(
@@ -881,11 +1091,9 @@ _COVERAGE_CASES = {
 }
 _REPLICATIONS = 200
 _CHUNKS = 8
-# These move the learned variance's estimates by about a hundredth of their
-# sd, at a fifth of the default's time.
-_FAST_UNKNOWN = {"iterations": 2000, "num_samples": 100}
-# This keeps the known variance's within 0.04 sd of the exact MLE.
-_FAST_KNOWN = {"num_samples": 100}
+_VARIANCES = pytest.mark.parametrize(
+    "variance_known", [True, False], ids=["known_variance", "unknown_variance"]
+)
 
 
 def _coverage_hits(
@@ -991,12 +1199,12 @@ def _check_coverage(  # pylint: disable=too-many-arguments
 @pytest.mark.slow
 @pytest.mark.parametrize("chunk", range(_CHUNKS))
 @pytest.mark.parametrize("case", list(_COVERAGE_CASES))
-@_VARIANTS
+@_VARIANCES
 def test_intervals_cover_at_their_level(variance_known, case, chunk, tmp_path_factory):
     _check_coverage(
         _COVERAGE_CASES[case],
         variance_known,
-        _FAST_KNOWN if variance_known else _FAST_UNKNOWN,
+        {},
         f"{variance_known}-{case}",
         chunk,
         tmp_path_factory,
@@ -1007,7 +1215,7 @@ def test_intervals_cover_at_their_level(variance_known, case, chunk, tmp_path_fa
 @pytest.mark.coverage_sweep
 @pytest.mark.parametrize("chunk", range(_CHUNKS))
 @pytest.mark.parametrize("case", list(_CASES))
-@_VARIANTS
+@_VARIANCES
 def test_intervals_cover_at_their_level_on_every_case(
     variance_known, case, chunk, tmp_path_factory
 ):

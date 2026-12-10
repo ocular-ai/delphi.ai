@@ -1,19 +1,22 @@
 # Author: pstefanou12@
 """Configuration models for statistical models and their Newton steps."""
 
+import math
+
 import pydantic
 
 from delphi.configs.base import DelphiConfig
 
 
 class NewtonRefinementConfig(pydantic.BaseModel):
-    """Configuration of the Newton steps that refine a fitted estimate.
+    """Configuration of the Newton steps that polish a fitted estimate.
 
-    Setting ``newton_steps`` enables them. From the fit's averaged iterate,
-    each step is ``theta - H^-1 grad`` on the same sample, with ``H`` the
-    model's ``hessian`` at the current iterate, which moves the estimate to
-    the sample's MLE: the k-step Newton estimator, not a further fit on new
-    data. See ``StatisticalModel.refine``.
+    Setting ``newton_steps`` enables them, as the procedure's last stage.
+    From the fit's averaged iterate, each step is ``theta - H^-1 grad`` on
+    the full sample, by the newton optimizer with the model's ``hessian``,
+    which moves the estimate to the sample's MLE: the k-step Newton
+    estimator, not a further fit on new data. See
+    ``StatisticalModel.polish_config``.
 
     Attributes:
         newton_steps: Newton steps; 0 skips the stage.
@@ -31,22 +34,21 @@ class NewtonRefinementConfig(pydantic.BaseModel):
 
 
 class StatisticalModelConfig(DelphiConfig, NewtonRefinementConfig):
-    """Base config of the statistical models, which may refine their fit."""
+    """Base config of the statistical models, which may polish their fit."""
 
-    def refinement_overlay(self) -> "StatisticalModelConfig":
-        """Return this config as the refinement's: unit-rate, unscheduled SGD.
+    def polish_overlay(self) -> "StatisticalModelConfig":
+        """Return this config as the polish stage's: unit Newton steps.
 
         Returns:
-            A copy that takes ``newton_steps`` Newton steps.
+            A copy that takes ``newton_steps`` Newton steps, each damped
+            when ``newton_damped`` is set and full otherwise.
         """
         return self.model_copy(
             update={
-                "optimizer": "sgd",
+                "optimizer": "newton",
                 "lr": 1.0,
-                "sgd_momentum": 0.0,
-                "weight_decay": 0.0,
+                "newton_damping_threshold": 0.0 if self.newton_damped else math.inf,
                 "scheduler": None,
-                "constant": True,
                 "max_grad_norm": None,
                 "epochs": None,
                 "iterations": self.newton_steps,

@@ -5,27 +5,31 @@ from typing import Optional
 
 import pydantic
 
-from delphi.configs.stats.truncated.linear import TruncatedLinearModelConfig
+from delphi.configs.stats.truncated.linear import (
+    NewtonLinearModelConfig,
+    TruncatedLinearModelConfig,
+)
 
 
-class TruncatedRegressionConfig(TruncatedLinearModelConfig):
+class TruncatedRegressionConfig(NewtonLinearModelConfig):
     """Configuration for truncated linear regression with known variance.
 
-    One shuffled pass, one small batch per step, steps of 1 / (lambda i)
-    from the Fisher schedule, and every iterate averaged; Newton steps on
-    the full sample then take that average to the empirical MLE.
+    Newton's method on the full sample by default. Under
+    ``optimizer="sgd"``, Daskalakis et al.'s projected SGD: one shuffled
+    pass, one small batch per step, steps of 1 / (lambda i) from the Fisher
+    schedule, and every iterate averaged; ``newton_steps`` then polishes
+    that average to the empirical MLE.
 
     Attributes:
         weight_bound: The B of the projection set, on the weight in the
             normalized coordinates the descent runs in; None drops the ball.
-        newton_steps: Newton steps after the descent, as
-            ``delphi.configs.models.statistical.NewtonRefinementConfig``; on by
-            default here.
         information_samples: Kept draws per sample for the conditional
-            moments behind ``covariance``'s information matrix; a sample's
-            moments from m draws shrink its variances by about 1 / m.
+            moments behind ``covariance``'s information matrix, where phi
+            has no closed form; a sample's moments from m draws shrink its
+            variances by about 1 / m.
     """
 
+    optimizer: str = "newton"
     batch_size: int = 10
     epochs: Optional[int] = pydantic.Field(default=1, ge=1)
     val: float = pydantic.Field(default=0.0, ge=0.0, le=1.0)
@@ -35,30 +39,16 @@ class TruncatedRegressionConfig(TruncatedLinearModelConfig):
     )
     avg_burn_in: float = pydantic.Field(default=0.0, ge=0.0, lt=1.0)
     weight_bound: Optional[float] = pydantic.Field(default=None, gt=0.0)
-    newton_steps: int = pydantic.Field(default=30, ge=0)
     information_samples: int = pydantic.Field(default=1000, ge=2)
-
-    @pydantic.model_validator(mode="after")
-    def drop_default_schedule_off_sgd(self) -> "TruncatedRegressionConfig":
-        """Leave a non-SGD optimizer unscheduled unless a schedule is set.
-
-        The 1 / (lambda i) schedule is SGD's; L-BFGS and Adam scale their
-        own steps, and decaying them as well stalls the descent.
-        """
-        if self.optimizer.lower() != "sgd" and "scheduler" not in (
-            self.model_fields_set
-        ):
-            object.__setattr__(self, "scheduler", None)
-        return self
 
 
 class TruncatedUnknownVarianceRegressionConfig(TruncatedRegressionConfig):
     """Configuration for truncated linear regression with the variance learned.
 
-    The descent runs a fixed number of gradient steps rather than passes
-    over the data, and converges on its own: its tail average lands far
-    closer to the MLE's likelihood than the true parameters do, so the
-    sampled Newton steps would only add noise.
+    Under ``optimizer="sgd"`` the descent runs a fixed number of gradient
+    steps rather than passes over the data, and converges on its own: its
+    tail average lands far closer to the MLE's likelihood than the true
+    parameters do, so polishing it only adds noise.
 
     Attributes:
         batch_size: Larger than the known variance's: the precision's
@@ -68,7 +58,6 @@ class TruncatedUnknownVarianceRegressionConfig(TruncatedRegressionConfig):
         avg_burn_in: Half, since the descent starts at OLS, far from the
             optimum along the precision, and an average over every iterate
             keeps that transient.
-        newton_steps: Off; see above.
         newton_damped: On, for newton_steps set, since a full Newton step
             can overshoot lambda to where phi keeps almost no mass.
         variance_lr_scale: The precision's learning rate as a multiple of
@@ -79,7 +68,6 @@ class TruncatedUnknownVarianceRegressionConfig(TruncatedRegressionConfig):
     epochs: Optional[int] = pydantic.Field(default=None, ge=1)
     iterations: Optional[int] = pydantic.Field(default=5000, ge=1)
     avg_burn_in: float = pydantic.Field(default=0.5, ge=0.0, lt=1.0)
-    newton_steps: int = pydantic.Field(default=0, ge=0)
     newton_damped: bool = True
     variance_lr_scale: float = pydantic.Field(default=1.0, gt=0.0)
 
@@ -89,7 +77,7 @@ class TruncatedLinearDynamicalSystemConfig(TruncatedRegressionConfig):
 
     One pass over the pairs in temporal order, one pair per step, at a
     constant step: an iterate must not have seen a later pair, or its
-    gradient is biased.
+    gradient is biased. So the descent is SGD, never Newton.
 
     Attributes:
         c_s: Sets ``s = c_s (sqrt(log(1 / alpha)) + 1)``; the warm-up's
@@ -105,6 +93,7 @@ class TruncatedLinearDynamicalSystemConfig(TruncatedRegressionConfig):
     c_gamma: float = pydantic.Field(default=2.0, gt=0.0)
     warm_start_fraction: float = pydantic.Field(default=0.25, gt=0.0, lt=1.0)
 
+    optimizer: str = "sgd"
     batch_size: int = 1
     epochs: Optional[int] = pydantic.Field(default=1, ge=1)
     val: float = pydantic.Field(default=0.0, ge=0.0, le=1.0)
@@ -112,7 +101,6 @@ class TruncatedLinearDynamicalSystemConfig(TruncatedRegressionConfig):
     constant: bool = True
     scheduler: Optional[str] = None
     avg_burn_in: float = pydantic.Field(default=0.5, ge=0.0, lt=1.0)
-    newton_steps: int = pydantic.Field(default=0, ge=0)
 
 
 class TruncatedLassoRegressionConfig(TruncatedLinearModelConfig):

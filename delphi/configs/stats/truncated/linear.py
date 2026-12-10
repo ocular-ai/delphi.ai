@@ -12,6 +12,9 @@ import pydantic
 from delphi.configs.models.psgd import PSGDModelConfig
 from delphi.configs.stats.linear import LinearModelConfig
 
+# The cap on a Newton fit's steps; a fit that reaches it falls back to SGD.
+NEWTON_ITERATIONS = 50
+
 
 class TruncatedLinearModelConfig(LinearModelConfig, PSGDModelConfig):
     """Shared configuration for the truncated delphi.stats linear models.
@@ -52,3 +55,62 @@ class TruncatedLinearModelConfig(LinearModelConfig, PSGDModelConfig):
     scale_covariates: bool = True
     bisection_steps: int = pydantic.Field(default=40, ge=1)
     max_quadratic_entries: int = pydantic.Field(default=2**24, ge=0)
+
+
+class NewtonLinearModelConfig(TruncatedLinearModelConfig):
+    """Configuration of a truncated linear model that may fit by Newton.
+
+    Under ``optimizer="newton"`` the fit takes full-sample Newton steps from
+    the start until the decrement says it has converged, and the unset
+    training defaults become a full batch, unscheduled unit steps, at most
+    ``NEWTON_ITERATIONS`` of them, and no polish. Where phi has no closed
+    form, the moments behind each step are sampled, at
+    ``newton_initial_samples`` kept draws per sample, doubled each step up
+    to ``newton_max_samples``.
+
+    Attributes:
+        newton_initial_samples: Kept draws per sample behind the first
+            step's moments.
+        newton_max_samples: The cap on those draws.
+        newton_decrement_tol: The fit stops once the squared Newton
+            decrement falls below this times ``k / n``, for k parameters
+            and n samples, and the draws' noise in it, ``2 k / (n m)`` at m
+            draws per sample, falls below it too. With exact moments, which
+            converge quadratically, it stops below the square of that.
+        newton_ridge: None, since the fit checks its Hessian is positive
+            definite: a ridge scaled to the mean diagonal swamped the
+            intercept's curvature on covariates of scale 1e3, and Newton
+            then crept.
+    """
+
+    newton_ridge: float = pydantic.Field(
+        default=0.0, ge=0.0, serialization_alias="ridge"
+    )
+    newton_initial_samples: int = pydantic.Field(default=16, ge=1)
+    newton_max_samples: int = pydantic.Field(default=256, ge=1)
+    newton_decrement_tol: float = pydantic.Field(default=0.05, gt=0.0)
+
+    @pydantic.model_validator(mode="after")
+    def adapt_defaults_to_optimizer(self) -> "NewtonLinearModelConfig":
+        """Fit the unset training defaults to a non-SGD optimizer.
+
+        The Fisher schedule is SGD's; L-BFGS and Adam scale their own steps,
+        and decaying them as well stalls the descent. Newton runs on the
+        full sample at unit steps, and converges in a few.
+        """
+        optimizer = self.optimizer.lower()
+        if optimizer == "sgd":
+            return self
+        update: dict = {"scheduler": None}
+        if optimizer == "newton":
+            update.update(
+                lr=1.0,
+                batch_size=-1,
+                epochs=None,
+                iterations=NEWTON_ITERATIONS,
+                newton_steps=0,
+            )
+        for name, value in update.items():
+            if name not in self.model_fields_set:
+                object.__setattr__(self, name, value)
+        return self

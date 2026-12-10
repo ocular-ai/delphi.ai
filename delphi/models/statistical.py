@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Statistical models: delphi models whose estimates come from their fit.
 
-A statistical model is fit by the trainer and may then refine that fit with
+A statistical model is fit by the trainer and may then polish that fit with
 Newton steps, which neural networks, lacking a tractable Hessian, cannot.
 """
 
@@ -9,13 +9,11 @@ from collections.abc import Callable
 from typing import Generic, Optional, TypeVar
 
 import torch as ch
-import torch.utils.data
 
 from delphi.configs import base
 from delphi.configs.models import statistical
 from delphi.delphi import DelphiModel
 import delphi.trainer
-from delphi.utils import datasets
 
 _StatisticalConfigT = TypeVar(
     "_StatisticalConfigT", bound=statistical.StatisticalModelConfig
@@ -23,13 +21,10 @@ _StatisticalConfigT = TypeVar(
 
 
 class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalConfigT]):
-    """A delphi model fit by the trainer, then optionally refined.
+    """A delphi model fit by the trainer, then optionally polished.
 
     A model setting ``newton_steps`` trains one parameter tensor and supplies
     ``hessian``. Its estimates come from ``final_run``.
-
-    Attributes:
-        refinement: The refinement's record, or None if it did not run.
     """
 
     def __init__(
@@ -47,7 +42,6 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
                 ``DelphiModel``.
         """
         super().__init__(hyperparameters=hyperparameters, generator=generator)
-        self.refinement: Optional[delphi.trainer.ProcedureResult] = None
 
     def hessian(self, theta: Optional[ch.Tensor] = None) -> ch.Tensor:
         """Return the Hessian of the criterion at theta.
@@ -70,81 +64,35 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
 
     @property
     def final_run(self) -> delphi.trainer.RunResult:
-        """The run the estimates come from: the refinement's, else the fit's.
+        """The run the estimates come from: the polish's, else the last phase's.
 
         Raises:
             RuntimeError: If the model has not been fit.
         """
-        record = self.refinement or self.procedure
-        if record is None:
-            raise RuntimeError(f"{type(self).__name__} has not been fit.")
-        return record.final
-
-    def refine(
-        self,
-        train_loader: torch.utils.data.DataLoader,
-    ) -> Optional[delphi.trainer.ProcedureResult]:
-        """Take ``newton_steps`` Newton steps on the full sample.
-
-        Starts from the fit's averaged iterate. Each step moves by
-        ``H^-1 grad``, with ``H`` the Hessian at the current iterate, damped
-        when ``newton_damped`` is set; the model's own hooks, such as a
-        projection, still apply.
-
-        Args:
-            train_loader: The fit's training loader, whose dataset the steps
-                take in one batch; its ``__getitem__`` must accept a list.
-
-        Returns:
-            The refinement's record, or None when ``newton_steps`` is 0.
-
-        Raises:
-            RuntimeError: If the model has not been fit.
-            ValueError: If the model trains more than one parameter tensor.
-        """
-        self.refinement = None
-        main = self.hyperparameters
-        if main.newton_steps == 0:
-            return None
         if self.procedure is None:
             raise RuntimeError(f"{type(self).__name__} has not been fit.")
+        return self.procedure.final
+
+    def polish_config(self) -> Optional[statistical.StatisticalModelConfig]:
+        """Return the polish's config when ``newton_steps`` is set, else None.
+
+        Raises:
+            ValueError: If the model trains more than one parameter tensor.
+        """
+        if self.hyperparameters.newton_steps == 0:
+            return None
         params = [p for p in self.parameters() if p.requires_grad]
         if len(params) != 1:
             raise ValueError(
-                f"the refinement steps one parameter tensor; {self} trains "
-                f"{len(params)}."
+                f"the polish steps one parameter tensor; {self} trains {len(params)}."
             )
-        (param,) = params
-        start = self.procedure.final.avg_params
-        if start is not None:
-            with ch.no_grad():
-                param.copy_(start.reshape(param.shape))
-        dataset = train_loader.dataset
-        full_batch = datasets.batch_loader(
-            dataset,
-            len(dataset),  # type: ignore[arg-type]
-            shuffle=False,
-        )
-        # A tensor hook runs after backward, inside optimizer.step's closure.
-        hook = param.register_hook(self._newton_direction(param))
-        try:
-            self.refinement = delphi.trainer.Trainer(
-                self, main.refinement_overlay()
-            ).train_model(full_batch, None)
-        finally:
-            hook.remove()
-            self.hyperparameters = main
-        return self.refinement
+        return self.hyperparameters.polish_overlay()
 
-    def _newton_direction(self, param: ch.Tensor) -> Callable[[ch.Tensor], ch.Tensor]:
-        """Return a gradient hook mapping grad to H^-1 grad at param."""
-
-        def direction(grad: ch.Tensor) -> ch.Tensor:
-            hess = self.hessian(param.detach())
-            flat = grad.reshape(-1, 1).to(hess.dtype)
-            step = ch.linalg.solve(hess, flat)  # pylint: disable=not-callable
-            if self.hyperparameters.newton_damped:
-                step = step / (1.0 + float((flat * step).sum().clamp_min(0.0).sqrt()))
-            return step.reshape(grad.shape).to(grad.dtype)
-
-        return direction
+    def pre_polish_hook(self, result: delphi.trainer.RunResult) -> None:
+        """Start the polish from the last phase's averaged iterate."""
+        start = result.avg_params
+        if start is None:
+            return
+        (param,) = [p for p in self.parameters() if p.requires_grad]
+        with ch.no_grad():
+            param.copy_(start.reshape(param.shape))

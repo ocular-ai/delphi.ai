@@ -158,8 +158,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     @property
     def converged_(self) -> bool:
-        """Whether the last fit stopped on a criterion rather than its budget."""
-        return self.procedure is not None and self.procedure.final.stop_reason in (
+        """Whether the last fit's phases stopped on a criterion, not their budget."""
+        return self.procedure is not None and self.procedure.phases[-1].stop_reason in (
             constants.StopReason.GRAD_TOL,
             constants.StopReason.LOSS_TOL,
             constants.StopReason.MODEL_STOP,
@@ -682,6 +682,21 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             Tuple of (stop, reason), as ``should_stop``.
         """
         return True, "single phase"
+
+    def polish_config(self) -> Optional[base.TrainerConfig]:
+        """Return the config of a last stage that polishes the fit, or None.
+
+        The trainer runs it after the phases, on the full sample in one
+        batch, as the procedure's ``polish``. None, the default, skips it.
+        """
+        return None
+
+    def pre_polish_hook(self, result: "delphi.trainer.RunResult") -> None:  # pylint: disable=unused-argument
+        """Hook called before the polish stage, with the last phase's record.
+
+        Args:
+            result: The last phase.
+        """
 
     def run_metrics(self) -> dict:
         """Return algorithm-specific facts about the run that just finished.

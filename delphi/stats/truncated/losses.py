@@ -2,7 +2,7 @@
 """Autograd loss functions for truncated regression and classification models."""
 
 from collections.abc import Callable
-from typing import Any, Optional, Union, cast
+from typing import Any, Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -54,9 +54,8 @@ class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-me
         residual = (targ - pred).pow(2)
         var_grad = None
         if learned:
-            spread = cast(ch.Tensor, moments.second_moment).to(pred.dtype) - (
-                2.0 * pred * mean - pred.pow(2)
-            )
+            # E[(z - h)^2 | S], as Var[z | S] plus the squared offset.
+            spread = moments.variance().to(pred.dtype) + (mean - pred).pow(2)
             var_grad = (spread - residual) / (2.0 * noise_var.pow(2))
         ctx.save_for_backward((mean - targ) / noise_var, var_grad, noise_var)
         log_mass = ch.log(moments.mass + eps)
@@ -109,27 +108,23 @@ class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-me
             moments = sampler.moments(
                 pred, noise_var, phi, second_moment=True, fourth_moment=natural
             )
-            mean = moments.mean
-            second = cast(ch.Tensor, moments.second_moment)
             n, k = pred.shape
             features = X.size(1)
             width = features + 1 if natural else features
             design = X.double()
-            var = second - mean.pow(2)
+            var = moments.variance()
             if not natural:
                 var = var / noise_var.double().pow(2)
             block = ch.zeros(k, width, width, dtype=ch.float64)
-            block[:, :features, :features] = ch.einsum(
-                "ni,nj,na->aij", design, design, var
-            )
+            for output in range(k):
+                weighted = design * var[:, output, None]
+                block[output, :features, :features] = design.T @ weighted
             if natural:
-                third = cast(ch.Tensor, moments.third_moment)
-                fourth = cast(ch.Tensor, moments.fourth_moment)
                 block[:, :features, features] = -ch.einsum(
-                    "ni,na->ai", design, 0.5 * (third - mean * second)
+                    "ni,na->ai", design, 0.5 * moments.mean_square_covariance()
                 )
                 block[:, features, :features] = block[:, :features, features]
-                block[:, features, features] = (0.25 * (fourth - second.pow(2))).sum(0)
+                block[:, features, features] = (0.25 * moments.square_variance()).sum(0)
             hess = ch.einsum("aij,ab->iajb", block, ch.eye(k, dtype=ch.float64))
             size = width * k
             return hess.reshape(size, size) / n

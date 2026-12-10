@@ -8,10 +8,13 @@ its own generator while it trains (``delphi.sampling.rng.fork``).
 import abc
 from collections.abc import Callable
 import dataclasses
-from typing import Optional
+import math
+from typing import Optional, cast
 
 import torch as ch
 import torch.distributions
+
+import delphi.oracle
 
 # Draws per sample a GaussianRejectionSampler may take to collect
 # min_accepted; a sample whose survival mass is below
@@ -33,6 +36,9 @@ class ConditionalMoments:
             not requested.
         third_moment: ``E[z^3 | S]``, as second_moment.
         fourth_moment: ``E[z^4 | S]``, as second_moment.
+        central: ``E[(z - E[z | S])^j | S]`` for j from 2 to the highest
+            order requested, stacked first, when known without differencing
+            raw moments, as a closed form's are; else None.
     """
 
     mass: ch.Tensor
@@ -40,6 +46,29 @@ class ConditionalMoments:
     second_moment: Optional[ch.Tensor] = None
     third_moment: Optional[ch.Tensor] = None
     fourth_moment: Optional[ch.Tensor] = None
+    central: Optional[ch.Tensor] = None
+
+    def variance(self) -> ch.Tensor:
+        """Return ``Var[z | S]``; needs the second moment."""
+        if self.central is not None:
+            return self.central[0]
+        return cast(ch.Tensor, self.second_moment) - self.mean.pow(2)
+
+    def mean_square_covariance(self) -> ch.Tensor:
+        """Return ``Cov[z, z^2 | S]``; needs the third moment."""
+        if self.central is not None:
+            return self.central[1] + 2.0 * self.mean * self.central[0]
+        second = cast(ch.Tensor, self.second_moment)
+        return cast(ch.Tensor, self.third_moment) - self.mean * second
+
+    def square_variance(self) -> ch.Tensor:
+        """Return ``Var[z^2 | S]``; needs the fourth moment."""
+        if self.central is not None:
+            var, third, fourth = self.central[:3]
+            mean = self.mean
+            return fourth + 4.0 * mean * third + 4.0 * mean.pow(2) * var - var.pow(2)
+        second = cast(ch.Tensor, self.second_moment)
+        return cast(ch.Tensor, self.fourth_moment) - second.pow(2)
 
 
 class GaussianSampler(abc.ABC):
@@ -49,6 +78,11 @@ class GaussianSampler(abc.ABC):
     moments, so another estimator, such as importance sampling or a closed
     form for intervals, replaces rejection sampling without changing the loss.
     """
+
+    def is_exact(self, phi: Callable) -> bool:
+        """Return whether the moments on phi are exact rather than estimated."""
+        del phi
+        return False
 
     @abc.abstractmethod
     def moments(
@@ -78,6 +112,10 @@ class UntruncatedGaussianMoments(GaussianSampler):
     A loss's Hessian at these is the curvature without truncation, which
     bounds the truncated one above.
     """
+
+    def is_exact(self, phi: Callable) -> bool:
+        del phi
+        return True
 
     def moments(
         self,
@@ -175,6 +213,127 @@ class GaussianRejectionSampler(GaussianSampler):
             third_moment=raw[2],
             fourth_moment=raw[3],
         )
+
+
+class ClosedFormGaussianSampler(GaussianSampler):
+    """The closed form where phi has one, and otherwise another sampler's.
+
+    The moments the truncated regressions read: a set with a closed form
+    (``delphi.oracle.Oracle.has_gaussian_moments``) gives them exactly, in
+    float64, and any other phi, a plain callable among them, is sampled.
+
+    Attributes:
+        fallback: Estimates the moments on a phi without a closed form.
+    """
+
+    def __init__(self, fallback: GaussianSampler):
+        """Initialize the sampler.
+
+        Args:
+            fallback: Estimates the moments on a phi without a closed form.
+        """
+        self.fallback = fallback
+
+    def is_exact(self, phi: Callable) -> bool:
+        return (
+            isinstance(phi, delphi.oracle.Oracle) and phi.has_gaussian_moments
+        ) or self.fallback.is_exact(phi)
+
+    def moments(
+        self,
+        loc: ch.Tensor,
+        noise_var: ch.Tensor,
+        phi: Callable,
+        second_moment: bool = False,
+        fourth_moment: bool = False,
+    ) -> ConditionalMoments:
+        if not isinstance(phi, delphi.oracle.Oracle) or not phi.has_gaussian_moments:
+            return self.fallback.moments(
+                loc, noise_var, phi, second_moment, fourth_moment
+            )
+        orders = 4 if fourth_moment else 2 if second_moment else 1
+        variance = ch.as_tensor(noise_var, dtype=ch.float64).expand_as(loc)
+        exact = phi.gaussian_moments(loc.detach(), variance, orders)
+        mean, central = exact.mean, exact.central
+        # Raw moments by the binomial sums over the central ones.
+        powers = [ch.ones_like(mean), mean]
+        for _ in range(2, orders + 1):
+            powers.append(powers[-1] * mean)
+        about = [ch.ones_like(mean), ch.zeros_like(mean), *central]
+        raw = [
+            sum(math.comb(j, i) * powers[j - i] * about[i] for i in range(j + 1))
+            for j in range(1, orders + 1)
+        ]
+        padded = [*raw, *[None] * (4 - orders)]
+        return ConditionalMoments(
+            mass=exact.log_mass.exp().to(loc.dtype),
+            mean=mean,
+            second_moment=padded[1],
+            third_moment=padded[2],
+            fourth_moment=padded[3],
+            central=central,
+        )
+
+
+class ReusedGaussianSampler(GaussianSampler):
+    """Another sampler's moments, reused at the same point until ``forget``.
+
+    A Newton step reads the gradient's moments and then the Hessian's at
+    the same point, so one call to the sampler serves both, always taking
+    the orders the Hessian needs. The point is matched to a relative 1e-10,
+    since the two may compute the latent means by different routes, and
+    a draw that depended on their last bit would not repeat.
+
+    Attributes:
+        sampler: Computes the moments.
+        fourth_moment: Whether every call takes the moments up to order 4,
+            rather than 2.
+    """
+
+    def __init__(self, sampler: GaussianSampler, fourth_moment: bool):
+        """Initialize the sampler.
+
+        Args:
+            sampler: Computes the moments.
+            fourth_moment: Whether to take the moments up to order 4.
+        """
+        self.sampler = sampler
+        self.fourth_moment = fourth_moment
+        self._last: Optional[tuple[ch.Tensor, ch.Tensor, ConditionalMoments]] = None
+
+    def is_exact(self, phi: Callable) -> bool:
+        return self.sampler.is_exact(phi)
+
+    def moments(
+        self,
+        loc: ch.Tensor,
+        noise_var: ch.Tensor,
+        phi: Callable,
+        second_moment: bool = False,
+        fourth_moment: bool = False,
+    ) -> ConditionalMoments:
+        if fourth_moment and not self.fourth_moment:
+            raise ValueError("fourth moments were not requested at construction.")
+        loc = loc.detach()
+        noise_var = ch.as_tensor(noise_var).detach()
+        if self._last is not None:
+            last_loc, last_var, moments = self._last
+            if (
+                loc.shape == last_loc.shape
+                and noise_var.shape == last_var.shape
+                and ch.allclose(loc, last_loc, rtol=1e-10, atol=1e-12)
+                and ch.allclose(noise_var, last_var, rtol=1e-10, atol=0.0)
+            ):
+                return moments
+        moments = self.sampler.moments(
+            loc, noise_var, phi, second_moment=True, fourth_moment=self.fourth_moment
+        )
+        self._last = (loc, noise_var, moments)
+        return moments
+
+    def forget(self) -> None:
+        """Drop the stored moments, as each Newton step begins."""
+        self._last = None
 
 
 @dataclasses.dataclass(frozen=True)
