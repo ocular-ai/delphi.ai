@@ -150,7 +150,7 @@ def test_indistinguishable_pair(known):
 # Unknown truncation: over seeds 0,1 the estimate's KL measured 0.206 to 0.214
 # (ema), 0.198 to 0.215 (avg).
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     scale = ch.linspace(0.5, 2.0, 20)
     calibrated = truncation_sets.calibrate(

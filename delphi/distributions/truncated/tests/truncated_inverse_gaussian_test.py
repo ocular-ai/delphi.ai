@@ -193,7 +193,8 @@ def test_indistinguishable_pair(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the estimate's KL 2.35 to 2.50 against the naive fit's 2.97 (seeds 0-1)",
-    )
+    ),
+    newton=False,
 )
 def test_twenty_dimensions_small_mass(known):
     loc, concentration = ch.linspace(0.5, 2.0, 20), ch.linspace(1.0, 5.0, 20)

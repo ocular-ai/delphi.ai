@@ -90,7 +90,7 @@ def test_five_dimensions_random_polytope(known):
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN_CI
+@helpers.known_and_unknown(ci=True, newton=False)
 def test_one_dimension_identity(known):
     _recovers(
         probability=ch.tensor([0.4]),

@@ -41,7 +41,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_one_dimension(known):
     _recovers(
         concentration=ch.tensor([3.0]),
@@ -107,7 +107,7 @@ def test_ten_dimensions_identity(known):
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_one_dimension_small_mass(known):
     concentration, rate = ch.tensor([3.0]), ch.tensor([2.0])
     calibrated = truncation_sets.calibrate(
@@ -120,7 +120,7 @@ def test_one_dimension_small_mass(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     concentration, rate = ch.linspace(1.5, 5.0, 10), ch.linspace(0.5, 2.0, 10)
     calibrated = truncation_sets.calibrate(
@@ -150,7 +150,7 @@ def test_indistinguishable_pair(known):
 # Unknown truncation: over seeds 0,1 the estimate's KL measured 0.143 to 0.334
 # (ema), 0.143 to 0.333 (avg).
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     concentration, rate = ch.linspace(1.5, 5.0, 20), ch.linspace(0.5, 2.0, 20)
     calibrated = truncation_sets.calibrate(

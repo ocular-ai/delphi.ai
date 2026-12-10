@@ -141,7 +141,7 @@ def test_one_dimension_small_mass(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     total_count, probs = 4.0 * ch.ones(10), ch.linspace(0.3, 0.7, 10)
     calibrated = truncation_sets.calibrate(
@@ -189,6 +189,7 @@ def test_twenty_dimensions_sum_threshold():
         bounds=(0.0, 1200.0),
     )
     _recovers(
+        known=helpers.PSGD,
         total_count=total_count,
         probs=probs,
         phi=calibrated.phi,

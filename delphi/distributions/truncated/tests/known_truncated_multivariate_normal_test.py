@@ -222,7 +222,7 @@ def test_ten_dimensions_newton():
 # Unknown truncation, degree 3: over seeds 0,1,2 the estimate's KL measured
 # 0.284 to 0.451 (ema), 0.256 to 0.453 (avg).
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     target = helpers.correlated_normal(10)
     # One scalar condition that biases every coordinate, not just one.

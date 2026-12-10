@@ -193,6 +193,7 @@ def test_twenty_dimensions_sum_threshold():
         bounds=(0.0, 1000.0),
     )
     _recovers(
+        known=helpers.PSGD,
         concentration=concentration,
         rate=rate,
         phi=calibrated.phi,

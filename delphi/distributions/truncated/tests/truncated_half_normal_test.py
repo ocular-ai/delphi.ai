@@ -116,12 +116,16 @@ def test_ten_dimensions_sum_threshold(known):
     _recovers(scale=scale, phi=calibrated.phi, known=known)
 
 
+# TODO: #93 - Decide between PSGD and Newton here. Over seeds 0-11 the scale-2
+# fit's median KL is 0.026 by PSGD, 0.028 by Newton and 0.031 at the exact MLE;
+# on seed 0 they are 0.18, 0.67 and 0.41, and on seed 11 the MLE is unbounded.
 @pytest.mark.long
 @helpers.known_and_unknown(
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the learned window is too coarse to separate the pair",
-    )
+    ),
+    newton=False,
 )
 def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(

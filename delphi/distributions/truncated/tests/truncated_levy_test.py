@@ -163,7 +163,7 @@ def test_indistinguishable_pair(known):
 
 
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     loc, scale = ch.linspace(-2.0, 2.0, 20), ch.linspace(0.5, 2.0, 20)
     calibrated = truncation_sets.calibrate(

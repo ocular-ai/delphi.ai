@@ -48,7 +48,7 @@ def test_one_dimension(known):
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(psgd_ci=True)
 def test_two_dimensions(known):
     rate = ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
@@ -160,7 +160,7 @@ def test_ten_dimensions_sum_threshold(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_one_dimension_small_mass(known):
     rate = ch.tensor([1.0])
     # The regime both papers state their guarantees in; nothing else in the

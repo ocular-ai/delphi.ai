@@ -235,6 +235,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # Rejection draws behind each gradient and Hessian; Newton grows them.
         self._draws = self.hyperparameters.num_samples
         self._warm_starting = False
+        # Whether the last step's projection moved theta.
+        self._projected = False
 
     @property
     def emp_theta(self) -> ch.Tensor:
@@ -840,13 +842,20 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         The squared decrement estimates twice the NLL above the optimum,
         whose statistical scale is ``k / n``; its own sampling noise is
-        about ``k / draws``, below which it cannot fall.
+        about ``k / draws``, below which it cannot fall. When the projection
+        moved theta, the optimum is on the set's boundary, where the full
+        step's decrement stays at the distance to the unconstrained optimum,
+        so the step kept is measured instead.
         """
         if not isinstance(self.optimizer, newton.Newton):
             return False, None
         decrement = self.optimizer.decrement
         if decrement is None:
             return False, None
+        if self._projected:
+            decrement = self.optimizer.decrement_of(
+                _required(self._step_start, "the step start") - self.theta.detach()
+            )
         k, n = self.theta.numel(), len(self._train_dataset)
         tol = self.hyperparameters.newton_decrement_tol * k / n
         if not self._warm_starting:
@@ -868,9 +877,11 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         with ch.no_grad():
             self._write_theta(self._interior_step(self._step_start, self.theta))
+            projections = self._projections
             # A warm start runs before the first phase builds the set.
             if self.hyperparameters.project and self.projection_set is not None:
                 self._write_theta(self._constraints(self.project(self.theta)))
+            self._projected = self._projections > projections
 
     def _write_theta(self, value: ch.Tensor) -> None:
         """Write a projected theta value back to the parameter storage."""

@@ -116,26 +116,38 @@ class LearnedSetModel(TruncatedModel, Protocol):
 # True gives phi, and False learns it by the positive-unlabeled reduction.
 CONSTRAINED = "constrained"
 
-# True, False or CONSTRAINED.
+# The value of ``known`` that gives phi and fits by projected SGD, the
+# package default; True fits by Newton, which takes tens of steps, not
+# thousands.
+PSGD = "psgd"
+
+# True, False, CONSTRAINED or PSGD.
 Known = Union[bool, str]
+
+# Hyperparameters tuned for SGD, which Newton replaces with its own.
+_SGD_ONLY = ("batch_size", "lr", "scheduler", "iterations", "epochs")
 
 
 def learns_set(known: Known) -> bool:
-    """Return whether the variant learns the set, as every one but True does."""
-    return known is not True
+    """Return whether the variant learns the set, as False and CONSTRAINED do."""
+    return known not in (True, PSGD)
 
 
-def known_and_unknown(
+def known_and_unknown(  # pylint: disable=too-many-arguments
     *marks: pytest.MarkDecorator,
     ci: bool = False,
     constrained_ci: Optional[bool] = None,
     constrained_marks: tuple[pytest.MarkDecorator, ...] = (),
+    newton: bool = True,
+    psgd_ci: bool = False,
 ) -> pytest.MarkDecorator:
     """Return a parametrize over ``known``: phi given, then each set learner.
 
-    The learned variants, positive-unlabeled and then constrained, are
+    Given phi, the case runs by Newton and again by PSGD. The PSGD variant
+    and the learned variants, positive-unlabeled and then constrained, are
     marked slow, which CI skips to bound its time; ``ci=True`` keeps one
-    such case per family in CI. The constrained variant carries the
+    learned case per family in CI, and ``psgd_ci=True`` a few PSGD cases
+    across the families. The constrained variant carries the
     positive-unlabeled one's marks, measured on that learner alone, then
     its own.
 
@@ -145,6 +157,10 @@ def known_and_unknown(
         constrained_ci: Whether CI runs the constrained variant; as ci when
             None.
         constrained_marks: Marks for the constrained variant alone.
+        newton: Run the known variant by Newton too; False where Newton
+            fails the case or is not at least twice as fast as PSGD. When
+            False, the PSGD variant alone covers it, unmarked.
+        psgd_ci: Leave the PSGD variant unmarked so CI runs it.
     """
 
     def with_slow(
@@ -155,21 +171,20 @@ def known_and_unknown(
         return (*variant_marks, pytest.mark.slow)
 
     in_ci = ci if constrained_ci is None else constrained_ci
-    return pytest.mark.parametrize(
-        "known",
-        [
-            True,
-            pytest.param(False, marks=with_slow(marks, ci)),
-            pytest.param(
-                CONSTRAINED, marks=with_slow((*marks, *constrained_marks), in_ci)
-            ),
-        ],
-        ids=[
-            "known_truncation",
-            "unknown_truncation",
-            "unknown_truncation_constrained",
-        ],
-    )
+    known = [
+        pytest.param(
+            PSGD, marks=with_slow((), psgd_ci or not newton), id="known_truncation_psgd"
+        ),
+        pytest.param(False, marks=with_slow(marks, ci), id="unknown_truncation"),
+        pytest.param(
+            CONSTRAINED,
+            marks=with_slow((*marks, *constrained_marks), in_ci),
+            id="unknown_truncation_constrained",
+        ),
+    ]
+    if newton:
+        known.insert(0, pytest.param(True, id="known_truncation"))
+    return pytest.mark.parametrize("known", known)
 
 
 KNOWN_AND_UNKNOWN = known_and_unknown()
@@ -210,14 +225,22 @@ def build(
 ) -> Any:
     """Construct a model given phi, or with phi=None to learn the set.
 
-    The model draws from its own seeded generator, which ``fit`` checks.
+    Given phi, the model fits by Newton unless ``known`` is PSGD or the
+    hyperparameters name an optimizer; Newton drops the SGD-only ones. The
+    model draws from its own seeded generator, which ``fit`` checks.
     """
     kwargs.setdefault("generator", ch.Generator().manual_seed(0))
+    hyperparameters = dict(kwargs.get("hyperparameters") or {})
     if known == CONSTRAINED:
-        kwargs["hyperparameters"] = {
-            **(kwargs.get("hyperparameters") or {}),
-            "truncation_set_learner": "constrained",
+        hyperparameters["truncation_set_learner"] = "constrained"
+    if known is True and "optimizer" not in hyperparameters:
+        hyperparameters = {
+            name: value
+            for name, value in hyperparameters.items()
+            if name not in _SGD_ONLY
         }
+        hyperparameters["optimizer"] = constants.OptimizerType.NEWTON
+    kwargs["hyperparameters"] = hyperparameters
     return model_class(None if learns_set(known) else phi, *args, **kwargs)
 
 

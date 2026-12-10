@@ -100,7 +100,7 @@ def test_ten_dimensions_identity(known):
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_one_dimension_small_mass(known):
     probs = ch.tensor([0.9])
     calibrated = truncation_sets.calibrate(
@@ -115,7 +115,7 @@ def test_one_dimension_small_mass(known):
 # Unknown truncation, rho 0.5: over seeds 0,1,2 the estimate's KL measured
 # 0.057 to 0.066 (ema), 0.058 to 0.063 (avg); the set error 0.108 to 0.117.
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     probs = ch.linspace(0.5, 0.95, 10)
     calibrated = truncation_sets.calibrate(
@@ -151,7 +151,7 @@ def test_indistinguishable_pair(known):
 # Unknown truncation: over seeds 0,1 the estimate's KL measured 0.133 to 0.140
 # (ema), 0.131 to 0.133 (avg).
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     probs = ch.linspace(0.5, 0.95, 20)
     calibrated = truncation_sets.calibrate(
