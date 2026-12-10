@@ -15,7 +15,7 @@ orthogonal polynomials and fitted coordinate changes, each usable on its own.
 | `delphi.pu_learning` | Learning a set from positive samples and reference distributions |
 | `delphi.detection` | Testing whether a sample was truncated |
 | `delphi.learning` | L1 (quantile) regression and constrained regression |
-| `delphi.torchnomials` | Orthogonal polynomial bases: Hermite, Laguerre, orthonormal under any distribution |
+| `delphi.torchnomials` | Orthogonal polynomial bases: Hermite, Laguerre, Legendre, orthonormal under any distribution |
 | `delphi.transformations` | Coordinate changes fit to data, such as standardization |
 | `delphi.sampling` | Rejection and inverse-transform sampling |
 | `delphi.oracle`, `delphi.truncation_set` | Membership oracles, and learning one from samples |
@@ -140,6 +140,7 @@ truth.
 | `TruncatedBetaPrime` | [`truncated_beta_prime`](delphi/distributions/truncated/truncated_beta_prime.py) | |
 | `TruncatedInverseGammaUnknownConcentration` | [`truncated_inverse_gamma_unknown_concentration`](delphi/distributions/truncated/truncated_inverse_gamma_unknown_concentration.py) | |
 | `TruncatedInverseWishart` | [`truncated_inverse_wishart`](delphi/distributions/truncated/truncated_inverse_wishart.py) | |
+| `TruncatedPDF` | [`truncated_pdf`](delphi/distributions/truncated/truncated_pdf.py) | |
 
 `TruncatedMultivariateNormal` covers every case of the normal: pass `phi`
 when the set can be queried, leave it out when it cannot (see
@@ -761,6 +762,7 @@ under a weight measure, and `norm=True` makes it orthonormal there.
 | `Hermite` | [`hermite`](delphi/torchnomials/hermite.py) | Physicist `H_n`, the default: `N(0, 1/2)` in each coordinate | [Hermite expansion](#hermite-expansion) |
 | `Hermite(prob=True)` | [`hermite`](delphi/torchnomials/hermite.py) | Probabilist `He_n`: `N(0, 1)` in each coordinate | [Hermite expansion](#hermite-expansion) |
 | `Laguerre` | [`laguerre`](delphi/torchnomials/laguerre.py) | Generalized `L_n^(a)`: `Gamma(alpha + 1, 1)` in each coordinate, `Exp(1)` at the default `alpha=0` | [Orthonormal under any distribution](#orthonormal-under-any-distribution) |
+| `Legendre` | [`legendre`](delphi/torchnomials/legendre.py) | Shifted `P_n(2x - 1)`: the uniform law on `[0, 1]` in each coordinate | |
 | `EmpiricalOrthonormal` | [`empirical`](delphi/torchnomials/empirical.py) | A base family's span, orthonormalized under draws from any `reference` distribution | [Orthonormal under any distribution](#orthonormal-under-any-distribution) |
 | `Transformed` | [`transformed`](delphi/torchnomials/transformed.py) | A base family evaluated in coordinates `t(x)`: orthogonal under the base's weight pulled back through `t` | [Polynomials in new coordinates](#polynomials-in-new-coordinates) |
 
