@@ -182,6 +182,17 @@ DSYZ21 = Paper(
     url="https://arxiv.org/abs/2208.12042",
 )
 
+DKTZ21 = Paper(
+    key="dktz21",
+    authors=(
+        "Constantinos Daskalakis, Vasilis Kontonis, Christos Tzamos, Manolis Zampetakis"
+    ),
+    title=("A Statistical Taylor Theorem and Extrapolation of Truncated Densities"),
+    venue="COLT",
+    year=2021,
+    url="https://arxiv.org/abs/2106.15908",
+)
+
 LWZ23 = Paper(
     key="lwz23",
     authors="Jane H. Lee, Andre Wibisono, Manolis Zampetakis",
