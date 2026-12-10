@@ -3,24 +3,27 @@
 
 The model is ``z = h_W(x) + e``, observed only where the oracle ``phi``
 admits it. A subclass names its parameters, its criterion and the convex set
-the descent is kept in; projected SGD through the trainer, the radius phases
-and the report live here.
+the descent is kept in; the fit through the trainer, by Newton's method or
+by projected SGD in radius phases, and the report live here.
 """
 
 import abc
 from collections.abc import Callable
 import contextlib
 import math
-from typing import Generic, Optional, TypeVar
+from typing import Generic, Optional, TypeVar, cast
+import warnings
 
 import torch as ch
 import torch.nn
 import torch.utils.data
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
 from delphi.models.psgd import PSGDModel
+from delphi.optim import newton
 from delphi.projection_sets import projection_set
 from delphi.sampling import rng
 from delphi.stats import linear_model
@@ -38,17 +41,22 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     Generic[_TruncatedConfigT],
     abc.ABC,
 ):
-    """Projected SGD on the truncated NLL of a linear model.
+    """Newton's method or projected SGD on the truncated NLL of a linear model.
 
     Subclasses supply ``criterion_parameters``, ``_hessian`` and, to
     constrain the descent, ``_constrained_projection_set``; ``newton_steps``
-    adds ``StatisticalModel.refine`` after the descent.
+    polishes a descent with Newton steps.
 
-    The descent starts from ``emp_weight`` when the caller gives one, and
-    from the OLS fit otherwise. The radius starts at the ``radius``
-    hyperparameter when set, and otherwise at the radius alpha implies,
-    taking alpha = 1 when it is unknown. ``PSGDModel`` runs the phases from
-    there.
+    The fit starts from ``emp_weight`` when the caller gives one, and from
+    the OLS fit otherwise. Under ``optimizer="newton"`` it takes full-sample
+    Newton steps, unprojected, until the decrement is within the noise; a
+    subclass whose moments are sampled grows their draws each step through
+    ``_use_draws``. A Newton fit that stalls, meets a Hessian that is not
+    positive definite, or runs out of steps warns with an
+    ``EstimationWarning`` and refits by projected SGD. There the radius
+    starts at the ``radius`` hyperparameter when set, and otherwise at the
+    radius alpha implies, taking alpha = 1 when it is unknown, and
+    ``PSGDModel`` runs the phases from there.
 
     Attributes:
         phi: Truncation oracle over latents shaped (n, m, k), returning a
@@ -104,6 +112,14 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self._fixed_seed = rng.draw_seed(self.generator)
         self.trainer: Optional[delphi.trainer.Trainer] = None
         self._data: Optional[tuple[ch.Tensor, ch.Tensor]] = None
+        # Why the Newton fit gave up, which sends it to projected SGD.
+        self._newton_failure: Optional[str] = None
+        self._polishing = False
+        # The weight before the step, and whether a hook moved the step.
+        self._step_start: Optional[ch.Tensor] = None
+        self._step_moved = False
+        self._draws = 0
+        self._squared_decrements: list[float] = []
 
     @abc.abstractmethod
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
@@ -123,7 +139,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         if self.emp_weight is None:
             ols = ch.linalg.lstsq(X, y).solution  # pylint: disable=not-callable
             self.emp_weight = ols * self.response_scale / self.covariate_scale
-        self.register_weight(self.emp_start)
+        self.register_weight(self.emp_start.to(X.dtype))
 
     @property
     def emp_start(self) -> ch.Tensor:
@@ -196,15 +212,39 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             # B sqrt(d), with B the largest entry, the intercept's 1 included.
             self.covariate_scale = float(X.abs().max()) * math.sqrt(X.size(1))
             X = X / self.covariate_scale  # pylint: disable=invalid-name
+        if self._newton:
+            # Its last steps move the weight below float32's resolution.
+            X, y = X.double(), y.double()  # pylint: disable=invalid-name
         self._data = (X, y)
         self._calc_emp_model(X, y)
+        self._train(X, y)
+        if self._newton_failure is not None:
+            warnings.warn(
+                f"Newton's method stopped: {self._newton_failure}; refitting "
+                "by projected SGD.",
+                errors.EstimationWarning,
+                stacklevel=2,
+            )
+            hp = self.hyperparameters
+            self.hyperparameters = type(hp)(
+                **{**hp.model_dump(exclude_unset=True), "optimizer": "sgd"}
+            )
+            self.register_weight(self.emp_start.to(X.dtype))
+            self._train(X, y)
+        return self
+
+    def _train(self, X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
+        """Run the trainer from the registered start; note a Newton failure."""
+        self._newton_failure, self._polishing = None, False
+        self._squared_decrements = []
         self.criterion_params = self.criterion_parameters(X, y)
         self.projection_set, self.radius = None, None
         self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
         train_loader, val_loader = self._loaders(X, y, self.hyperparameters)
         self.procedure = self.trainer.train_model(train_loader, val_loader)
-        self.refine(train_loader)
-        return self
+        last = self.procedure.phases[-1]
+        if self._newton and last.stop_reason == constants.StopReason.MAX_ITERATIONS:
+            self._newton_failure = f"no convergence in {last.iterations} steps"
 
     @staticmethod
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
@@ -231,21 +271,28 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             return datasets.make_train_and_val(config, X, y, self.generator)
         batch_size = X.size(0) if config.batch_size == -1 else config.batch_size
         dataset = torch.utils.data.TensorDataset(X, y)
-        train_loader = torch.utils.data.DataLoader(
-            dataset,
-            sampler=datasets.batch_sampler(
+        # A full batch's order changes nothing, and a slice takes no copy.
+        sampler = (
+            [slice(None)]
+            if batch_size >= X.size(0)
+            else datasets.batch_sampler(
                 dataset, batch_size, config.shuffle, self.generator
-            ),
-            batch_size=None,
-            generator=self.generator,
+            )
+        )
+        train_loader = torch.utils.data.DataLoader(
+            dataset, sampler=sampler, batch_size=None, generator=self.generator
         )
         return train_loader, None
 
     def default_projection_set(self) -> projection_set.ProjectionSet:
-        """Return ``_constrained_projection_set``, or the whole space if disabled."""
+        """Return ``_constrained_projection_set``; the whole space if disabled.
+
+        Newton's steps go unprojected: they converge to the sample's MLE,
+        which the projection only serves SGD's guarantee to reach.
+        """
         hp = self.hyperparameters
         radius = self.default_radius() if hp.radius is None else hp.radius
-        if hp.projection_set != "default":
+        if hp.projection_set != "default" or self._newton:
             return projection_set.Unconstrained(self.emp_start, radius)
         X, y = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         return self._constrained_projection_set(X, y, radius)
@@ -267,16 +314,129 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             projected = self.project(self.weight)
             if projected is not self.weight:
                 self.weight.copy_(projected)
+                self._step_moved = True
 
     def evaluate(self) -> dict:
         """Return the criterion at the current iterate on the training set.
 
         Every call draws the same noise, so ``best_`` compares iterates rather
         than Monte Carlo draws, and evaluation leaves the training RNG alone.
+        Newton's iterates converge, so its runs skip it.
         """
+        if self._newton:
+            return {}
         X, y = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         with ch.no_grad(), self.fixed_draws():
             return {"loss": self.compute_loss((X, y)).sum()}
+
+    @property
+    def _newton(self) -> bool:
+        """Whether the current run steps by the newton optimizer."""
+        return self.hyperparameters.optimizer.lower() == constants.OptimizerType.NEWTON
+
+    @property
+    def _newton_fit(self) -> bool:
+        """Whether the current run is a Newton fit, rather than a polish."""
+        return self._newton and not self._polishing
+
+    @property
+    def _newton_config(self) -> linear.NewtonLinearModelConfig:
+        """The config, which a model fit by Newton draws from that config."""
+        return cast(linear.NewtonLinearModelConfig, self.hyperparameters)
+
+    def pre_polish_hook(self, result: delphi.trainer.RunResult) -> None:
+        """Note the polish, whose fixed steps skip the stop rule."""
+        self._polishing = True
+        super().pre_polish_hook(result)
+
+    def _moments_exact(self) -> bool:
+        """Return whether the criterion's moments are exact on phi."""
+        return False
+
+    def _use_draws(self, draws: int) -> None:
+        """Estimate the criterion's and Hessian's moments from draws per sample.
+
+        Called before each Newton step whose moments are sampled; a subclass
+        whose sampler takes no draw count need not override it.
+        """
+        self._draws = draws
+
+    def _begin_newton_step(self) -> None:
+        """Start a Newton step, of a fit or a polish; a subclass may reset state."""
+
+    def step_pre_hook(self, optimizer, args, kwargs) -> None:
+        """Before a Newton step, note the weight and double the draws."""
+        if self._newton:
+            self._begin_newton_step()
+        if not self._newton_fit:
+            return
+        self._step_start = self.weight.detach().clone()
+        self._step_moved = False
+        if not self._moments_exact():
+            hp = self._newton_config
+            steps = cast(newton.Newton, optimizer).steps
+            self._use_draws(
+                min(hp.newton_initial_samples * 2**steps, hp.newton_max_samples)
+            )
+
+    def should_stop(self) -> tuple[bool, Optional[str]]:
+        """Stop a Newton fit once its decrement is within the noise.
+
+        The squared decrement estimates twice the NLL above the optimum,
+        whose statistical scale is ``k / n``. Sampled moments add noise of
+        about ``2 k / (n m)`` at m draws per sample, so the fit stops below
+        the larger of ``newton_decrement_tol k / n`` and that noise, once the
+        noise is below the former or the draws at their cap. Exact moments
+        converge quadratically, so their fit stops below the former's
+        square. A step a hook moved is measured as kept. Three steps
+        without a new least decrement, with the draws at their cap, stall
+        the fit.
+        """
+        if not self._newton_fit or not isinstance(self.optimizer, newton.Newton):
+            return False, None
+        if self._newton_failure is not None:
+            return True, "newton_failure"
+        decrement = self.optimizer.decrement
+        if decrement is None:
+            return False, None
+        if self._step_moved:
+            start = linear_model.require_fitted(self._step_start, "step start")
+            decrement = self.optimizer.decrement_of(start - self.weight.detach())
+        hp = self._newton_config
+        X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
+        k, n = self.weight.numel(), X.size(0)
+        scale = hp.newton_decrement_tol * k / n
+        exact = self._moments_exact()
+        capped = exact or self._draws >= hp.newton_max_samples
+        if exact:
+            tol = scale**2
+        else:
+            noise = 2.0 * k / (n * self._draws)
+            tol = max(scale, noise) if capped else (scale if noise <= scale else 0.0)
+        history = self._squared_decrements
+        history.append(decrement**2)
+        if decrement**2 < tol:
+            return True, "newton_decrement"
+        if capped and len(history) > 3 and min(history[-3:]) >= min(history[:-3]):
+            self._newton_failure = "the decrement stalled"
+            return True, "newton_failure"
+        return False, None
+
+    def _estimate(self, name: constants.Estimator) -> Optional[ch.Tensor]:
+        """Return one of final_run's iterate estimates.
+
+        A Newton fit's iterates converge rather than hover around the
+        optimum, so every estimate is its last. Without evaluation, as in a
+        polish, ``best`` is the last iterate too.
+        """
+        run = self.final_run
+        if run.stage != delphi.trainer.POLISH and (
+            cast(base.DelphiConfig, run.config).optimizer.lower()
+            == constants.OptimizerType.NEWTON
+        ):
+            return run.final_params
+        params = super()._estimate(name)
+        return run.final_params if params is None else params
 
     def fixed_draws(self) -> contextlib.AbstractContextManager:
         """Return a block that draws the same noise on every entry."""
@@ -298,12 +458,22 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         return self.weight
 
     def hessian(self, theta: Optional[ch.Tensor] = None) -> ch.Tensor:
-        """Return the NLL's mean Hessian over the data, by default at the iterate."""
+        """Return the NLL's mean Hessian over the data, by default at the iterate.
+
+        In a Newton fit, a Hessian that is not positive definite fails the
+        fit, and the identity stands in for it so the step still solves.
+        """
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         weight = self.weight.detach() if theta is None else theta
         k = linear_model.require_fitted(self.k, "k")
         with rng.fork(self.generator):
-            return self._hessian(X, weight.reshape(-1, k))
+            hess = self._hessian(X, weight.reshape(-1, k))
+        if self._newton_fit:
+            _, info = ch.linalg.cholesky_ex(hess)  # pylint: disable=not-callable
+            if int(info) != 0 or not bool(ch.isfinite(hess).all()):
+                self._newton_failure = "the Hessian is not positive definite"
+                return ch.eye(hess.size(0), dtype=hess.dtype)
+        return hess
 
     @abc.abstractmethod
     def _hessian(self, X: ch.Tensor, weight: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
@@ -350,12 +520,12 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
                 f"phase(s), {procedure.seconds:.2f}s; {procedure.stop_reason}",
             )
         ]
-        if self.refinement is not None:
+        if procedure.polish is not None:
             rows.append(
                 (
-                    "refinement",
-                    f"{self.refinement.iterations} Newton steps, "
-                    f"{self.refinement.seconds:.2f}s",
+                    "polish",
+                    f"{procedure.polish.iterations} Newton steps, "
+                    f"{procedure.polish.seconds:.2f}s",
                 )
             )
         radius = "none" if self.radius is None else f"{self.radius:.4f}"

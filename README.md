@@ -465,18 +465,17 @@ toward the set. All models live in `delphi.stats`.
 | `TruncatedMultinomialLogisticRegression` | [`truncated_multinomial_logistic_regression`](delphi/stats/truncated/truncated_multinomial_logistic_regression.py) | [Classification](#classification) |
 
 ```python
+import math
+
 import torch as ch
 
+import delphi.oracle
 from delphi.stats.truncated import truncated_linear_regression
 
 X = ch.randn(20000, 10)
 y = X @ ch.ones(10, 1) + 0.5 + ch.randn(20000, 1)
 
-
-def phi(z):
-    return z > 4.0
-
-
+phi = delphi.oracle.Intervals((4.0, math.inf))
 kept = phi(y).flatten()
 model = truncated_linear_regression.TruncatedLinearRegression(
     phi, kept.float().mean().item(), noise_var=1.0
@@ -489,8 +488,19 @@ print(model.summary())
 ```
 
 - **`phi` sees the response**, shaped `(n, m, 1)`, and returns a mask or a
-  survival probability.
-- **`alpha`** sets the projection radius `r* = 4 log(2 / alpha) + 7`, unless
+  survival probability. A union of intervals, `delphi.oracle.Intervals`,
+  gives the conditional moments in closed form; any other `phi` has them
+  sampled.
+- **The fit is Newton's method** on the full sample from the OLS fit, in
+  a handful of steps: the truncated NLL is convex in `w`, and for a learned
+  variance in `(w / sigma^2, 1 / sigma^2)`. It stops once the Newton
+  decrement is within the noise, growing the draws behind sampled moments
+  step by step. A fit that stalls, meets a Hessian that is not positive
+  definite, or runs out of steps warns with an `EstimationWarning` and
+  refits by projected SGD. `hyperparameters={"optimizer": "sgd"}` runs the
+  papers' projected SGD instead, and `newton_steps` then polishes its
+  average with Newton steps.
+- **`alpha`** sets the projected SGD's radius `r* = 4 log(2 / alpha) + 7`, unless
   the `radius` hyperparameter is given. Pass `None` when it is unknown: the
   radius then grows by `rate` each phase until the projection stops binding.
 - **`noise_var=None`** learns the noise variance with the weight; read it
@@ -508,7 +518,8 @@ print(model.summary())
   carried to `(w, sigma^2)` by the delta method, for a learned one.
   `summary()` lists the 95% intervals. Dependent data has none.
 - **`sampler`** estimates `P(z in S)` and the conditional moments for the
-  loss; rejection sampling by default.
+  loss; by default the closed form where `phi` has one, and rejection
+  sampling otherwise.
 - **`dependent=True`** learns a linear dynamical system
   `x_{t+1} = A x_t + b + w_t` from one trajectory observed only where `phi`
   admits the state. Pass the pairs `(x_t, x_{t+1})` with both states
@@ -723,8 +734,8 @@ The truncated distributions add two layers on top of this:
 
 The truncated linear models follow the same pattern. `delphi/models/` holds
 the bases under them. `delphi/models/statistical.py`'s `StatisticalModel`:
-once the trainer has fit a model, `refine()` takes `newton_steps` Newton
-steps with its `hessian()`. `delphi/models/psgd.py`'s `PSGDModel` runs
+with `newton_steps` set, the trainer polishes the fit with that many
+Newton steps on its `hessian()`, as the procedure's last stage. `delphi/models/psgd.py`'s `PSGDModel` runs
 projected SGD for both the truncated linear models and the exponential
 families: it takes the model's `default_projection_set()` on the first
 phase, projects in `step_post_hook`, counts the projections, and widens the
@@ -742,9 +753,10 @@ model supplies its criterion from `delphi/stats/truncated/losses.py`
 the `ProjectionSet` base, whose `project` bisects towards the set's anchor
 for a set that defines only `contains`, and one module per set.
 
-Truncation sets are plain callables. `delphi/oracle.py` holds the stateful
-ones: `Identity`, which admits every sample, and `RecoveredSet`, the set an
-unknown-truncation fit implies. The Hermite polynomials that fit uses live
+Truncation sets are plain callables. `delphi/oracle.py` holds the ones with
+structure or state: `Intervals`, whose Gaussian moments have a closed form;
+`HalfSpace` and `Box`; `Identity`, which admits every sample; and
+`RecoveredSet`, the set an unknown-truncation fit implies. The Hermite polynomials that fit uses live
 in `delphi/torchnomials/`.
 
 ### Polynomials

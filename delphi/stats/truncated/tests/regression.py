@@ -18,6 +18,7 @@ from typing import Optional, Union
 
 import torch as ch
 
+import delphi.oracle
 from delphi.utils import constants
 
 # Draws per block while collecting survivors, fewer in high dimensions to
@@ -26,8 +27,13 @@ _BLOCK = 100_000
 _BLOCK_ENTRIES = 10_000_000
 
 
-def intervals(*bounds: tuple[float, float]) -> Callable:
-    """Return an oracle admitting the union of the open (a, b) intervals."""
+def intervals(*bounds: tuple[float, float]) -> delphi.oracle.Intervals:
+    """Return the union of the open (a, b) intervals, with its closed form."""
+    return delphi.oracle.Intervals(*bounds)
+
+
+def opaque_intervals(*bounds: tuple[float, float]) -> Callable:
+    """Return the same union as a plain callable, whose moments are sampled."""
 
     def phi(z):
         kept = ch.zeros_like(z, dtype=ch.bool)

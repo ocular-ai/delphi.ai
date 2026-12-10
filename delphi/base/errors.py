@@ -14,6 +14,10 @@ class SamplingBudgetExceeded(BaseError, ValueError):
     """Raised when rejection sampling accepts too rarely to finish."""
 
 
+class EstimationWarning(UserWarning):
+    """Warns that an estimator fell back to a slower or rougher method."""
+
+
 class InvalidArgumentTypeError(BaseError, TypeError):
     """Raised when an argument is of a type delphi cannot use.
 
