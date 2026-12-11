@@ -23,6 +23,8 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         project: Enable per-step sublevel-set projection.
         boundary_bisections: Halvings locating where a step leaves the
             parameter's domain; 30 leaves 2^-30 of the step.
+        projection_bisections: Halvings locating the sublevel set's boundary
+            when projecting onto it; 50 leaves 2^-50 of the segment.
         phase_loss_tol: Stop widening the budget when a phase improves the
             best loss by less than this; None disables it.
         phase_relative_loss_tol: As phase_loss_tol, relative to the previous
@@ -71,6 +73,7 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
     num_samples: int = pydantic.Field(default=1000, ge=1)
     project: bool = True
     boundary_bisections: int = pydantic.Field(default=30, ge=1)
+    projection_bisections: int = pydantic.Field(default=50, ge=1)
     phase_loss_tol: Optional[float] = pydantic.Field(default=1e-3, ge=0.0)
     phase_relative_loss_tol: Optional[float] = pydantic.Field(default=None, ge=0.0)
     phase_loss_increase_tol: Optional[float] = pydantic.Field(default=None, ge=0.0)

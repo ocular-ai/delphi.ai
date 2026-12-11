@@ -488,7 +488,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def default_projection_set(self) -> sublevel.SublevelSet:
         """Anchor the NLL's sublevel set at the start point, at its first budget."""
         sublevel_set = sublevel.SublevelSet(
-            self.emp_theta, self._projection_loss(), self._initial_radius()
+            self.emp_theta,
+            self._projection_loss(),
+            self._initial_radius(),
+            self.hyperparameters.projection_bisections,
         )
         self.nll_init = sublevel_set.level
         return sublevel_set
@@ -703,20 +706,23 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             return -D.log_prob(S).mean().item()
 
     def _projection_loss(self) -> Callable[[ch.Tensor], float]:
-        """Return ``_compute_nll`` at a cost independent of the sample size.
+        """Return ``_compute_nll`` evaluated from one sample instead of all.
 
-        The projection bisects on the NLL up to 50 times a step. With
-        ``log p(x) = θ·T(x) − A(θ) + log h(x)``, the mean NLL is
-        ``A(θ) − θ·mean T(S)`` plus a constant, and ``A(θ)`` is read off the
-        log density at one sample. The constant is matched to
-        ``_compute_nll`` at ``emp_theta``. A family whose log density is not
-        of that form overrides this to return ``_compute_nll``.
+        The projection evaluates the NLL once per bisection, up to
+        ``projection_bisections`` times a step, so each evaluation must not
+        loop over the sample. With ``log p(x) = θ·T(x) − A(θ) + log h(x)``,
+        the mean NLL is ``A(θ) − θ·mean T(S)`` plus a constant independent
+        of θ. ``A(θ)`` is read off the log density at a single sample, the
+        constant is matched to ``_compute_nll`` at ``emp_theta``, and
+        ``mean T(S)`` is computed once here. A family whose log density is
+        not of that form overrides this to return ``_compute_nll``.
 
         Returns:
-            Maps theta to the mean NLL of the training sample.
+            Maps theta to the mean NLL of the training sample, in theta's
+            dtype.
         """
         dataset = self._train_dataset
-        statistic = dataset.S_grad.double()
+        statistic = dataset.S_grad
         mean = statistic.mean(0)
         # The sample nearest the mean statistic keeps both terms small.
         nearest = int((statistic - mean).norm(dim=1).argmin())
@@ -727,7 +733,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             with ch.no_grad():
                 log_prob = self._unvalidated_dist(theta, self.dims).log_prob(point)
                 # _compute_nll averages every entry log_prob returns.
-                return float(theta.double() @ shift) / log_prob.numel() - float(
+                return float(theta @ shift.to(theta.dtype)) / log_prob.numel() - float(
                     log_prob.mean()
                 )
 
