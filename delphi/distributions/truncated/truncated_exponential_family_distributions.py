@@ -27,7 +27,7 @@ from delphi.distributions.truncated import distributions, losses, summary
 from delphi.models.psgd import PSGDModel
 import delphi.oracle
 from delphi.probability.exponential_family import exponential_family_distribution
-from delphi.projection_sets import sublevel
+from delphi.projection_sets import domain, sublevel
 from delphi.sampling import rng
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transformed
 import delphi.trainer
@@ -225,6 +225,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # the config asks for preconditioning; set per run.
         self._preconditioner: Optional[ch.Tensor] = None
         self._gradient_hook: Optional[ch.utils.hooks.RemovableHandle] = None
+        # The domain anchored at theta before the current step.
+        self._domain_set: Optional[domain.DomainSet] = None
 
     @property
     def emp_theta(self) -> ch.Tensor:
@@ -731,16 +733,27 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             )
         return family.to_canonical(theta).chunk(len(self.estimate_suffixes))
 
+    def step_pre_hook(self, optimizer, args, kwargs) -> None:
+        super().step_pre_hook(optimizer, args, kwargs)
+        self._domain_set = domain.DomainSet(
+            self.theta.detach().clone(),
+            self._constraints,
+            self.hyperparameters.boundary_bisections,
+        )
+
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Keep theta in its domain, and optionally on the NLL sublevel set.
 
-        The constraints always apply: a step can leave the parameter's domain
-        whether or not the projection is on. With ``project`` set, theta is
-        then projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
-        al. (2025), Algorithm 2.
+        A step that leaves the domain is shortened by ``DomainSet``'s
+        fraction-to-boundary rule. With ``project`` set, theta is then
+        projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
+        al. (2025), Algorithm 2, which lies inside the domain since the
+        untruncated NLL is infinite outside it.
         """
+        super().step_post_hook(optimizer, args, kwargs)
         with ch.no_grad():
-            self._write_theta(self._constraints(self.theta))
+            domain_set = _required(self._domain_set, "the step's domain set")
+            self._write_theta(domain_set.project(self.theta))
             # A warm start runs before the first phase builds the set.
             if self.hyperparameters.project and self.projection_set is not None:
                 self._write_theta(self._constraints(self.project(self.theta)))
