@@ -27,7 +27,7 @@ from delphi.distributions.truncated import distributions, losses, summary
 from delphi.models.psgd import PSGDModel
 import delphi.oracle
 from delphi.probability.exponential_family import exponential_family_distribution
-from delphi.projection_sets import sublevel
+from delphi.projection_sets import domain, sublevel
 from delphi.sampling import rng
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transformed
 import delphi.trainer
@@ -85,10 +85,6 @@ def _flatten_draws(
 _ConfigT = TypeVar(
     "_ConfigT", bound=exponential_family.TruncatedExponentialFamilyDistributionConfig
 )
-
-
-# Halvings locating where a step leaves the domain: 2^-30 of the step.
-_BOUNDARY_BISECTIONS = 30
 
 
 class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instance-attributes
@@ -229,8 +225,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # the config asks for preconditioning; set per run.
         self._preconditioner: Optional[ch.Tensor] = None
         self._gradient_hook: Optional[ch.utils.hooks.RemovableHandle] = None
-        # Theta before the current step, which the step falls back toward.
-        self._step_start: Optional[ch.Tensor] = None
+        # The domain anchored at theta before the current step.
+        self._domain_set: Optional[domain.DomainSet] = None
 
     @property
     def emp_theta(self) -> ch.Tensor:
@@ -785,19 +781,26 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return family.to_canonical(theta).chunk(len(self.estimate_suffixes))
 
     def step_pre_hook(self, optimizer, args, kwargs) -> None:
-        self._step_start = self.theta.detach().clone()
+        super().step_pre_hook(optimizer, args, kwargs)
+        self._domain_set = domain.DomainSet(
+            self.theta.detach().clone(),
+            self._constraints,
+            self.hyperparameters.boundary_bisections,
+        )
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Keep theta in its domain, and optionally on the NLL sublevel set.
 
-        A step that leaves the domain is shortened to half the way to its
-        boundary rather than clamped onto it: a parameter at the boundary is
-        degenerate, and its draws overflow. With ``project`` set, theta is
-        then projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
-        al. (2025), Algorithm 2.
+        A step that leaves the domain is shortened by ``DomainSet``'s
+        fraction-to-boundary rule. With ``project`` set, theta is then
+        projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
+        al. (2025), Algorithm 2, which lies inside the domain since the
+        untruncated NLL is infinite outside it.
         """
+        super().step_post_hook(optimizer, args, kwargs)
         with ch.no_grad():
-            self._write_theta(self._interior_step(self._step_start, self.theta))
+            domain_set = _required(self._domain_set, "the step's domain set")
+            self._write_theta(domain_set.project(self.theta))
             # A warm start runs before the first phase builds the set.
             if self.hyperparameters.project and self.projection_set is not None:
                 self._write_theta(self._constraints(self.project(self.theta)))
@@ -805,41 +808,6 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def _write_theta(self, value: ch.Tensor) -> None:
         """Write a projected theta value back to the parameter storage."""
         self.theta.copy_(value)
-
-    def _in_domain(self, theta: ch.Tensor) -> bool:
-        """Return whether ``_constraints`` leaves theta (nearly) unchanged."""
-        if not bool(ch.isfinite(theta).all()):
-            return False
-        moved = float((self._constraints(theta) - theta).abs().max())
-        return moved <= 1e-6 * (1.0 + float(theta.abs().max()))
-
-    def _interior_step(self, start: Optional[ch.Tensor], end: ch.Tensor) -> ch.Tensor:
-        """Return end, or the point halfway from start to the domain's edge.
-
-        Args:
-            start: Theta before the step, inside the domain; None clamps end.
-            end: Theta after the step.
-
-        Returns:
-            end if it lies in the domain; otherwise the point of the segment
-            from start toward end halfway to where it leaves the domain, or
-            start itself if end is not finite.
-        """
-        end = end.detach()
-        if self._in_domain(end):
-            return end
-        if start is None or not self._in_domain(start):
-            return self._constraints(end)
-        if not bool(ch.isfinite(end).all()):
-            return start
-        inside, outside = 0.0, 1.0
-        for _ in range(_BOUNDARY_BISECTIONS):
-            middle = (inside + outside) / 2.0
-            if self._in_domain(start + middle * (end - start)):
-                inside = middle
-            else:
-                outside = middle
-        return start + (inside / 2.0) * (end - start)
 
     def __str__(self):
         """Return a human-readable name for this distribution."""
