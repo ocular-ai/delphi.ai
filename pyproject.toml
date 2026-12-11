@@ -72,7 +72,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
 # Tests live beside the code they cover, named <module>_test.py, so both
 # the discovery pattern and the search root differ from the defaults.
 python_files = ["*_test.py"]
-testpaths = ["delphi"]
+testpaths = ["delphi", "tools"]
 # Fits over a minute are slow: CI skips them; locally they run by default,
 # and `just test -m "not slow"` drops them. Fits of ten seconds to a minute
 # are long: a PR runs neither, and the merge queue runs the long ones.

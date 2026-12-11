@@ -8,8 +8,10 @@ This file defines coding conventions for delphi.ai. All code must follow the
 
 ## Development
 
-- Install dependencies with `just install`; run tools through `just` or
-  `poetry run`.
+- Install dependencies with `just install`, and run every tool through a
+  `just` recipe. Never call `poetry` directly, in commands, docs or CI
+  workflows: the justfile is the one place that does. If no recipe fits,
+  add one.
 - Read nearby code, configs, and tests before editing. Follow existing model
   interfaces and hooks; keep training orchestration in the trainer.
 - Keep changes focused. Add or update tests when behavior changes.
@@ -36,8 +38,8 @@ suite. Locally, check only what the change touches:
 ```bash
 just lint
 just fmt
-poetry run pylint --errors-only <changed files>
-poetry run mypy <changed files>
+just pylint <changed files>
+just typecheck <changed files>
 just test <changed test files> -m "not slow"
 ```
 
@@ -345,7 +347,11 @@ if TYPE_CHECKING:
 
 ## Exceptions
 
-- Raise specific exception types; never raise bare `Exception` or `BaseException`.
+- Raise only classes from `delphi.base.errors`, each of which also
+  subclasses the builtin it refines; never raise a bare builtin. When none
+  fits, add a subclass there. Scripts under `tools/` define theirs in
+  `tools/errors.py`, subclassing `errors.BaseError` too.
+  `NotImplementedError` stays for abstract methods.
 - Never use a bare `except:` clause; catch specific exceptions.
 - Keep `try` blocks as small as possible.
 - Use `finally` for cleanup; prefer `with` statements for resource management.
@@ -354,15 +360,17 @@ if TYPE_CHECKING:
 ```python
 # correct
 try:
-    value = mapping[key]
-except KeyError:
-    raise ValueError(f"Key {key!r} not found.") from None
+    scale = float(scale)
+except TypeError:
+    raise errors.InvalidArgumentTypeError(
+        f"scale must be a number: {scale!r}."
+    ) from None
 
-# wrong
+# wrong: a bare except, and a builtin raised
 try:
-    value = mapping[key]
+    scale = float(scale)
 except:
-    pass
+    raise TypeError("bad scale")
 ```
 
 ## Classes
@@ -406,6 +414,11 @@ def build_loader(dataset, extras=[]):
 - Avoid mutable module-level state.
 - Module-level constants are encouraged; name them `UPPER_WITH_UNDER`.
 - If mutable global state is unavoidable, prefix with `_` and document why.
+
+## Scripts
+
+- Command-line scripts live in `tools/`, take their arguments through
+  Google Fire (`fire.Fire(...)`), never argparse, and get a `just` recipe.
 
 ## Main Guard
 

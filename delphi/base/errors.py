@@ -19,3 +19,7 @@ class InvalidArgumentTypeError(BaseError, TypeError):
 
     For a right-typed argument with a bad value, raise ValueError.
     """
+
+
+class ProfilingError(BaseError, RuntimeError):
+    """Raised when a profiling or test-timing tool cannot finish."""
