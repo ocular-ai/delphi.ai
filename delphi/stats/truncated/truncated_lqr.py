@@ -6,6 +6,7 @@ Three phase algorithm that removes bias from the case when there is
 truncation bias in a LQR dynamical system.
 """
 
+from collections.abc import Callable
 import logging
 from typing import Optional, Protocol
 
@@ -13,6 +14,7 @@ from cox.store import Store
 import numpy as np
 import torch as ch
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.stats.truncated import lqr, regression
 from delphi.stats import linear_model
@@ -24,12 +26,21 @@ logger.setLevel(logging.INFO)
 
 
 class DataGenerator(Protocol):  # pylint: disable=too-few-public-methods
-    """A dynamical-system data generator with a known noise variance."""
+    """A truncated system ``x_{t+1} = x_t A + u_t B + w_t``, over row vectors.
+
+    Attributes:
+        noise_var: The covariance of ``w_t``.
+    """
 
     noise_var: ch.Tensor
 
-    def __call__(self, *args, **kwargs):
-        """Generate the next sample."""
+    def __call__(
+        self, x_t: ch.Tensor, u_t: ch.Tensor
+    ) -> Optional[tuple[ch.Tensor, ch.Tensor]]:
+        """Return ``(x_{t+1}, u_t)``, or None if the set truncates x_{t+1}.
+
+        None ends the trajectory.
+        """
 
 
 class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
@@ -111,6 +122,38 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         fields = set(regression.TruncatedLinearDynamicalSystemConfig.model_fields)
         return {key: value for key, value in settings.items() if key in fields}
 
+    def _budgeted_generator(
+        self, collection: str
+    ) -> Callable[[ch.Tensor, ch.Tensor], Optional[tuple[ch.Tensor, ch.Tensor]]]:
+        """Return gen_data, limited to max_generator_calls calls.
+
+        Args:
+            collection: The method collecting, named in the error.
+        """
+        budget = self.hyperparameters.max_generator_calls
+        calls = 0
+
+        def step(x_t, u_t):
+            nonlocal calls
+            if calls == budget:
+                raise errors.SamplingBudgetExceeded(
+                    f"{collection} called gen_data {budget} times without "
+                    "reaching its T_*, num_traj_* or target_thickness budget. "
+                    "Raise max_generator_calls, or lower those budgets."
+                )
+            calls += 1
+            return self.gen_data(x_t, u_t=u_t)
+
+        return step
+
+    def _collecting(self, rows: int, budget: int, covariate_matrix: ch.Tensor) -> bool:
+        """Return whether a collection is below its step and thickness budgets."""
+        return (
+            rows < budget
+            and helpers.calc_thickness(covariate_matrix)
+            < self.hyperparameters.target_thickness
+        )
+
     def fit(self):
         """Run all three phases of the truncated LQR algorithm."""
         self.run_phase_one()
@@ -128,8 +171,8 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
           number of trajectories taken
         """
         logger.info("begin cold start phase one...")
+        step = self._budgeted_generator("run_phase_one")
         num_trajectories = 1
-        total_samples = 0
         x_t = ch.zeros((1, self.d))
         X, Y, U = ch.tensor([]), ch.tensor([]), ch.tensor([])  # pylint: disable=invalid-name
         covariate_matrix = ch.zeros([self.d, self.d])
@@ -140,8 +183,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             and helpers.calc_thickness(covariate_matrix)
             < self.hyperparameters.target_thickness
         ):
-            sample = self.gen_data(x_t, u_t=ch.zeros((1, self.m)))
-            total_samples += 1
+            sample = step(x_t, ch.zeros((1, self.m)))
             if sample is not None:
                 y_t, u_t = sample
                 X, Y, U = ch.cat((X, x_t)), ch.cat((Y, y_t)), ch.cat((U, u_t))
@@ -160,6 +202,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
                 self.hyperparameters.alpha,
                 noise_var=self.gen_data.noise_var,
                 dependent=True,
+                fit_intercept=False,
                 generator=self.generator,
                 hyperparameters=self._lds_hyperparameters(),
             )
@@ -177,6 +220,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
           store: cox.store.Store for logging
         """
         logger.info("begin cold start phase two...")
+        step = self._budgeted_generator("run_phase_two")
         total_samples, index = 0, 0
         xt, id_ = ch.zeros([1, self.d]), ch.eye(self.m)
         U, Y = ch.tensor([]), ch.tensor([])  # pylint: disable=invalid-name
@@ -189,7 +233,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             < self.hyperparameters.target_thickness
         ):
             u = (self.c * id_[index])[None, ...]
-            sample = self.gen_data(xt, u_t=u)
+            sample = step(xt, u)
 
             total_samples += 1
             if sample is not None:
@@ -207,6 +251,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
                 self.hyperparameters.alpha,
                 noise_var=self.gen_data.noise_var,
                 dependent=True,
+                fit_intercept=False,
                 generator=self.generator,
                 hyperparameters=self._lds_hyperparameters(),
             )
@@ -249,64 +294,59 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         return (-b @ ch.linalg.inv(b.T @ b) @ a.T @ x.T).T  # pylint: disable=not-callable
 
     def generate_samples_B(self):  # pylint: disable=invalid-name,too-many-locals
-        """Generate samples focused on estimating matrix B."""
+        """Generate samples focused on estimating matrix B.
+
+        Returns:
+            The states, inputs and next states, as (X, U, Y).
+
+        Raises:
+            errors.SamplingBudgetExceeded: If gen_data is called
+                max_generator_calls times before a stopping rule holds.
+        """
         logger.info("begin b focused part...")
-        traj, total_samples = 0, 0
-        X, Y, U = ch.zeros([1, self.d]), ch.zeros([1, self.d]), ch.zeros([1, self.m])  # pylint: disable=invalid-name
-        index = 0
+        step = self._budgeted_generator("generate_samples_B")
+        budget = self.hyperparameters.T_gen_samples_B
+        traj, index = 0, 0
+        X, Y, U = ch.zeros([0, self.d]), ch.zeros([0, self.d]), ch.zeros([0, self.m])  # pylint: disable=invalid-name
         id_ = ch.eye(self.m)
         covariate_matrix = ch.zeros([self.d + self.m, self.d + self.m])
 
-        xt = ch.zeros((1, self.d))
-        target = (
-            1 / (self.hyperparameters.eps2**2) - 1 / (self.hyperparameters.eps1**2)
-        ) * 4
-        target_mat = ch.zeros([self.d + self.m, self.d + self.m])
-        np.fill_diagonal(target_mat.numpy(), [0] * self.d + [target] * self.m)
-
-        while (
-            traj < self.hyperparameters.num_traj_gen_samples_B
-            and X.size(0) < self.hyperparameters.T_gen_samples_B
-            and helpers.calc_thickness(covariate_matrix)
-            < self.hyperparameters.target_thickness
+        while traj < self.hyperparameters.num_traj_gen_samples_B and self._collecting(
+            X.size(0), budget, covariate_matrix
         ):
             traj += 1
             xt = ch.zeros((1, self.d))
             responsive = True
-            while responsive:
-                ut = (self.hyperparameters.gamma * id_[index])[None, ...]
-                sample = self.gen_data(xt, u_t=ut)
-                total_samples += 1
-                if sample is not None:
+            while responsive and self._collecting(X.size(0), budget, covariate_matrix):
+                sample = step(xt, (self.hyperparameters.gamma * id_[index])[None, ...])
+                if sample is None:
+                    break
+                yt, ut = sample
+                X, Y, U = ch.cat((X, xt)), ch.cat((Y, yt)), ch.cat((U, ut))
+                xu = ch.cat([xt, ut], dim=1)
+                covariate_matrix += xu.T @ xu
+                xt = yt
+                index = (index + 1) % self.m
+                while self._collecting(X.size(0), budget, covariate_matrix):
+                    sample = step(
+                        xt, self.calculate_u_t_one(self.A_hat_, self.B_hat_, xt)
+                    )
+                    if sample is None:
+                        responsive = False
+                        break
                     yt, ut = sample
                     X, Y, U = ch.cat((X, xt)), ch.cat((Y, yt)), ch.cat((U, ut))
                     xu = ch.cat([xt, ut], dim=1)
                     covariate_matrix += xu.T @ xu
                     xt = yt
-                    index = (index + 1) % self.m
-                else:
-                    break
-                while True:
-                    ut = self.calculate_u_t_one(self.A_hat_, self.B_hat_, xt)
-                    sample = self.gen_data(xt, u_t=ut)
-                    total_samples += 1
-                    if sample is not None:
-                        yt, ut = sample
-                        X, Y, U = ch.cat((X, xt)), ch.cat((Y, yt)), ch.cat((U, ut))
-                        xu = ch.cat([xt, ut], dim=1)
-                        covariate_matrix += xu.T @ xu
-                        xt = yt
-                        if sample[0].norm() <= 2 * np.sqrt(self.d):
-                            break
-                    else:
-                        responsive = False
+                    if yt.norm() <= 2 * np.sqrt(self.d):
                         break
             logger.info(
                 "number of trajectories: %s; number of samples collected: %s",
                 traj,
                 X.size(0),
             )
-        return X[1:], U[1:], Y[1:]
+        return X, U, Y
 
     @staticmethod
     def calculate_u_t_two(_a, b, gamma_e_i):  # pylint: disable=invalid-name
@@ -319,70 +359,66 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         return (-b @ ch.linalg.inv(b.T @ b) @ a.T @ x.T).T  # pylint: disable=not-callable
 
     def generate_samples_A(self):  # pylint: disable=invalid-name,too-many-locals
-        """Generate samples focused on estimating matrix A."""
+        """Generate samples focused on estimating matrix A.
+
+        Returns:
+            The states, inputs and next states, as (X, U, Y).
+
+        Raises:
+            errors.SamplingBudgetExceeded: If gen_data is called
+                max_generator_calls times before a stopping rule holds.
+        """
         logger.info("begin a focused part...")
+        step = self._budgeted_generator("generate_samples_A")
+        budget = self.hyperparameters.T_gen_samples_A
+        traj, index = 0, 0
+        X, Y, U = ch.zeros([0, self.d]), ch.zeros([0, self.d]), ch.zeros([0, self.m])  # pylint: disable=invalid-name
+        id_ = ch.eye(self.d)
         covariate_matrix = ch.zeros([self.d + self.m, self.d + self.m])
 
-        traj, total_samples = 0, 0
-        X, Y, U = ch.zeros([1, self.d]), ch.zeros([1, self.d]), ch.zeros([1, self.m])  # pylint: disable=invalid-name
-        index = 0
-        id_ = ch.eye(self.d)
-
-        # Break based on the number of samples collected or number of trajectories.
-        while (
-            traj < self.hyperparameters.num_traj_gen_samples_A
-            and X.size(0) < self.hyperparameters.T_gen_samples_A
-            and helpers.calc_thickness(covariate_matrix)
-            < self.hyperparameters.target_thickness
+        while traj < self.hyperparameters.num_traj_gen_samples_A and self._collecting(
+            X.size(0), budget, covariate_matrix
         ):
             xt = ch.zeros(1, self.d)
             traj += 1
-            # While the system is responsive.
             responsive = True
-            while responsive:
+            while responsive and self._collecting(X.size(0), budget, covariate_matrix):
                 ut = self.calculate_u_t_two(
                     self.A_hat_, self.B_hat_, self.hyperparameters.gamma * id_[index]
                 )
-                sample = self.gen_data(xt, u_t=ut)
-                if sample is not None:
-                    yt, ut = sample
-                    xt = yt
-                    sample = self.gen_data(xt, u_t=ch.zeros(ut.size()))
-                    total_samples += 1
-                    if sample is not None:
-                        yt, ut = sample
-                        X, Y, U = ch.cat((X, xt)), ch.cat((Y, yt)), ch.cat((U, ut))
-                        xu = ch.cat([xt, ut], dim=1)
-                        covariate_matrix += xu.T @ xu
-                        xt = yt
-                        index = (index + 1) % self.d
-                    else:
-                        break
-                else:
+                sample = step(xt, ut)
+                if sample is None:
                     break
-                while True:
-                    ut = self.calculate_u_t_three(self.A_hat_, self.B_hat_, xt)
-                    sample = self.gen_data(xt, u_t=ut)
-                    total_samples += 1
-                    if sample is not None:
-                        yt, ut = sample
-                        X, Y, U = ch.cat((X, xt)), ch.cat((Y, yt)), ch.cat((U, ut))
-                        xu = ch.cat([xt, ut], dim=1)
-                        covariate_matrix += xu.T @ xu
-                        xt = yt
-                        if sample[0].norm() <= self.hyperparameters.R + 3 * np.sqrt(
-                            self.d
-                        ):
-                            break
-                    else:
+                xt = sample[0]
+                sample = step(xt, ch.zeros(ut.size()))
+                if sample is None:
+                    break
+                yt, ut = sample
+                X, Y, U = ch.cat((X, xt)), ch.cat((Y, yt)), ch.cat((U, ut))
+                xu = ch.cat([xt, ut], dim=1)
+                covariate_matrix += xu.T @ xu
+                xt = yt
+                index = (index + 1) % self.d
+                while self._collecting(X.size(0), budget, covariate_matrix):
+                    sample = step(
+                        xt, self.calculate_u_t_three(self.A_hat_, self.B_hat_, xt)
+                    )
+                    if sample is None:
                         responsive = False
+                        break
+                    yt, ut = sample
+                    X, Y, U = ch.cat((X, xt)), ch.cat((Y, yt)), ch.cat((U, ut))
+                    xu = ch.cat([xt, ut], dim=1)
+                    covariate_matrix += xu.T @ xu
+                    xt = yt
+                    if yt.norm() <= self.hyperparameters.R + 3 * np.sqrt(self.d):
                         break
             logger.info(
                 "number of trajectories: %s; number of samples collected: %s",
                 traj,
                 X.size(0),
             )
-        return X[1:], U[1:], Y[1:]
+        return X, U, Y
 
     def run_warm_phase(self, store: Store = None) -> None:
         """Run the warm start phase of the algorithm."""
@@ -416,6 +452,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
                     noise_var=self.gen_data.noise_var,
                     emp_weight=coef_concat,
                     dependent=True,
+                    fit_intercept=False,
                     generator=self.generator,
                     hyperparameters=self._lds_hyperparameters(),
                 )

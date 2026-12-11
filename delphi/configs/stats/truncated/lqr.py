@@ -26,6 +26,10 @@ class TruncatedLQRConfig(TruncatedLinearModelConfig):
         T_phase_two: Step budget for phase two.
         T_gen_samples_A: Step budget for generating A samples.
         T_gen_samples_B: Step budget for generating B samples.
+        max_generator_calls: Calls to gen_data one phase, or one call of
+            generate_samples_A or generate_samples_B, may make before it
+            raises SamplingBudgetExceeded; bounds a generator whose
+            trajectories never end before the budgets above are met.
         R: Radius of the truncation ball.
         U_A: Spectral norm bound on A.
         U_B: Spectral norm bound on B.
@@ -46,6 +50,7 @@ class TruncatedLQRConfig(TruncatedLinearModelConfig):
     T_phase_two: int = pydantic.Field(default=int(1e100), ge=1)
     T_gen_samples_A: int = pydantic.Field(default=int(1e100), ge=1)
     T_gen_samples_B: int = pydantic.Field(default=int(1e100), ge=1)
+    max_generator_calls: int = pydantic.Field(default=100_000, ge=1)
     R: float = pydantic.Field(gt=0.0)
     U_A: float = pydantic.Field(gt=0.0)
     U_B: float = pydantic.Field(gt=0.0)
