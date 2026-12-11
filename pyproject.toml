@@ -25,8 +25,14 @@ classifiers = [
     "Typing :: Typed",
 ]
 packages = [{ include = "delphi" }]
-# The tests sit beside the modules they cover; users need none of them.
-exclude = ["delphi/**/tests/**", "delphi/tests/**"]
+# The tests sit beside the modules they cover, and the experiments and
+# notebooks measure the package; users need none of them.
+exclude = [
+    "delphi/**/tests/**",
+    "delphi/tests/**",
+    "experiments/**",
+    "notebooks/**",
+]
 
 [tool.poetry.dependencies]
 python = ">=3.10,<3.15"
@@ -63,6 +69,18 @@ pytest-xdist = "^3"
 pytest-split = "^0.11"
 fire = "^0.7.1"
 
+# The experiments' own dependencies, installed by `just install-experiments`.
+[tool.poetry.group.experiments]
+optional = true
+
+[tool.poetry.group.experiments.dependencies]
+jupyter = "*"
+matplotlib = "*"
+nbclient = "*"
+# 3.6 calls R_getVar, which R gained only in 4.5.
+rpy2 = "<3.6"
+scipy = "*"
+
 [build-system]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
@@ -72,7 +90,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
 # Tests live beside the code they cover, named <module>_test.py, so both
 # the discovery pattern and the search root differ from the defaults.
 python_files = ["*_test.py"]
-testpaths = ["delphi"]
+testpaths = ["delphi", "experiments"]
 # Fits over a minute are slow: CI skips them; locally they run by default,
 # and `just test -m "not slow"` drops them. Fits of ten seconds to a minute
 # are long: a PR runs neither, and the merge queue runs the long ones.
