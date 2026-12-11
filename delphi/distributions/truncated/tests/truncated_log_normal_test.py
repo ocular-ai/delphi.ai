@@ -9,8 +9,9 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_log_normal
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -18,7 +19,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 
 def _fit(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     target: torch.distributions.LogNormal,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     known: helpers.Known = True,
@@ -42,8 +43,8 @@ def _fit(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         coordinates.
     """
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(target, phi, 10000)
-    log_s = ch.log(sample.S)
+    sample = synthetic.sample_truncated(target, phi, 10000)
+    log_s = ch.log(sample.samples)
     mean, std = log_s.mean(0), log_s.std(0)
     args = (sample.alpha,) if pass_alpha else ()
     truncated = helpers.build(
@@ -75,7 +76,7 @@ def _fit(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     loc: ch.Tensor,
     scale: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -125,8 +126,8 @@ def test_one_dimension(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions(known):
     loc, scale = ch.tensor([0.0, 0.5]), ch.tensor([1.0, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.LogNormal(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 100.0),
@@ -138,8 +139,8 @@ def test_two_dimensions(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions_random_half_space(known):
     loc, scale = ch.tensor([0.0, 0.5]), ch.tensor([1.0, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2),
         torch.distributions.LogNormal(loc, scale),
         bounds=(-50.0, 50.0),
     )
@@ -178,8 +179,8 @@ def test_ten_dimensions_identity(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_one_dimension_small_mass(known):
     loc, scale = ch.tensor([0.0]), ch.tensor([1.0])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.LogNormal(loc, scale),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 100.0),
@@ -200,8 +201,8 @@ def test_one_dimension_small_mass(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_ten_dimensions_sum_threshold(known):
     loc, scale = ch.linspace(-0.5, 0.5, 10), ch.linspace(0.5, 1.0, 10)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.LogNormal(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 500.0),
@@ -249,8 +250,8 @@ def test_indistinguishable_pair(known):
 @pytest.mark.slow
 def test_twenty_dimensions_sum_threshold():
     loc, scale = ch.linspace(-0.5, 0.5, 20), ch.linspace(0.5, 1.0, 20)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.LogNormal(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 1000.0),

@@ -8,8 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_gumbel
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -18,7 +19,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     loc: ch.Tensor,
     scale: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -57,8 +58,8 @@ def test_one_dimension(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions(known):
     loc, scale = ch.tensor([1.0, -1.0]), ch.tensor([2.0, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Gumbel(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(-50.0, 50.0),
@@ -88,8 +89,8 @@ def test_two_dimensions(known):
 )
 def test_two_dimensions_random_half_space(known):
     loc, scale = ch.tensor([1.0, -1.0]), ch.tensor([2.0, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2),
         torch.distributions.Gumbel(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(-50.0, 50.0),
@@ -133,8 +134,8 @@ def test_ten_dimensions_identity(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_one_dimension_small_mass(known):
     loc, scale = ch.tensor([1.0]), ch.tensor([2.0])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0, below=True),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0, below=True),
         torch.distributions.Gumbel(loc, scale),
         target_alpha=(0.008, 0.02),
         bounds=(-50.0, 50.0),
@@ -152,8 +153,8 @@ def test_one_dimension_small_mass(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_ten_dimensions_sum_threshold(known):
     loc, scale = ch.linspace(-2.0, 2.0, 10), ch.linspace(0.5, 2.0, 10)
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.sum_threshold, below=True),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.sum_threshold, below=True),
         torch.distributions.Gumbel(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(-200.0, 200.0),
@@ -191,8 +192,8 @@ def test_indistinguishable_pair(known):
 @helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     loc, scale = ch.linspace(-2.0, 2.0, 20), ch.linspace(0.5, 2.0, 20)
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.sum_threshold, below=True),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.sum_threshold, below=True),
         torch.distributions.Gumbel(loc, scale),
         target_alpha=(0.008, 0.02),
         bounds=(-400.0, 400.0),

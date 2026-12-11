@@ -16,8 +16,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_multinomial
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -50,7 +51,7 @@ def multinomial_kl_divergence(
 
 def _recovers(
     probs: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -85,8 +86,8 @@ def test_three_categories(known):
 @helpers.KNOWN_AND_UNKNOWN_CI
 def test_three_categories_random_half_space(known):
     probs = ch.tensor([0.2, 0.3, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 3),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 3),
         torch.distributions.Multinomial(_TRIALS, probs),
         target_alpha=(0.10, 0.40),
         bounds=(-20.0, 20.0),
@@ -122,8 +123,8 @@ def test_ten_categories_identity(known):
 @helpers.KNOWN_AND_UNKNOWN_CI
 def test_three_categories_small_mass(known):
     probs = ch.tensor([0.2, 0.3, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Multinomial(_TRIALS, probs),
         target_alpha=(0.005, 0.03),
         bounds=(-1.0, 11.0),
@@ -135,8 +136,8 @@ def test_three_categories_small_mass(known):
 def test_ten_categories_random_half_space(known):
     probs = ch.linspace(1.0, 2.0, 10)
     probs = probs / probs.sum()
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 10),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 10),
         torch.distributions.Multinomial(_TRIALS, probs),
         target_alpha=(0.10, 0.40),
         bounds=(-20.0, 20.0),
@@ -183,8 +184,8 @@ def test_unknown_truncation_raises():
 def test_twenty_categories_random_half_space():
     probs = ch.linspace(1.0, 2.0, 20)
     probs = probs / probs.sum()
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 20),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 20),
         torch.distributions.Multinomial(_TRIALS, probs),
         target_alpha=(0.10, 0.40),
         bounds=(-40.0, 40.0),

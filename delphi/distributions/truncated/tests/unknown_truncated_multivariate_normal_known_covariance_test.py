@@ -11,12 +11,12 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import (
     unknown_truncated_multivariate_normal_known_covariance,
 )
 from delphi.distributions.truncated.tests import (
     helpers,
-    truncation_sets,
     unknown_truncation,
 )
 
@@ -28,7 +28,7 @@ _ESTIMATOR = unknown_truncated_multivariate_normal_known_covariance.UnknownTrunc
 def _recovers(
     loc: ch.Tensor,
     covariance_matrix: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     tolerances: Optional[dict[str, float]] = None,
 ) -> None:
     target = torch.distributions.MultivariateNormal(loc, covariance_matrix)
@@ -67,7 +67,7 @@ def test_three_dimensional_polytope():
     _recovers(
         ch.tensor([0.5, -0.3, 0.2]),
         unknown_truncation.CORRELATED_3D,
-        truncation_sets.random_polytope(0, 3, 3, 0.5),
+        synthetic.random_polytope(0, 3, 3, 0.5),
     )
 
 
@@ -93,7 +93,7 @@ def test_sierpinski_triangle(loc):
     _recovers(
         ch.tensor(loc),
         ch.eye(2),
-        truncation_sets.sierpinski(3),
+        synthetic.sierpinski(3),
         tolerances={"ema": 0.02, "avg": 0.02},
     )
 
@@ -101,7 +101,7 @@ def test_sierpinski_triangle(loc):
 @pytest.mark.long
 def test_sierpinski_pair_is_told_apart():
     """Figure 1's two Gaussians leave samples whose means nearly coincide."""
-    phi = truncation_sets.sierpinski(3)
+    phi = synthetic.sierpinski(3)
     targets = tuple(
         torch.distributions.MultivariateNormal(ch.tensor(loc), ch.eye(2))
         for loc in _FIGURE_ONE_MEANS
@@ -109,12 +109,12 @@ def test_sierpinski_pair_is_told_apart():
     fits, naive = [], []
     for target in targets:
         ch.manual_seed(0)
-        sample = helpers.generate_truncated_distribution_dataset(target, phi, 20000)
+        sample = synthetic.sample_truncated(target, phi, 20000)
         model = _ESTIMATOR(ch.eye(2), sample.alpha)
-        model.fit(sample.S)
+        model.fit(sample.samples)
         fits.append(model)
         naive.append(
-            torch.distributions.MultivariateNormal(sample.S.mean(0), ch.eye(2))
+            torch.distributions.MultivariateNormal(sample.samples.mean(0), ch.eye(2))
         )
     for name in helpers.TOLERANCES:
         helpers.assert_distinguishes(

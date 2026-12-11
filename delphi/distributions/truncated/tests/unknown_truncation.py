@@ -8,6 +8,7 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated.tests import helpers
 
 CORRELATED = ch.tensor([[2.0, 0.5], [0.5, 1.0]])
@@ -33,7 +34,7 @@ def two_half_spaces(z: ch.Tensor) -> ch.Tensor:
 def assert_recovers(  # pylint: disable=too-many-arguments
     model: Any,
     target: torch.distributions.Distribution,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     estimate: Callable[[str], torch.distributions.Distribution],
     baseline: Callable[[ch.Tensor], torch.distributions.Distribution],
     dataset_size: int = 20000,
@@ -54,12 +55,12 @@ def assert_recovers(  # pylint: disable=too-many-arguments
             the true set disagree.
     """
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(target, phi, dataset_size)
-    model.fit(sample.S)
+    sample = synthetic.sample_truncated(target, phi, dataset_size)
+    model.fit(sample.samples)
     helpers.assert_recovers(
         estimate=estimate,
         divergence=lambda fitted: torch.distributions.kl.kl_divergence(fitted, target),
-        baseline=baseline(sample.S),
+        baseline=baseline(sample.samples),
         tolerances=tolerances,
     )
     ch.manual_seed(1)

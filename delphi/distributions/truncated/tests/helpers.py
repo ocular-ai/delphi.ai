@@ -9,78 +9,10 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_exponential_family_distributions
 import delphi.oracle
 from delphi.utils import constants
-
-# Read through .nonzero(), so a bool, int or float return all work.
-Oracle = Callable[[ch.Tensor], ch.Tensor]
-
-
-class TruncatedSample(NamedTuple):
-    """A truncated sample together with the draw it came from.
-
-    Attributes:
-        S: The accepted samples, the only data an estimator sees.
-        alpha: Empirical acceptance rate.
-        parent: Every sample drawn, accepted or not. Tests compare a fit
-            against the estimate this would have given, which isolates the
-            estimator's error from the sampling error both share.
-    """
-
-    S: ch.Tensor  # pylint: disable=invalid-name
-    alpha: float
-    parent: ch.Tensor
-
-
-def generate_truncated_distribution_dataset(
-    dist: torch.distributions.Distribution, phi: Oracle, dataset_size: int
-) -> TruncatedSample:
-    """Draw samples from dist that satisfy phi.
-
-    Repeatedly draws batches from dist, keeps samples where phi returns
-    True, and stops once dataset_size accepted samples have been collected.
-
-    Args:
-        dist: Source distribution with a .sample() method.
-        phi: Truncation oracle; returns a boolean mask over a batch.
-        dataset_size: Number of samples inside the truncation set to return.
-            Unrelated to the ``num_samples`` hyperparameter, which sets the
-            rejection draws backing a single gradient step.
-
-    Returns:
-        The accepted samples, the acceptance rate, and the full draw.
-    """
-    num_accepted, num_sampled = 0, 0
-
-    accepted: list[ch.Tensor] = []
-    drawn: list[ch.Tensor] = []
-    while num_accepted < dataset_size:
-        samples = dist.sample([dataset_size])
-        drawn.append(samples)
-        indices = phi(samples).nonzero()[:, 0]
-        accepted.append(samples[indices])
-        num_accepted += indices.size(0)
-        num_sampled += dataset_size
-    S = ch.cat(accepted)[:dataset_size]  # pylint: disable=invalid-name
-    alpha = num_accepted / num_sampled
-
-    return TruncatedSample(S, alpha, ch.cat(drawn))
-
-
-def correlated_normal(
-    dims: int, scale: float = 2.0
-) -> torch.distributions.MultivariateNormal:
-    """Return a normal with a nonzero mean and correlations of 0.5^|i - j|.
-
-    Args:
-        dims: Number of dimensions.
-        scale: The variance of every coordinate.
-    """
-    index = ch.arange(dims, dtype=ch.float32)
-    correlation = 0.5 ** (index[:, None] - index[None, :]).abs()
-    loc = ch.linspace(-1.0, 1.0, dims) if dims > 1 else ch.tensor([1.0])
-    return torch.distributions.MultivariateNormal(loc, scale * correlation)
 
 
 def kl_divergence(
@@ -109,7 +41,7 @@ class TruncatedModel(Protocol):
 class LearnedSetModel(TruncatedModel, Protocol):
     """A truncated model that learns its truncation set during fit."""
 
-    truncation_set_: Oracle
+    truncation_set_: synthetic.Oracle
 
 
 # The value of ``known`` that learns the set with the constrained learner;
@@ -221,7 +153,11 @@ def unknown_bounds(
 
 
 def build(
-    model_class: Callable[..., Any], phi: Oracle, known: Known, *args, **kwargs
+    model_class: Callable[..., Any],
+    phi: synthetic.Oracle,
+    known: Known,
+    *args,
+    **kwargs,
 ) -> Any:
     """Construct a model given phi, or with phi=None to learn the set.
 
@@ -254,7 +190,9 @@ def fit(model: Any, S: ch.Tensor) -> None:
 
 
 def set_error(
-    learned: Oracle, phi: Oracle, target: torch.distributions.Distribution
+    learned: synthetic.Oracle,
+    phi: synthetic.Oracle,
+    target: torch.distributions.Distribution,
 ) -> float:
     """Return the target's mass on which a learned set and phi disagree."""
     population = target.sample([100000])
@@ -266,7 +204,7 @@ def set_error(
 
 def assert_learned_set(
     model: LearnedSetModel,
-    phi: Oracle,
+    phi: synthetic.Oracle,
     target: torch.distributions.Distribution,
     set_tolerance: float = SET_TOLERANCE,
     to_model: Optional[Callable[[ch.Tensor], ch.Tensor]] = None,
@@ -424,7 +362,7 @@ def untruncated_mle(
 def assert_family_recovers(  # pylint: disable=too-many-arguments
     model_class: Callable[..., TruncatedModel],
     target: torch.distributions.Distribution,
-    phi: Oracle,
+    phi: synthetic.Oracle,
     parameter: Union[str, tuple[str, ...]],
     empirical: Callable[[ch.Tensor], Any],
     hyperparameters: Optional[dict] = None,
@@ -489,7 +427,7 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
             bound.
     """
     ch.manual_seed(0)
-    sample = generate_truncated_distribution_dataset(target, phi, dataset_size)
+    sample = synthetic.sample_truncated(target, phi, dataset_size)
     args = (sample.alpha,) if pass_alpha else ()
     truncated = build(
         model_class,
@@ -501,9 +439,9 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
     )
     if learns_set(known) and unlearnable:
         with pytest.raises(ValueError, match="truncation_set_degree"):
-            truncated.fit(sample.S)
+            truncated.fit(sample.samples)
         return None
-    fit(truncated, sample.S)
+    fit(truncated, sample.samples)
     if learns_set(known):
         assert_learned_set(truncated, phi, target, set_tolerance)
 
@@ -511,7 +449,7 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
     assert_recovers(
         estimate=lambda name: family.fitted(truncated, name),
         divergence=lambda fitted: divergence(fitted, target),
-        baseline=family.naive(empirical(sample.S)),
+        baseline=family.naive(empirical(sample.samples)),
         baseline_must_fail=baseline_must_fail,
         **(
             unknown_bounds(known, unknown_tolerances)
@@ -590,7 +528,7 @@ def assert_distinguishes(  # pylint: disable=too-many-arguments
 def assert_family_distinguishes(  # pylint: disable=too-many-arguments
     model_class: Callable[..., TruncatedModel],
     targets: tuple[torch.distributions.Distribution, torch.distributions.Distribution],
-    phi: Oracle,
+    phi: synthetic.Oracle,
     parameter: Union[str, tuple[str, ...]],
     empirical: Callable[[ch.Tensor], Any],
     hyperparameters: Optional[dict] = None,
@@ -637,7 +575,7 @@ def assert_family_distinguishes(  # pylint: disable=too-many-arguments
     fits, naive = [], []
     for target in targets:
         ch.manual_seed(0)
-        sample = generate_truncated_distribution_dataset(target, phi, dataset_size)
+        sample = synthetic.sample_truncated(target, phi, dataset_size)
         truncated = build(
             model_class,
             phi,
@@ -648,13 +586,13 @@ def assert_family_distinguishes(  # pylint: disable=too-many-arguments
         )
         if learns_set(known) and unlearnable:
             with pytest.raises(ValueError, match="truncation_set_degree"):
-                truncated.fit(sample.S)
+                truncated.fit(sample.samples)
             return
-        fit(truncated, sample.S)
+        fit(truncated, sample.samples)
         if learns_set(known):
             assert_learned_set(truncated, phi, target, set_tolerance)
         fits.append(truncated)
-        naive.append(family.naive(empirical(sample.S)))
+        naive.append(family.naive(empirical(sample.samples)))
 
     bound = {}
     if learns_set(known) and unknown_recovery_bound is not None:

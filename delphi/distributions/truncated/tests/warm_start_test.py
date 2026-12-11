@@ -4,8 +4,8 @@
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_beta, truncated_chi2
-from delphi.distributions.truncated.tests import helpers
 from delphi.probability.exponential_family import beta
 
 
@@ -16,12 +16,14 @@ def _phi(z):
 def _sample():
     ch.manual_seed(0)
     target = torch.distributions.Beta(ch.tensor([2.0]), ch.tensor([5.0]))
-    return helpers.generate_truncated_distribution_dataset(target, _phi, 10000)
+    return synthetic.sample_truncated(target, _phi, 10000)
 
 
 def _untruncated_log_likelihood(theta, sample):
     concentration1, concentration0 = beta.Beta.to_canonical(theta)
-    return torch.distributions.Beta(concentration1, concentration0).log_prob(sample.S)
+    return torch.distributions.Beta(concentration1, concentration0).log_prob(
+        sample.samples
+    )
 
 
 def test_raises_the_untruncated_likelihood():
@@ -34,8 +36,8 @@ def test_raises_the_untruncated_likelihood():
         sample.alpha,
         hyperparameters={"iterations": 1, "warm_start_iterations": 1000},
     )
-    cold.fit(sample.S)
-    warm.fit(sample.S)
+    cold.fit(sample.samples)
+    warm.fit(sample.samples)
     assert (
         _untruncated_log_likelihood(warm.emp_theta, sample).mean()
         > _untruncated_log_likelihood(cold.emp_theta, sample).mean()
@@ -49,7 +51,7 @@ def test_leaves_the_truncation_and_settings_alone():
         sample.alpha,
         hyperparameters={"iterations": 1, "warm_start_iterations": 1000},
     )
-    model.fit(sample.S)
+    model.fit(sample.samples)
     assert model.phi is _phi
     assert model.criterion_params[0] is _phi
     assert model.hyperparameters.iterations == 1
@@ -65,4 +67,4 @@ def test_families_without_a_closed_form_warm_start_by_default():
         sample.alpha,
         hyperparameters={"iterations": 1, "warm_start_iterations": None},
     )
-    assert off.fit(sample.S).procedure.warm_start is None
+    assert off.fit(sample.samples).procedure.warm_start is None

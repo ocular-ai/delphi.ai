@@ -11,8 +11,9 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_wishart
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 from delphi.probability.exponential_family import wishart
 from delphi.utils import helpers as helpers_lib
@@ -30,7 +31,7 @@ def _wishart(df: ch.Tensor, scale: ch.Tensor) -> wishart.Wishart:
 def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     df: ch.Tensor,
     scale: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -53,7 +54,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
 
 
 def _calibrated(set_family, df: ch.Tensor, scale: ch.Tensor, bounds, **kwargs):
-    return truncation_sets.calibrate(
+    return synthetic.calibrate(
         set_family, _wishart(df, scale), bounds=bounds, **kwargs
     ).phi
 
@@ -68,7 +69,7 @@ def test_first_diagonal_threshold(known):
         df=df,
         scale=_SCALE,
         phi=_calibrated(
-            functools.partial(truncation_sets.coordinate_threshold, 0),
+            functools.partial(synthetic.coordinate_threshold, 0),
             df,
             _SCALE,
             bounds=(0.0, 200.0),
@@ -104,7 +105,7 @@ def test_random_half_space(known):
         df=df,
         scale=_SCALE,
         phi=_calibrated(
-            functools.partial(truncation_sets.random_half_space, 0, 3),
+            functools.partial(synthetic.random_half_space, 0, 3),
             df,
             _SCALE,
             bounds=(-200.0, 200.0),
@@ -149,7 +150,7 @@ def test_three_by_three_sum_threshold(known):
         df=df,
         scale=scale,
         phi=_calibrated(
-            truncation_sets.sum_threshold,
+            synthetic.sum_threshold,
             df,
             scale,
             bounds=(0.0, 500.0),
@@ -173,7 +174,7 @@ def test_small_mass(known):
         df=df,
         scale=_SCALE,
         phi=_calibrated(
-            functools.partial(truncation_sets.coordinate_threshold, 0),
+            functools.partial(synthetic.coordinate_threshold, 0),
             df,
             _SCALE,
             bounds=(0.0, 200.0),
@@ -241,7 +242,7 @@ def test_six_by_six_small_mass(known):
         df=df,
         scale=scale,
         phi=_calibrated(
-            truncation_sets.sum_threshold,
+            synthetic.sum_threshold,
             df,
             scale,
             bounds=(0.0, 2000.0),

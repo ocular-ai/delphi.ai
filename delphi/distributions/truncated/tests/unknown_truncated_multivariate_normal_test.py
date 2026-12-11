@@ -13,14 +13,13 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import (
     losses,
     unknown_truncated_multivariate_normal,
     unknown_truncated_multivariate_normal_known_covariance,
 )
 from delphi.distributions.truncated.tests import (
-    helpers,
-    truncation_sets,
     unknown_truncation,
 )
 from delphi.torchnomials import polynomial
@@ -40,7 +39,7 @@ def _model(
 def _recovers(
     loc: ch.Tensor,
     covariance_matrix: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     dataset_size: int = 20000,
 ) -> None:
     target = torch.distributions.MultivariateNormal(loc, covariance_matrix)
@@ -65,7 +64,7 @@ def test_half_space():
     _recovers(
         ch.tensor([0.5, -0.5]),
         unknown_truncation.CORRELATED,
-        truncation_sets.coordinate_threshold(0, 0.5),
+        synthetic.coordinate_threshold(0, 0.5),
     )
 
 
@@ -91,7 +90,7 @@ def test_three_dimensional_polytope():
     _recovers(
         ch.tensor([0.5, -0.3, 0.2]),
         unknown_truncation.CORRELATED_3D,
-        truncation_sets.random_polytope(0, 3, 3, 0.5),
+        synthetic.random_polytope(0, 3, 3, 0.5),
     )
 
 
@@ -125,7 +124,7 @@ def test_terms_are_the_papers_objective(known_covariance: bool) -> None:
         ch.zeros(2), unknown_truncation.CORRELATED
     )
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(
+    sample = synthetic.sample_truncated(
         target, unknown_truncation.two_half_spaces, 2000
     )
     model: unknown_truncated_multivariate_normal.UnknownTruncationMultivariateNormalBase
@@ -140,13 +139,13 @@ def test_terms_are_the_papers_objective(known_covariance: bool) -> None:
                 hyperparameters={"iterations": 1, "degree": 4}
             )
         )
-    model.fit(sample.S)
+    model.fit(sample.samples)
     # The frame centers the sample, and whitens it unless the covariance is
     # known, when B = I makes the second moment drop out of h.
     mean, second = ch.zeros(2).double(), ch.eye(2).double()
     assert model.standardization_ is not None and model.recovered_set_ is not None
     assert model.emp_theta is not None
-    z = model.standardization_.transform(sample.S.double())[:50]
+    z = model.standardization_.transform(sample.samples.double())[:50]
     psi = model.recovered_set_.weighted_indicator(z)
     statistic, offset = model._statistic(z)  # pylint: disable=protected-access
     rows = ch.cat([statistic, offset[:, None], psi[:, None]], dim=1)
@@ -183,14 +182,14 @@ def test_exact_psi_puts_the_minimizer_at_the_truth():
         ch.tensor([0.5, -0.5]), unknown_truncation.CORRELATED
     )
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(
+    sample = synthetic.sample_truncated(
         target, unknown_truncation.two_half_spaces, 20000
     )
     model = unknown_truncated_multivariate_normal.UnknownTruncationMultivariateNormal(
         sample.alpha, hyperparameters={"iterations": 1, "degree": 2}
     )
-    model.fit(sample.S)
-    z = model.standardization_.transform(sample.S.double())
+    model.fit(sample.samples)
+    z = model.standardization_.transform(sample.samples.double())
     scale, center = model.standardization_.scale, model.standardization_.mean
     truth_in_frame = torch.distributions.MultivariateNormal(
         ch.linalg.solve(scale, target.loc.double() - center),  # pylint: disable=not-callable
@@ -233,11 +232,11 @@ def _descent_rows() -> tuple[ch.Tensor, ch.Tensor]:
     """Return a fitted model's descent rows and a point near its start."""
     target = torch.distributions.MultivariateNormal(ch.zeros(2), ch.eye(2))
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(
+    sample = synthetic.sample_truncated(
         target, unknown_truncation.two_half_spaces, 2000
     )
     model = _model(hyperparameters={"iterations": 1, "degree": 4})
-    model.fit(sample.S)
+    model.fit(sample.samples)
     assert model.train_loader_ is not None and model.emp_theta is not None
     dataset = model.train_loader_.dataset
     assert isinstance(dataset, datasets.UnknownTruncationMultivariateNormalDataset)
@@ -278,10 +277,8 @@ def test_projection_bounds_the_precision_and_the_mean():
     )
     target = torch.distributions.MultivariateNormal(ch.zeros(3), ch.eye(3))
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(
-        target, lambda z: z[:, 0] > 0, 500
-    )
-    model.fit(sample.S.double())
+    sample = synthetic.sample_truncated(target, lambda z: z[:, 0] > 0, 500)
+    model.fit(sample.samples.double())
     ch.manual_seed(4)
     theta = 10.0 * ch.randn(model.emp_theta.numel(), dtype=ch.float64)
 
@@ -315,11 +312,11 @@ def test_estimates_need_a_fit():
 def test_default_degree_follows_the_sample():
     target = torch.distributions.MultivariateNormal(ch.zeros(2), ch.eye(2))
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(
+    sample = synthetic.sample_truncated(
         target, unknown_truncation.two_half_spaces, 4000
     )
     model = _model(hyperparameters={"iterations": 1})
-    model.fit(sample.S)
+    model.fit(sample.samples)
     assert model.recovered_set_ is not None
     assert model.recovered_set_.polynomial is not None
     # 10% validation, then half of the rest estimates the coefficients.
@@ -333,9 +330,7 @@ def test_default_degree_follows_the_sample():
 def test_an_explicit_degree_beyond_the_sample_warns():
     target = torch.distributions.MultivariateNormal(ch.zeros(2), ch.eye(2))
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(
-        target, unknown_truncation.two_half_spaces, 400
-    )
+    sample = synthetic.sample_truncated(target, unknown_truncation.two_half_spaces, 400)
     model = _model(hyperparameters={"iterations": 1, "degree": 40})
     with pytest.warns(UserWarning, match="more than"):
-        model.fit(sample.S)
+        model.fit(sample.samples)

@@ -8,8 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_poisson
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -17,7 +18,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 
 def _recovers(
     rate: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     dataset_size: int = 10000,
     pass_alpha: bool = True,
@@ -56,8 +57,8 @@ def test_two_dimensions(known):
     rate = ch.tensor([1.0, 2.0])
     # A discrete family reaches only the masses its integer thresholds give,
     # so the band is wider than the continuous families use.
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Poisson(rate),
         target_alpha=(0.10, 0.30),
         bounds=(0.0, 30.0),
@@ -74,8 +75,8 @@ def test_two_dimensions(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_twenty_dimensions(known):
     rate = 2 * ch.ones(20)
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Poisson(rate),
         target_alpha=(0.10, 0.30),
         bounds=(0.0, 30.0),
@@ -91,7 +92,7 @@ def test_twenty_dimensions(known):
 def test_two_dimensions_triangle(known):
     _recovers(
         rate=ch.tensor([1.0, 2.0]),
-        phi=truncation_sets.triangle([[-0.5, -0.5], [3.0, 0.5], [0.5, 3.0]]),
+        phi=synthetic.triangle([[-0.5, -0.5], [3.0, 0.5], [0.5, 3.0]]),
         hyperparameters={"batch_size": 1},
         known=known,
     )
@@ -100,8 +101,8 @@ def test_two_dimensions_triangle(known):
 @helpers.known_and_unknown(pytest.mark.long, ci=True)
 def test_two_dimensions_random_half_space(known):
     rate = ch.tensor([1.0, 2.0])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2),
         torch.distributions.Poisson(rate),
         bounds=(-25.0, 25.0),
     )
@@ -122,8 +123,8 @@ def test_two_dimensions_random_half_space(known):
 )
 def test_five_dimensions_random_polytope(known):
     rate = 2 * ch.ones(5)
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_polytope, 0, 5, 4),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_polytope, 0, 5, 4),
         torch.distributions.Poisson(rate),
         bounds=(-25.0, 25.0),
     )
@@ -165,8 +166,8 @@ def test_ten_dimensions_sum_threshold(known):
     rate = ch.linspace(1.0, 3.0, 10)
     # One scalar condition, so sampling stays cheap, but it biases every
     # coordinate instead of one.
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.Poisson(rate),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 200.0),
@@ -185,8 +186,8 @@ def test_one_dimension_small_mass(known):
     rate = ch.tensor([1.0])
     # The regime both papers state their guarantees in; nothing else in the
     # suite goes near it.
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Poisson(rate),
         target_alpha=(0.005, 0.03),
         bounds=(0.0, 50.0),
@@ -227,7 +228,7 @@ def test_phases_widen_a_budget_too_small_for_the_fit():
         return z[:, 0] >= 4
 
     ch.manual_seed(0)
-    sample = helpers.generate_truncated_distribution_dataset(target, phi, 10000)
+    sample = synthetic.sample_truncated(target, phi, 10000)
     # Without alpha the budget is min_radius, here far below the log(1 / alpha)
     # of 1.04 the fit needs, so one phase is pinned near the naive start.
     hyperparameters = {"min_radius": 0.05, "rate": 2.0, "iterations": 500}
@@ -237,7 +238,7 @@ def test_phases_widen_a_budget_too_small_for_the_fit():
         model = truncated_poisson.TruncatedPoisson(
             phi, hyperparameters=hyperparameters | cap
         )
-        fits[label] = model.fit(sample.S)
+        fits[label] = model.fit(sample.samples)
 
     def divergence(model):
         fitted = torch.distributions.Poisson(model.avg_rate_)

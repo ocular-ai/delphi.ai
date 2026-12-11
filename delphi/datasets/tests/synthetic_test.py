@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""Tests for the truncation set library."""
+"""Tests for delphi.datasets.synthetic."""
 
 import functools
 import math
@@ -8,7 +8,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
-from delphi.distributions.truncated.tests import truncation_sets
+from delphi.datasets import synthetic
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -16,13 +16,13 @@ _REFERENCE = torch.distributions.MultivariateNormal(ch.zeros(2), 2 * ch.eye(2))
 
 
 def test_annulus_excludes_the_mode_and_the_tail():
-    phi = truncation_sets.annulus(1.0, 2.0)
+    phi = synthetic.annulus(1.0, 2.0)
     points = ch.tensor([[0.0, 0.0], [1.5, 0.0], [0.0, -1.5], [3.0, 0.0]])
     assert phi(points).tolist() == [False, True, True, False]
 
 
 def test_crescent_removes_its_wedge():
-    phi = truncation_sets.crescent(1.0, 2.0, 0.0, math.pi / 2)
+    phi = synthetic.crescent(1.0, 2.0, 0.0, math.pi / 2)
     # The first point sits in the wedge; its mirror image does not.
     points = ch.tensor([[1.0, 1.0], [-1.0, -1.0]])
     assert phi(points).tolist() == [False, True]
@@ -31,51 +31,47 @@ def test_crescent_removes_its_wedge():
 def test_triangle_is_orientation_independent():
     vertices = [[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]]
     points = ch.tensor([[0.5, 0.5], [1.5, 1.5]])
-    clockwise = truncation_sets.triangle(vertices)
-    anticlockwise = truncation_sets.triangle(vertices[::-1])
+    clockwise = synthetic.triangle(vertices)
+    anticlockwise = synthetic.triangle(vertices[::-1])
     assert clockwise(points).tolist() == [True, False]
     assert anticlockwise(points).tolist() == [True, False]
 
 
 def test_triangle_rejects_degenerate_vertices():
     with pytest.raises(ValueError, match="collinear"):
-        truncation_sets.triangle([[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]])
+        synthetic.triangle([[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]])
     with pytest.raises(ValueError, match="three vertices"):
-        truncation_sets.triangle([[0.0, 0.0], [1.0, 1.0]])
+        synthetic.triangle([[0.0, 0.0], [1.0, 1.0]])
 
 
 def test_checkerboard_alternates_between_neighbouring_cells():
-    phi = truncation_sets.checkerboard(1.0)
+    phi = synthetic.checkerboard(1.0)
     points = ch.tensor([[0.5, 0.5], [1.5, 0.5], [1.5, 1.5]])
     assert phi(points).tolist() == [True, False, True]
     with pytest.raises(ValueError, match="cell_size"):
-        truncation_sets.checkerboard(0.0)
+        synthetic.checkerboard(0.0)
 
 
 def test_spiral_band_follows_its_arms():
-    phi = truncation_sets.spiral_band(0.2, 0.5, turns=2)
+    phi = synthetic.spiral_band(0.2, 0.5, turns=2)
     # On the positive x axis the arms sit at the offset and one turn out.
     on_arm = ch.tensor([[0.5, 0.0], [0.5 + 2.0 * math.pi * 0.5, 0.0]])
     between = ch.tensor([[0.5 + math.pi * 0.5, 0.0]])
     assert phi(on_arm).tolist() == [True, True]
     assert phi(between).tolist() == [False]
     with pytest.raises(ValueError, match="positive"):
-        truncation_sets.spiral_band(0.0, 0.5)
+        synthetic.spiral_band(0.0, 0.5)
     with pytest.raises(ValueError, match="turns"):
-        truncation_sets.spiral_band(0.2, 0.5, turns=0)
+        synthetic.spiral_band(0.2, 0.5, turns=0)
 
 
 def test_random_sets_depend_only_on_the_seed():
     points = _REFERENCE.sample([256])
     factories = [
-        functools.partial(truncation_sets.random_half_space, dims=2, offset=0.5),
-        functools.partial(
-            truncation_sets.random_polytope, dims=2, num_faces=3, offset=1.0
-        ),
-        functools.partial(truncation_sets.random_ellipsoid, dims=2, level=2.0),
-        functools.partial(
-            truncation_sets.random_disc_union, dims=2, num_discs=4, radius=1.0
-        ),
+        functools.partial(synthetic.random_half_space, dims=2, offset=0.5),
+        functools.partial(synthetic.random_polytope, dims=2, num_faces=3, offset=1.0),
+        functools.partial(synthetic.random_ellipsoid, dims=2, level=2.0),
+        functools.partial(synthetic.random_disc_union, dims=2, num_discs=4, radius=1.0),
     ]
     for factory in factories:
         repeated = factory(seed=7)(points)
@@ -85,17 +81,17 @@ def test_random_sets_depend_only_on_the_seed():
 
 def test_random_sets_reject_empty_shapes():
     with pytest.raises(ValueError, match="num_faces"):
-        truncation_sets.random_polytope(0, 2, 0, 1.0)
+        synthetic.random_polytope(0, 2, 0, 1.0)
     with pytest.raises(ValueError, match="num_discs"):
-        truncation_sets.random_disc_union(0, 2, 0, 1.0)
+        synthetic.random_disc_union(0, 2, 0, 1.0)
 
 
 def test_random_draws_leave_the_global_generator_alone():
     ch.manual_seed(0)
     before = ch.randn(4)
     ch.manual_seed(0)
-    truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 2),
+    synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2),
         _REFERENCE,
         bounds=(-10.0, 10.0),
         num_samples=2000,
@@ -106,8 +102,8 @@ def test_random_draws_leave_the_global_generator_alone():
 def test_calibrate_lands_in_the_requested_band():
     band = (0.25, 0.35)
     for seed in range(4):
-        result = truncation_sets.calibrate(
-            functools.partial(truncation_sets.random_disc_union, seed, 2, 6),
+        result = synthetic.calibrate(
+            functools.partial(synthetic.random_disc_union, seed, 2, 6),
             _REFERENCE,
             target_alpha=band,
             bounds=(1e-4, 1e3),
@@ -121,16 +117,48 @@ def test_calibrate_lands_in_the_requested_band():
 
 def test_calibrate_reports_an_unreachable_band():
     with pytest.raises(ValueError, match="no scale"):
-        truncation_sets.calibrate(
-            functools.partial(truncation_sets.random_half_space, 0, 2),
+        synthetic.calibrate(
+            functools.partial(synthetic.random_half_space, 0, 2),
             _REFERENCE,
             target_alpha=(0.3, 0.31),
             bounds=(5.0, 10.0),
             num_samples=2000,
         )
     with pytest.raises(ValueError, match="band inside"):
-        truncation_sets.calibrate(
-            functools.partial(truncation_sets.random_half_space, 0, 2),
+        synthetic.calibrate(
+            functools.partial(synthetic.random_half_space, 0, 2),
             _REFERENCE,
             target_alpha=(0.4, 0.2),
         )
+
+
+def _positive(z: ch.Tensor) -> ch.Tensor:
+    return z[:, 0] > 0.0
+
+
+def test_sample_truncated_keeps_only_the_set():
+    sample = synthetic.sample_truncated(
+        _REFERENCE, _positive, 500, generator=ch.Generator().manual_seed(0)
+    )
+    assert sample.samples.shape == (500, 2)
+    assert bool(_positive(sample.samples).all())
+    assert sample.parent.size(0) % 500 == 0
+    assert abs(sample.alpha - 0.5) < 0.1
+
+
+def test_sample_truncated_draws_only_from_its_generator():
+    state = ch.random.get_rng_state()
+    first, second = (
+        synthetic.sample_truncated(
+            _REFERENCE, _positive, 100, generator=ch.Generator().manual_seed(3)
+        )
+        for _ in range(2)
+    )
+    assert ch.equal(ch.random.get_rng_state(), state)
+    assert ch.equal(first.samples, second.samples)
+
+
+def test_correlated_normal_has_the_stated_variance():
+    target = synthetic.correlated_normal(3, scale=2.0)
+    assert ch.allclose(target.covariance_matrix.diagonal(), ch.full((3,), 2.0))
+    assert ch.allclose(target.covariance_matrix[0, 1], ch.tensor(1.0))

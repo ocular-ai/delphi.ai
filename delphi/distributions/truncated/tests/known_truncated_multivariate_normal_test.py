@@ -10,8 +10,9 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import known_truncated_multivariate_normal
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -19,7 +20,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 
 def _fit(
     target: torch.distributions.MultivariateNormal,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     dataset_size: int,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
@@ -33,7 +34,7 @@ def _fit(
         truncated sample's own mean and covariance, and the fitted model.
     """
     ch.manual_seed(0)
-    S, alpha, _ = helpers.generate_truncated_distribution_dataset(  # pylint: disable=invalid-name
+    S, alpha, _ = synthetic.sample_truncated(  # pylint: disable=invalid-name
         target, phi, dataset_size
     )
     loc, scale = S.mean(0, keepdim=True), S.std(0)
@@ -71,7 +72,7 @@ def _fit(
 
 def _recovers(  # pylint: disable=too-many-arguments
     target: torch.distributions.MultivariateNormal,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     dataset_size: int = 5000,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
@@ -100,16 +101,16 @@ def _recovers(  # pylint: disable=too-many-arguments
 
 def _calibrated(
     factory, target: torch.distributions.MultivariateNormal, **kwargs
-) -> helpers.Oracle:
-    return truncation_sets.calibrate(factory, target, **kwargs).phi
+) -> synthetic.Oracle:
+    return synthetic.calibrate(factory, target, **kwargs).phi
 
 
 @pytest.mark.long
 @helpers.KNOWN_AND_UNKNOWN
 def test_one_dimension(known):
-    target = helpers.correlated_normal(1)
+    target = synthetic.correlated_normal(1)
     phi = _calibrated(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+        functools.partial(synthetic.coordinate_threshold, 0),
         target,
         target_alpha=(0.15, 0.25),
         bounds=(-10.0, 10.0),
@@ -120,9 +121,9 @@ def test_one_dimension(known):
 @pytest.mark.long
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions(known):
-    target = helpers.correlated_normal(2)
+    target = synthetic.correlated_normal(2)
     phi = _calibrated(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+        functools.partial(synthetic.coordinate_threshold, 0),
         target,
         target_alpha=(0.15, 0.25),
         bounds=(-10.0, 10.0),
@@ -133,9 +134,9 @@ def test_two_dimensions(known):
 @pytest.mark.long
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions_random_half_space(known):
-    target = helpers.correlated_normal(2)
+    target = synthetic.correlated_normal(2)
     phi = _calibrated(
-        functools.partial(truncation_sets.random_half_space, 1, 2),
+        functools.partial(synthetic.random_half_space, 1, 2),
         target,
         bounds=(-25.0, 25.0),
     )
@@ -147,8 +148,8 @@ def test_two_dimensions_random_half_space(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions_annulus(known):
     _recovers(
-        helpers.correlated_normal(2),
-        truncation_sets.annulus(2.5, 5.0),
+        synthetic.correlated_normal(2),
+        synthetic.annulus(2.5, 5.0),
         known=known,
         hyperparameters={"truncation_set_degree": 6},
     )
@@ -163,8 +164,8 @@ def test_two_dimensions_annulus(known):
 )
 def test_two_dimensions_crescent(known):
     _recovers(
-        helpers.correlated_normal(2),
-        truncation_sets.crescent(2.0, 6.0, 0.0, math.pi),
+        synthetic.correlated_normal(2),
+        synthetic.crescent(2.0, 6.0, 0.0, math.pi),
         known=known,
     )
 
@@ -174,9 +175,9 @@ def test_two_dimensions_crescent(known):
 @pytest.mark.long
 @helpers.KNOWN_AND_UNKNOWN_CI
 def test_two_dimensions_random_disc_union(known):
-    target = helpers.correlated_normal(2)
+    target = synthetic.correlated_normal(2)
     phi = _calibrated(
-        functools.partial(truncation_sets.random_disc_union, 0, 2, 6),
+        functools.partial(synthetic.random_disc_union, 0, 2, 6),
         target,
         bounds=(1e-4, 1e3),
     )
@@ -197,9 +198,9 @@ def test_two_dimensions_random_disc_union(known):
     )
 )
 def test_ten_dimensions(known):
-    target = helpers.correlated_normal(10)
+    target = synthetic.correlated_normal(10)
     phi = _calibrated(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+        functools.partial(synthetic.coordinate_threshold, 0),
         target,
         target_alpha=(0.15, 0.25),
         bounds=(-10.0, 10.0),
@@ -208,9 +209,9 @@ def test_ten_dimensions(known):
 
 
 def test_ten_dimensions_newton():
-    target = helpers.correlated_normal(10)
+    target = synthetic.correlated_normal(10)
     phi = _calibrated(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+        functools.partial(synthetic.coordinate_threshold, 0),
         target,
         target_alpha=(0.15, 0.25),
         bounds=(-10.0, 10.0),
@@ -224,10 +225,10 @@ def test_ten_dimensions_newton():
 @pytest.mark.long
 @helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
-    target = helpers.correlated_normal(10)
+    target = synthetic.correlated_normal(10)
     # One scalar condition that biases every coordinate, not just one.
     phi = _calibrated(
-        truncation_sets.sum_threshold,
+        synthetic.sum_threshold,
         target,
         target_alpha=(0.15, 0.25),
         bounds=(-50.0, 50.0),
@@ -252,10 +253,10 @@ def test_ten_dimensions_sum_threshold(known):
     )
 )
 def test_ten_dimensions_norm_threshold(known):
-    target = helpers.correlated_normal(10)
+    target = synthetic.correlated_normal(10)
     # Couples every coordinate like the sum does, and also excludes the mode.
     phi = _calibrated(
-        truncation_sets.norm_threshold,
+        synthetic.norm_threshold,
         target,
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 100.0),
@@ -271,9 +272,9 @@ def test_ten_dimensions_norm_threshold(known):
     )
 )
 def test_twenty_dimensions(known):
-    target = helpers.correlated_normal(20)
+    target = synthetic.correlated_normal(20)
     phi = _calibrated(
-        truncation_sets.sum_threshold,
+        synthetic.sum_threshold,
         target,
         target_alpha=(0.15, 0.25),
         bounds=(-100.0, 100.0),
@@ -285,7 +286,7 @@ def test_twenty_dimensions(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_one_dimension_identity(known):
     _recovers(
-        helpers.correlated_normal(1),
+        synthetic.correlated_normal(1),
         delphi.oracle.Identity(),
         hyperparameters={"iterations": 1500, "num_samples": 10000},
         pass_alpha=False,
@@ -298,7 +299,7 @@ def test_one_dimension_identity(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_ten_dimensions_identity(known):
     _recovers(
-        helpers.correlated_normal(10),
+        synthetic.correlated_normal(10),
         delphi.oracle.Identity(),
         hyperparameters={"iterations": 1500, "num_samples": 10000},
         pass_alpha=False,
@@ -310,10 +311,10 @@ def test_ten_dimensions_identity(known):
 @pytest.mark.long
 @helpers.KNOWN_AND_UNKNOWN
 def test_one_dimension_small_mass(known):
-    target = helpers.correlated_normal(1)
+    target = synthetic.correlated_normal(1)
     # The regime the paper states its guarantee in; nothing else goes near it.
     phi = _calibrated(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+        functools.partial(synthetic.coordinate_threshold, 0),
         target,
         target_alpha=(0.008, 0.02),
         bounds=(-10.0, 20.0),
