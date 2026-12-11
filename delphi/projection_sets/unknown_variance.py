@@ -6,6 +6,7 @@ from typing import Optional, cast
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.projection_sets.projection_set import ProjectionSet
 
 
@@ -43,10 +44,12 @@ class UnknownVarianceSet(ProjectionSet):
             bound: The set's B, or None for no ball.
 
         Raises:
-            ValueError: If radius is below 1.
+            errors.InvalidArgumentValueError: If radius is below 1.
         """
         if radius < 1.0:
-            raise ValueError(f"radius is 1 / alpha, at least 1; got {radius}.")
+            raise errors.InvalidArgumentValueError(
+                f"radius is 1 / alpha, at least 1; got {radius}."
+            )
         super().__init__(anchor, radius)
         self.residual_var = residual_var
         self.bound = bound

@@ -5,6 +5,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.transformations.transformation import Transformation
 
 
@@ -81,8 +82,8 @@ class Standardization(Transformation):
         """Return the mean and scale.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         if self.mean is None or self.scale is None:
-            raise RuntimeError("the standardization has not been fit.")
+            raise errors.NotFittedError("the standardization has not been fit.")
         return self.mean, self.scale

@@ -11,6 +11,7 @@ from typing import Generic, Optional, TypeVar
 import torch as ch
 import torch.utils.data
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import statistical
 from delphi.delphi import DelphiModel
@@ -61,11 +62,11 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         """The run the estimates come from: the refinement's, else the fit's.
 
         Raises:
-            RuntimeError: If the model has not been fit.
+            errors.NotFittedError: If the model has not been fit.
         """
         record = self.refinement or self.procedure
         if record is None:
-            raise RuntimeError(f"{type(self).__name__} has not been fit.")
+            raise errors.NotFittedError(f"{type(self).__name__} has not been fit.")
         return record.final
 
     def refine(
@@ -87,18 +88,19 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
             The refinement's record, or None when ``newton_steps`` is 0.
 
         Raises:
-            RuntimeError: If the model has not been fit.
-            ValueError: If the model trains more than one parameter tensor.
+            errors.NotFittedError: If the model has not been fit.
+            errors.InvalidArgumentValueError: If the model trains more than one
+                parameter tensor.
         """
         self.refinement = None
         main = self.hyperparameters
         if main.newton_steps == 0:
             return None
         if self.procedure is None:
-            raise RuntimeError(f"{type(self).__name__} has not been fit.")
+            raise errors.NotFittedError(f"{type(self).__name__} has not been fit.")
         params = [p for p in self.parameters() if p.requires_grad]
         if len(params) != 1:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"the refinement steps one parameter tensor; {self} trains "
                 f"{len(params)}."
             )

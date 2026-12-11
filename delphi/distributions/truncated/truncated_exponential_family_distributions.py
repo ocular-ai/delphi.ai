@@ -20,7 +20,7 @@ import torch.distributions.constraints
 import torch.distributions.transforms
 import torch.utils.data
 
-from delphi.base import papers
+from delphi.base import errors, papers
 from delphi.configs import base as base_configs
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
@@ -85,6 +85,10 @@ def _flatten_draws(
 _ConfigT = TypeVar(
     "_ConfigT", bound=exponential_family.TruncatedExponentialFamilyDistributionConfig
 )
+
+
+# Halvings locating where a step leaves the domain: 2^-30 of the step.
+_BOUNDARY_BISECTIONS = 30
 
 
 class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instance-attributes
@@ -183,7 +187,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 torch's default generator.
 
         Raises:
-            ValueError: If alpha is given and lies outside (0, 1).
+            errors.InvalidArgumentValueError: If alpha is given and lies outside
+                (0, 1).
         """
         super().__init__(hyperparameters=hyperparameters, generator=generator)
         self.logger = logging.getLogger(type(self).__module__)
@@ -191,7 +196,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.learns_truncation_set = phi is None
         self.truncation_set_: Optional[delphi.oracle.Oracle] = None
         if alpha is not None and not 0.0 < alpha < 1.0:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "alpha is the survival probability and must lie in (0, 1); got "
                 f"{alpha}. alpha=1 claims nothing was truncated, which leaves "
                 "the procedure nothing to correct for: fit the family directly, "
@@ -225,13 +230,15 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # the config asks for preconditioning; set per run.
         self._preconditioner: Optional[ch.Tensor] = None
         self._gradient_hook: Optional[ch.utils.hooks.RemovableHandle] = None
+        # Theta before the current step, which the step falls back toward.
+        self._step_start: Optional[ch.Tensor] = None
 
     @property
     def emp_theta(self) -> ch.Tensor:
         """The start point, which ``_calc_emp_model`` sets.
 
         Raises:
-            RuntimeError: Before ``_calc_emp_model`` has run.
+            errors.NotFittedError: Before ``_calc_emp_model`` has run.
         """
         return _required(self._emp_theta, "emp_theta")
 
@@ -281,16 +288,18 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             S: Observed samples of shape (num_samples, dims).
 
         Raises:
-            TypeError: If S is not a tensor.
-            ValueError: If S has no more samples than dimensions, or the
-                batch size exceeds ``num_samples``.
+            errors.InvalidArgumentTypeError: If S is not a tensor.
+            errors.InvalidArgumentValueError: If S has no more samples than
+                dimensions, or the batch size exceeds ``num_samples``.
         """
         if not isinstance(S, ch.Tensor):
-            raise TypeError(f"S is type: {type(S)}. expected type torch.Tensor.")
+            raise errors.InvalidArgumentTypeError(
+                f"S is type: {type(S)}. expected type torch.Tensor."
+            )
         self._check_shape(S)
         self.dims = S.size(1)
         if self.hyperparameters.batch_size > self.hyperparameters.num_samples:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"batch size ({self.hyperparameters.batch_size}) must be smaller than "
                 f"or equal to the number of samples ({self.hyperparameters.num_samples})."
             )
@@ -337,7 +346,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def _check_shape(S: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Raise ValueError unless S has more samples than dimensions."""
         if S.size(0) <= S.size(1):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "input expected to be shape num samples by dimensions, "
                 f"current input is size {S.size()}."
             )
@@ -355,9 +364,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             The samples inside the learned set.
 
         Raises:
-            ValueError: If the reference's support cannot separate every
-                polynomial of ``truncation_set_degree``, as on a small finite
-                support.
+            errors.EstimationError: If the reference's support cannot separate
+                every polynomial of ``truncation_set_degree``, as on a
+                small finite support.
         """
         degree = self._truncation_set_degree(S.size(1))
         self.train_loader_, self.val_loader_ = datasets.make_train_and_val_distr(
@@ -372,8 +381,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             reference = self.dist(self.emp_theta.detach(), self.dims)
         try:
             basis = self._truncation_set_basis(reference, S.size(1), degree)
-        except ValueError as e:
-            raise ValueError(
+        except errors.EstimationError as e:
+            raise errors.EstimationError(
                 f"{type(self).__name__} cannot learn its truncation set at "
                 f"truncation_set_degree={degree}: {e} Lower "
                 "the degree, or pass phi."
@@ -436,7 +445,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             A basis of total degree ``degree``.
 
         Raises:
-            ValueError: If the Gram matrix under the reference is singular.
+            errors.EstimationError: If the Gram matrix under the reference is
+                singular.
         """
         transform = self._truncation_set_transform()  # pylint: disable=assignment-from-none
         base: polynomial.Polynomial
@@ -697,7 +707,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             The report, ready to print.
 
         Raises:
-            RuntimeError: If called before fit.
+            errors.NotFittedError: If called before fit.
         """
         return summary.render(self)
 
@@ -731,16 +741,20 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             )
         return family.to_canonical(theta).chunk(len(self.estimate_suffixes))
 
+    def step_pre_hook(self, optimizer, args, kwargs) -> None:
+        self._step_start = self.theta.detach().clone()
+
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Keep theta in its domain, and optionally on the NLL sublevel set.
 
-        The constraints always apply: a step can leave the parameter's domain
-        whether or not the projection is on. With ``project`` set, theta is
+        A step that leaves the domain is shortened to half the way to its
+        boundary rather than clamped onto it: a parameter at the boundary is
+        degenerate, and its draws overflow. With ``project`` set, theta is
         then projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
         al. (2025), Algorithm 2.
         """
         with ch.no_grad():
-            self._write_theta(self._constraints(self.theta))
+            self._write_theta(self._interior_step(self._step_start, self.theta))
             # A warm start runs before the first phase builds the set.
             if self.hyperparameters.project and self.projection_set is not None:
                 self._write_theta(self._constraints(self.project(self.theta)))
@@ -748,6 +762,41 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def _write_theta(self, value: ch.Tensor) -> None:
         """Write a projected theta value back to the parameter storage."""
         self.theta.copy_(value)
+
+    def _in_domain(self, theta: ch.Tensor) -> bool:
+        """Return whether ``_constraints`` leaves theta (nearly) unchanged."""
+        if not bool(ch.isfinite(theta).all()):
+            return False
+        moved = float((self._constraints(theta) - theta).abs().max())
+        return moved <= 1e-6 * (1.0 + float(theta.abs().max()))
+
+    def _interior_step(self, start: Optional[ch.Tensor], end: ch.Tensor) -> ch.Tensor:
+        """Return end, or the point halfway from start to the domain's edge.
+
+        Args:
+            start: Theta before the step, inside the domain; None clamps end.
+            end: Theta after the step.
+
+        Returns:
+            end if it lies in the domain; otherwise the point of the segment
+            from start toward end halfway to where it leaves the domain, or
+            start itself if end is not finite.
+        """
+        end = end.detach()
+        if self._in_domain(end):
+            return end
+        if start is None or not self._in_domain(start):
+            return self._constraints(end)
+        if not bool(ch.isfinite(end).all()):
+            return start
+        inside, outside = 0.0, 1.0
+        for _ in range(_BOUNDARY_BISECTIONS):
+            middle = (inside + outside) / 2.0
+            if self._in_domain(start + middle * (end - start)):
+                inside = middle
+            else:
+                outside = middle
+        return start + (inside / 2.0) * (end - start)
 
     def __str__(self):
         """Return a human-readable name for this distribution."""
@@ -772,10 +821,10 @@ def _required(value: Optional[_T], name: str) -> _T:
     """Return value, which fit sets.
 
     Raises:
-        RuntimeError: If value is None, as before fit.
+        errors.NotFittedError: If value is None, as before fit.
     """
     if value is None:
-        raise RuntimeError(f"{name} is set by fit; fit the model first.")
+        raise errors.NotFittedError(f"{name} is set by fit; fit the model first.")
     return value
 
 

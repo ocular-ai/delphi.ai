@@ -25,6 +25,7 @@ from typing import Literal, Optional, Union
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
@@ -56,21 +57,23 @@ def positive_unlabeled_sample(
         rho over the draws.
 
     Raises:
-        ValueError: If rho lies outside (0, 1), either sample is empty, or
-            their dimensions differ.
+        errors.InvalidArgumentValueError: If rho lies outside (0, 1), either
+            sample is empty, or their dimensions differ.
     """
     if not 0.0 < rho < 1.0:
-        raise ValueError(f"rho must lie in (0, 1); got {rho}.")
+        raise errors.InvalidArgumentValueError(f"rho must lie in (0, 1); got {rho}.")
     if positive.dim() != 2 or unlabeled.dim() != 2:
-        raise ValueError("expected samples shaped (n, d) and (m, d).")
+        raise errors.InvalidArgumentValueError(
+            "expected samples shaped (n, d) and (m, d)."
+        )
     if positive.size(1) != unlabeled.size(1):
-        raise ValueError(
+        raise errors.InvalidArgumentValueError(
             f"positive has {positive.size(1)} dimensions; unlabeled has "
             f"{unlabeled.size(1)}."
         )
     n, m = positive.size(0), unlabeled.size(0)
     if n == 0 or m == 0:
-        raise ValueError("both samples must be non-empty.")
+        raise errors.InvalidArgumentValueError("both samples must be non-empty.")
     X = ch.cat([positive, unlabeled.to(positive)])  # pylint: disable=invalid-name
     y = ch.cat([X.new_ones(n), X.new_zeros(m)])
     weights = ch.cat([X.new_full((n,), (1.0 - rho) / n), X.new_full((m,), rho / m)])
@@ -113,13 +116,13 @@ def learn_truncation_set(
         The learned set, as a membership oracle.
 
     Raises:
-        ValueError: As ``positive_unlabeled_sample``; if learner is
-            neither ``"pu"`` nor ``"constrained"``; or if the constrained
-            learner is given draws instead of a distribution.
+        errors.InvalidArgumentValueError: As ``positive_unlabeled_sample``; if
+            learner is neither ``"pu"`` nor ``"constrained"``; or if the
+            constrained learner is given draws instead of a distribution.
     """
     if learner == "constrained":
         if isinstance(unlabeled, ch.Tensor):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "the constrained learner needs the reference distribution, "
                 "not draws from it."
             )
@@ -135,7 +138,9 @@ def learn_truncation_set(
             polynomial, hyperparameters=config, generator=generator
         ).fit(positive, [unlabeled])
     if learner != "pu":
-        raise ValueError(f"learner must be 'pu' or 'constrained'; got {learner!r}.")
+        raise errors.InvalidArgumentValueError(
+            f"learner must be 'pu' or 'constrained'; got {learner!r}."
+        )
     if not isinstance(unlabeled, ch.Tensor):
         unlabeled = rng.sample(unlabeled, (positive.size(0),), generator)
     X, y, weights = positive_unlabeled_sample(  # pylint: disable=invalid-name

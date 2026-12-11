@@ -6,13 +6,12 @@ the warm start, and the objective of the unknown-truncation normal.
 """
 
 from collections.abc import Callable
-import logging
+import warnings
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.sampling import rejection
-
-logger = logging.getLogger(__name__)
 
 
 class TruncatedExponentialFamilyDistributionNLL(  # pylint: disable=abstract-method
@@ -51,7 +50,12 @@ class TruncatedExponentialFamilyDistributionNLL(  # pylint: disable=abstract-met
         # family's cheapest exact sampler instead of rejecting them all.
         z, p_hat = rejection.rejection_sample(D, phi, num_samples)
         if p_hat < 0.01:
-            logger.warning(f"low acceptance rate: {p_hat.item()}")
+            warnings.warn(
+                "the truncation set holds under 1% of the current fit's mass, "
+                "so the NLL's normalizer rests on few accepted draws.",
+                errors.EstimationWarning,
+                stacklevel=2,
+            )
 
         trunc_const = ch.log(p_hat + eps)
         ll = log_prob - trunc_const

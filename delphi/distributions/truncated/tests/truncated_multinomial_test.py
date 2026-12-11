@@ -16,6 +16,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.distributions.truncated import truncated_multinomial
 from delphi.distributions.truncated.tests import helpers, truncation_sets
 import delphi.oracle
@@ -174,7 +175,7 @@ def test_unknown_truncation_raises():
     target = torch.distributions.Multinomial(_TRIALS, ch.tensor([0.2, 0.3, 0.5]))
     sample = target.sample([500])
     model = truncated_multinomial.TruncatedMultinomial(None, _TRIALS)
-    with pytest.raises(ValueError, match="truncation_set_degree"):
+    with pytest.raises(errors.EstimationError, match="truncation_set_degree"):
         model.fit(sample[sample[:, 0] >= 4])
 
 

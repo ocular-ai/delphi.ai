@@ -13,6 +13,7 @@ import math
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.torchnomials import polynomial
 
 
@@ -42,11 +43,13 @@ class Laguerre(polynomial.ProductPolynomial):
             norm: Normalize each polynomial under its weight measure.
 
         Raises:
-            ValueError: If alpha is not above -1, degree is negative, or
-                dims is not positive.
+            errors.InvalidArgumentValueError: If alpha is not above -1, degree
+                is negative, or dims is not positive.
         """
         if alpha <= -1.0:
-            raise ValueError(f"alpha must exceed -1; got {alpha}.")
+            raise errors.InvalidArgumentValueError(
+                f"alpha must exceed -1; got {alpha}."
+            )
         super().__init__(degree, dims)
         self.alpha = alpha
         self.norm = norm

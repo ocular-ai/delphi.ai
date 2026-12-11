@@ -11,6 +11,7 @@ import torch as ch
 import torch.optim
 import torch.optim.lr_scheduler
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs import optimizers as optimizers_configs
 from delphi.configs import schedulers as schedulers_configs
@@ -130,6 +131,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 f"{type(self).__name__} runs in float64 by default; in float32 "
                 "it may stop at its iteration budget short of its tolerance, "
                 "so check converged_.",
+                errors.ConvergenceWarning,
                 stacklevel=2,
             )
 
@@ -224,8 +226,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         and return the Hessian in the whitened coordinates.
 
         Raises:
-            ValueError: If the warm start runs under the fisher scheduler
-                without ``warm_start_hessian``.
+            errors.InvalidArgumentValueError: If the warm start runs under the
+                fisher scheduler without ``warm_start_hessian``.
         """
         if not warm_start:
             return None
@@ -233,7 +235,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             self.warm_start_hessian is None
             and self._get_scheduler_type() is constants.SchedulerType.FISHER
         ):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"{self} warm-starts under the fisher scheduler but has no "
                 "warm_start_hessian; its hessian belongs to the main criterion."
             )
@@ -289,8 +291,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             The constructed optimizer.
 
         Raises:
-            ValueError: If the configured name is neither registered nor
-                built in.
+            errors.InvalidArgumentValueError: If the configured name is neither
+                registered nor built in.
         """
         optimizer_type = self._get_optimizer_type()
 
@@ -304,7 +306,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             kwargs.update(self._kwargs_for(section))
             return target(params, **kwargs)
 
-        raise ValueError(f"Unsupported optimizer: {optimizer_type}")
+        raise errors.InvalidArgumentValueError(
+            f"Unsupported optimizer: {optimizer_type}"
+        )
 
     def _get_optimizer_type(self) -> str:
         """Return the lowercase optimizer type string from hyperparameters."""
@@ -318,10 +322,10 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             The criterion callable.
 
         Raises:
-            RuntimeError: If no criterion has been set on this model.
+            errors.NotFittedError: If no criterion has been set on this model.
         """
         if self.criterion is None:
-            raise RuntimeError("criterion has not been set on this model.")
+            raise errors.NotFittedError("criterion has not been set on this model.")
         return self.criterion
 
     @property
@@ -332,10 +336,10 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             The optimizer built by ``make_optimizer_and_schedule``.
 
         Raises:
-            RuntimeError: If the optimizer has not been created yet.
+            errors.NotFittedError: If the optimizer has not been created yet.
         """
         if self.optimizer is None:
-            raise RuntimeError(
+            raise errors.NotFittedError(
                 "optimizer has not been created; "
                 "make_optimizer_and_schedule must run before training."
             )
@@ -399,7 +403,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             return None
 
         if scheduler_type not in SCHEDULER_SECTIONS:
-            raise ValueError(f"Unsupported scheduler: {scheduler_type}")
+            raise errors.InvalidArgumentValueError(
+                f"Unsupported scheduler: {scheduler_type}"
+            )
 
         base_schedule = self._build_scheduler(scheduler_type, hessian)
         return self._with_warmup(base_schedule)
@@ -453,13 +459,14 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             set.
 
         Raises:
-            ValueError: If neither cap is set, leaving the decay unbounded.
+            errors.InvalidArgumentValueError: If neither cap is set, leaving the
+                decay unbounded.
         """
         # Prefer iterations: _schedule_step runs per optimizer step, not per
         # epoch. Either cap may be None, and torch rejects None here.
         horizon = self.hyperparameters.iterations or self.hyperparameters.epochs
         if horizon is None:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"{self.hyperparameters.scheduler} needs iterations or epochs "
                 "set; it decays over a fixed number of steps."
             )
@@ -482,7 +489,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
         Raises:
             NotImplementedError: If the model cannot supply a Hessian.
-            ValueError: If the estimate has no positive curvature.
+            errors.EstimationError: If the estimate has no positive curvature.
         """
         if hessian is None and not hasattr(self, "hessian"):
             raise NotImplementedError(
@@ -535,7 +542,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             The scheduler type, or None.
 
         Raises:
-            ValueError: If the configured name is not a known scheduler.
+            errors.InvalidArgumentValueError: If the configured name is not a
+                known scheduler.
         """
         scheduler = self.hyperparameters.scheduler
         if not scheduler:
@@ -543,7 +551,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         try:
             return constants.SchedulerType(str(scheduler).lower())
         except ValueError:
-            raise ValueError(f"Unsupported scheduler: {scheduler}") from None
+            raise errors.InvalidArgumentValueError(
+                f"Unsupported scheduler: {scheduler}"
+            ) from None
 
     def _load_checkpoint(self, checkpoint: dict) -> None:
         """Restore the weights, optimizer, scheduler and generator from checkpoint."""
@@ -578,11 +588,11 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         custom readiness checks.
 
         Raises:
-            RuntimeError: If neither ``self.optimizer`` nor ``self.optimizers``
-                is set.
+            errors.NotFittedError: If neither ``self.optimizer`` nor
+                ``self.optimizers`` is set.
         """
         if self.optimizer is None and not self.optimizers:
-            raise RuntimeError(
+            raise errors.NotFittedError(
                 f"{self} has no optimizer. Ensure make_optimizer_and_schedule "
                 "sets self.optimizer or populates self.optimizers."
             )

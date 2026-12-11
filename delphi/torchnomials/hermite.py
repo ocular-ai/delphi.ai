@@ -42,7 +42,8 @@ class Hermite(polynomial.ProductPolynomial):
             norm: Normalize each polynomial under its weight measure.
 
         Raises:
-            ValueError: If degree is negative or dims is not positive.
+            errors.InvalidArgumentValueError: If degree is negative or dims is
+                not positive.
         """
         super().__init__(degree, dims)
         self.prob = prob

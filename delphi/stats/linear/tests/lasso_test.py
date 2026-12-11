@@ -4,6 +4,7 @@
 import pytest
 import torch as ch
 
+from delphi.base import errors
 from delphi.stats.linear import lasso
 from delphi.utils import constants
 
@@ -111,7 +112,7 @@ def test_constrained_fit_is_zero_when_the_bound_admits_it():
 
 def test_constrained_fit_rejects_an_unreachable_bound():
     X, y = _sparse_problem(500, 10, seed=7)
-    with pytest.raises(ValueError, match="residual"):
+    with pytest.raises(errors.EstimationError, match="residual"):
         lasso.Lasso().fit_constrained(X, y, 1.0)
 
 

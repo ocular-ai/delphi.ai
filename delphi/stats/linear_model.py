@@ -12,6 +12,7 @@ from typing import Generic, Optional, TypeVar, Union
 import torch as ch
 import torch.nn
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.stats import linear
 from delphi.models.statistical import StatisticalModel
@@ -29,10 +30,10 @@ def require_fitted(value: Optional[_T], name: str) -> _T:
         name: The attribute's name, for the error.
 
     Raises:
-        RuntimeError: If value is None, as before fit.
+        errors.NotFittedError: If value is None, as before fit.
     """
     if value is None:
-        raise RuntimeError(f"{name} is set by fit; fit the model first.")
+        raise errors.NotFittedError(f"{name} is set by fit; fit the model first.")
     return value
 
 
@@ -105,10 +106,12 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
             The empirical weight estimate.
 
         Raises:
-            RuntimeError: If no empirical weight has been computed yet.
+            errors.NotFittedError: If no empirical weight has been computed yet.
         """
         if self.emp_weight is None:
-            raise RuntimeError("emp_weight has not been computed on this model.")
+            raise errors.NotFittedError(
+                "emp_weight has not been computed on this model."
+            )
         return self.emp_weight
 
     def design_matrix(self, X: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
@@ -152,7 +155,7 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
         """Return one of final_run's iterate estimates.
 
         Raises:
-            RuntimeError: If the model has not been fit.
+            errors.NotFittedError: If the model has not been fit.
         """
         return getattr(self.final_run, f"{name}_params")
 

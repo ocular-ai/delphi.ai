@@ -21,6 +21,8 @@ import torch as ch
 import torch.distributions
 from typing_extensions import Self
 
+from delphi.base import errors
+
 # Rows times terms evaluated at once, which bounds the working memory of an
 # evaluation to tens of megabytes whatever the sample size.
 CHUNK_ELEMENTS = 2**22
@@ -80,10 +82,11 @@ def multi_indices(degree: int, dims: int) -> ch.Tensor:
         Long tensor of shape ``(num_terms(degree, dims), dims)``.
 
     Raises:
-        ValueError: If degree is negative or dims is not positive.
+        errors.InvalidArgumentValueError: If degree is negative or dims is not
+            positive.
     """
     if degree < 0 or dims < 1:
-        raise ValueError(
+        raise errors.InvalidArgumentValueError(
             f"degree must be non-negative and dims positive; got {degree}, {dims}."
         )
     indices = [
@@ -111,7 +114,8 @@ class Polynomial(abc.ABC):
             dims: Number of variables.
 
         Raises:
-            ValueError: If degree is negative or dims is not positive.
+            errors.InvalidArgumentValueError: If degree is negative or dims is
+                not positive.
         """
         self.degree = degree
         self.dims = dims
@@ -172,13 +176,16 @@ class Polynomial(abc.ABC):
             Tensor of shape ``(n,)``.
 
         Raises:
-            RuntimeError: If the polynomial has no coefficients yet.
-            ValueError: If there is not one coefficient per basis polynomial.
+            errors.NotFittedError: If the polynomial has no coefficients yet.
+            errors.InvalidArgumentValueError: If there is not one coefficient
+                per basis polynomial.
         """
         if self.coefficients is None:
-            raise RuntimeError("the polynomial has no coefficients; call fit first.")
+            raise errors.NotFittedError(
+                "the polynomial has no coefficients; call fit first."
+            )
         if self.coefficients.shape != (self.num_terms,):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"expected {self.num_terms} coefficients; got "
                 f"{tuple(self.coefficients.shape)}."
             )
@@ -196,12 +203,12 @@ class Polynomial(abc.ABC):
         """Return x shaped ``(n, dims)``, accepting ``(n,)`` when dims is one.
 
         Raises:
-            ValueError: If x is neither shape.
+            errors.InvalidArgumentValueError: If x is neither shape.
         """
         if x.dim() == 1 and self.dims == 1:
             x = x[:, None]
         if x.dim() != 2 or x.size(1) != self.dims:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"expected a batch of shape (n, {self.dims}); got {tuple(x.shape)}."
             )
         return x

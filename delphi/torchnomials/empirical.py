@@ -20,6 +20,7 @@ from typing import Optional
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.sampling import rng
 from delphi.torchnomials import polynomial
 
@@ -63,16 +64,18 @@ class EmpiricalOrthonormal(polynomial.Polynomial):
             generator: The source of the draws, in place of seed.
 
         Raises:
-            ValueError: If there are fewer draws than basis terms, or the
-                Gram matrix is singular, as when a discrete reference has too
-                few support points for the degree.
+            errors.InvalidArgumentValueError: If there are fewer draws than
+                basis terms.
+            errors.EstimationError: If the Gram matrix is singular, as when a
+                discrete reference has too few support points for the
+                degree.
         """
         super().__init__(base.degree, base.dims)
         self.base = base
         self.reference = reference
         num_samples = num_samples or SAMPLES_PER_TERM * base.num_terms
         if num_samples < base.num_terms:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"need at least {base.num_terms} draws for {base.num_terms} "
                 f"terms; got {num_samples}."
             )
@@ -84,7 +87,7 @@ class EmpiricalOrthonormal(polynomial.Polynomial):
             gram += values.T @ values
         factor, info = ch.linalg.cholesky_ex(gram / num_samples)  # pylint: disable=not-callable
         if info.item() != 0:
-            raise ValueError(
+            raise errors.EstimationError(
                 "the Gram matrix under the reference is singular: its support "
                 "cannot separate every polynomial of this degree."
             )

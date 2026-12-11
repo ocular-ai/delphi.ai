@@ -6,6 +6,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.optim.lr_scheduler.inverse_time import InverseTimeLR
 
 
@@ -55,17 +56,19 @@ class FisherLR(InverseTimeLR):
             refresh_every: Steps between refreshes; 0 never refreshes.
 
         Raises:
-            ValueError: If either constant is not positive, or mu exceeds
-                smoothness.
+            errors.InvalidArgumentValueError: If either constant is not
+                positive, or mu exceeds smoothness.
         """
         if mu <= 0.0 or smoothness <= 0.0:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"mu and smoothness must be positive; got {mu} and {smoothness}."
             )
         if mu > smoothness:
-            raise ValueError(f"mu cannot exceed smoothness; got {mu} and {smoothness}.")
+            raise errors.InvalidArgumentValueError(
+                f"mu cannot exceed smoothness; got {mu} and {smoothness}."
+            )
         if refresh_every < 0:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"refresh_every must be non-negative; got {refresh_every}."
             )
         self.mu = mu
@@ -118,7 +121,7 @@ class FisherLR(InverseTimeLR):
             Tuple of (mu, smoothness).
 
         Raises:
-            ValueError: If the estimate has no positive curvature.
+            errors.EstimationError: If the estimate has no positive curvature.
         """
         # A sampled near-diagonal matrix can show eigenvalues below the true
         # minimum, and mu sets the decay constant.
@@ -127,7 +130,7 @@ class FisherLR(InverseTimeLR):
         )
         mu, smoothness = float(values.min()), float(values.max())
         if mu <= 0.0:
-            raise ValueError(
+            raise errors.EstimationError(
                 f"Hessian estimate has non-positive curvature {mu}; "
                 "the objective is flat in at least one direction."
             )

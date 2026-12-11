@@ -39,7 +39,7 @@ from typing import ClassVar, Optional, Union, cast
 import torch as ch
 import torch.autograd.functional
 
-from delphi.base import papers
+from delphi.base import errors, papers
 from delphi.configs import base
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
@@ -148,10 +148,13 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
-            ValueError: If dependent data lacks noise_var or alpha.
+            errors.InvalidArgumentValueError: If dependent data lacks noise_var
+                or alpha.
         """
         if dependent and (noise_var is None or alpha is None):
-            raise ValueError("dependent data needs noise_var and alpha.")
+            raise errors.InvalidArgumentValueError(
+                "dependent data needs noise_var and alpha."
+            )
         if dependent:
             self.defaults = regression.TruncatedLinearDynamicalSystemConfig
         elif noise_var is None:
@@ -212,8 +215,8 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         covariance instead.
 
         Raises:
-            ValueError: If dependent data's warm-up has no more pairs
-                than the design matrix has columns.
+            errors.EstimationError: If dependent data's warm-up has no more
+                pairs than the design matrix has columns.
         """
         self.response_scale = 1.0
         if self.dependent:
@@ -223,7 +226,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             )
             self._warmup_size = int(lds.warm_start_fraction * X.size(0))
             if self._warmup_size <= X.size(1) + int(self.fit_intercept):
-                raise ValueError(
+                raise errors.EstimationError(
                     f"the warm-up's {self._warmup_size} pairs cannot fit "
                     f"{X.size(1)} covariates; pass more pairs."
                 )
@@ -505,8 +508,8 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         data the confidence ellipsoid around it.
 
         Raises:
-            ValueError: If emp_weight lies outside the ball of radius
-                weight_bound.
+            errors.EstimationError: If emp_weight lies outside the ball of
+                radius weight_bound.
         """
         if self.dependent:
             metric = self.Sigma  # pylint: disable=no-member
@@ -516,7 +519,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         hp = self.hyperparameters
         anchor = self.emp_start
         if hp.weight_bound is not None and float(anchor.norm()) > hp.weight_bound:
-            raise ValueError(
+            raise errors.EstimationError(
                 f"emp_weight has norm {float(anchor.norm()):.4f} in the scaled "
                 f"coordinates, outside weight_bound {hp.weight_bound}."
             )
@@ -660,9 +663,9 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             when fit, then the k variances when learned.
 
         Raises:
-            ValueError: If the data is dependent, or estimate is not a
-                ``constants.Estimator``.
-            RuntimeError: If called before fit.
+            errors.InvalidArgumentValueError: If the data is dependent, or
+                estimate is not a ``constants.Estimator``.
+            errors.NotFittedError: If called before fit.
         """
         params = self._trained_weight(estimate)
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
@@ -675,11 +678,11 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         """Return an estimate's flat trained weight, detached.
 
         Raises:
-            ValueError: As ``covariance``.
-            RuntimeError: If called before fit.
+            errors.InvalidArgumentValueError: As ``covariance``.
+            errors.NotFittedError: If called before fit.
         """
         if self.dependent:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "covariance and confidence intervals need independent data."
             )
         name = constants.Estimator(estimate)
@@ -705,11 +708,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             The intervals, on the scale of the data passed to ``fit``.
 
         Raises:
-            ValueError: If level lies outside (0, 1), or as ``covariance``.
-            RuntimeError: If called before fit.
+            errors.InvalidArgumentValueError: If level lies outside (0, 1), or
+                as ``covariance``.
+            errors.NotFittedError: If called before fit.
         """
         if not 0.0 < level < 1.0:
-            raise ValueError(f"level must lie in (0, 1); got {level}.")
+            raise errors.InvalidArgumentValueError(
+                f"level must lie in (0, 1); got {level}."
+            )
         point = self._flat_estimates(self._trained_weight(estimate))
         quantile = ch.special.ndtri(point.new_tensor(0.5 + level / 2))  # pylint: disable=not-callable
         half_width = quantile * self.covariance(estimate).diagonal().sqrt()

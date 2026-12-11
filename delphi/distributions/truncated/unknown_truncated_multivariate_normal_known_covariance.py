@@ -9,6 +9,7 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.distributions.truncated.unknown_truncated_multivariate_normal import (
     UnknownTruncationMultivariateNormalBase,
@@ -50,14 +51,14 @@ class UnknownTruncationMultivariateNormalKnownCovariance(
                 from torch's default generator.
 
         Raises:
-            ValueError: As the base class, or if covariance_matrix is not
-                square.
+            errors.InvalidArgumentValueError: As the base class, or if
+                covariance_matrix is not square.
         """
         super().__init__(alpha, hyperparameters=hyperparameters, generator=generator)
         if covariance_matrix.dim() != 2 or (
             covariance_matrix.size(0) != covariance_matrix.size(1)
         ):
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 "covariance_matrix must be square; got "
                 f"{tuple(covariance_matrix.shape)}."
             )
@@ -67,12 +68,12 @@ class UnknownTruncationMultivariateNormalKnownCovariance(
         """Fit as the base class does, to samples as wide as the covariance.
 
         Raises:
-            ValueError: As the base class, or if S's width is not the
-                covariance's side.
+            errors.InvalidArgumentValueError: As the base class, or if S's width
+                is not the covariance's side.
         """
         side = self.covariance_matrix.size(0)
         if isinstance(S, ch.Tensor) and S.dim() == 2 and S.size(1) != side:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"covariance_matrix is {side} by {side}, but the samples have "
                 f"{S.size(1)} columns."
             )

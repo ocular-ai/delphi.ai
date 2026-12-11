@@ -15,7 +15,7 @@ from typing import ClassVar, Generic, Optional, TypeVar
 import torch as ch
 import torch.optim
 
-from delphi.base import papers
+from delphi.base import errors, papers
 from delphi.configs import base
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
@@ -84,11 +84,13 @@ class TruncatedClassification(
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
-            ValueError: If alpha exceeds 1/2, which no two label masses
-                summing to at most 1 can both reach.
+            errors.InvalidArgumentValueError: If alpha exceeds 1/2, which no two
+                label masses summing to at most 1 can both reach.
         """
         if alpha is not None and alpha > 0.5:
-            raise ValueError(f"alpha bounds every label mass, so <= 1/2; got {alpha}.")
+            raise errors.InvalidArgumentValueError(
+                f"alpha bounds every label mass, so <= 1/2; got {alpha}."
+            )
         super().__init__(
             phi,
             alpha,
@@ -215,15 +217,15 @@ class TruncatedClassification(
         """Return R_alpha anchored at emp_weight, its radius grown to hold it.
 
         Raises:
-            ValueError: If no radius holds emp_weight, as when phi leaves a
-                label no mass at its latent means.
+            errors.EstimationError: If no radius holds emp_weight, as when phi
+                leaves a label no mass at its latent means.
         """
         del y
         anchor = self.emp_start
         projection = self._label_mass_set(X, anchor, radius)
         while not projection.contains(anchor):
             if radius >= _MAX_START_RADIUS:
-                raise ValueError(
+                raise errors.EstimationError(
                     "no R_alpha holds emp_weight: phi leaves a label no mass "
                     "at its latent means."
                 )

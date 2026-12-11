@@ -9,6 +9,7 @@ from typing import Any, Optional, Union, cast
 import torch as ch
 import torch.distributions
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.sampling import inverse_transform as inverse_transform_configs
 from delphi.configs.sampling import rejection as rejection_configs
@@ -81,17 +82,19 @@ class Truncated(torch.distributions.Distribution):
             **kwargs: The family's keyword arguments.
 
         Raises:
-            ValueError: If the family does not support sampler, or phi is
-                None for a sampler that needs it.
+            errors.InvalidArgumentValueError: If the family does not support
+                sampler, or phi is None for a sampler that needs it.
         """
         sampler = Sampler(sampler)
         if sampler not in self.samplers:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"{type(self).__name__} supports the samplers "
                 f"{[s.value for s in self.samplers]}; got {sampler.value!r}."
             )
         if phi is None and sampler != Sampler.INVERSE_TRANSFORM:
-            raise ValueError(f"the {sampler.value!r} sampler needs phi.")
+            raise errors.InvalidArgumentValueError(
+                f"the {sampler.value!r} sampler needs phi."
+            )
         super().__init__(*args, **kwargs)
         self._family_args = args
         self._family_kwargs = kwargs
@@ -214,7 +217,9 @@ class Truncated(torch.distributions.Distribution):
             self.hyperparameters,
             inverse_transform_configs.InverseTransformSamplingConfig,
         ):
-            raise TypeError("inverse transform sampling needs its sampler config.")
+            raise errors.InvalidArgumentTypeError(
+                "inverse transform sampling needs its sampler config."
+            )
         return self.hyperparameters
 
     def _in_box(self, x: ch.Tensor) -> ch.Tensor:
