@@ -4,6 +4,7 @@
 import ast
 from collections.abc import Iterator
 import pathlib
+from typing import Optional
 import warnings
 
 import pytest
@@ -93,17 +94,35 @@ def test_package_warns_only_delphi_warnings():
     )
 
 
+def _subclasses(base: type) -> list[type]:
+    """Return every class errors defines below base, so new ones are tested."""
+    return [
+        value
+        for value in vars(errors).values()
+        if isinstance(value, type) and issubclass(value, base) and value is not base
+    ]
+
+
+def _builtin(error: type) -> Optional[type]:
+    """Return the built-in exception error extends besides Exception."""
+    return next(
+        (
+            base
+            for base in error.__mro__
+            if base.__module__ == "builtins"
+            and base not in (Exception, BaseException, object)
+        ),
+        None,
+    )
+
+
 @pytest.mark.parametrize(
-    ("error", "builtin"),
-    [
-        (errors.InvalidArgumentTypeError, TypeError),
-        (errors.InvalidArgumentValueError, ValueError),
-        (errors.EstimationError, ValueError),
-        (errors.SamplingBudgetExceeded, ValueError),
-        (errors.NotFittedError, RuntimeError),
-    ],
+    "error", _subclasses(errors.BaseError), ids=lambda error: error.__name__
 )
-def test_error_is_a_delphi_error_and_its_builtin(error, builtin):
+def test_error_is_a_delphi_error_and_a_builtin(error):
+    builtin = _builtin(error)
+    # Callers' existing except clauses catch it through the built-in.
+    assert builtin is not None, f"{error.__name__} extends no built-in exception"
     with pytest.raises(errors.BaseError):
         raise error("message")
     with pytest.raises(builtin):
@@ -115,7 +134,7 @@ def test_sampling_budget_exceeded_is_an_estimation_error():
 
 
 @pytest.mark.parametrize(
-    "warning", [errors.ConvergenceWarning, errors.EstimationWarning]
+    "warning", _subclasses(errors.BaseWarning), ids=lambda warning: warning.__name__
 )
 def test_warning_is_a_delphi_warning_and_a_user_warning(warning):
     with pytest.warns(errors.BaseWarning):
