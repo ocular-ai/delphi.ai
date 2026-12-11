@@ -8,8 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_boolean_product
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -17,7 +18,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 
 def _recovers(
     probability: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -77,8 +78,8 @@ def test_five_dimensions_random_polytope(known):
     # Two dimensions would leave four atoms, too few for a set carrying
     # survival mass near a third to keep every coordinate identifiable.
     probability = ch.tensor([0.5, 0.75, 0.3, 0.4, 0.8])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_polytope, 0, 5, 4),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_polytope, 0, 5, 4),
         torch.distributions.Bernoulli(probability),
         bounds=(-25.0, 25.0),
     )
@@ -121,8 +122,8 @@ def test_ten_dimensions_sum_threshold(known):
     probability = ch.linspace(0.3, 0.7, 10)
     # One scalar condition, so sampling stays cheap, but it biases every
     # coordinate instead of one.
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.Bernoulli(probability),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 200.0),

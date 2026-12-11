@@ -8,8 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_beta
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -24,7 +25,7 @@ def _moments(s: ch.Tensor) -> tuple[ch.Tensor, ch.Tensor]:
 def _recovers(
     first: ch.Tensor,
     second: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -61,8 +62,8 @@ def test_one_dimension(known):
 @helpers.known_and_unknown(pytest.mark.long, ci=True)
 def test_two_dimensions_random_half_space(known):
     first, second = ch.tensor([2.0, 4.0]), ch.tensor([3.0, 2.0])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2),
         torch.distributions.Beta(first, second),
         bounds=(-25.0, 25.0),
     )
@@ -109,8 +110,8 @@ def test_ten_dimensions_identity(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_ten_dimensions_sum_threshold(known):
     first, second = ch.linspace(1.5, 3.0, 10), ch.linspace(2.0, 4.0, 10)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.Beta(first, second),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 10.0),
@@ -146,8 +147,8 @@ def test_indistinguishable_pair(known):
 @pytest.mark.slow
 def test_twenty_dimensions_sum_threshold():
     first, second = ch.linspace(1.5, 3.0, 20), ch.linspace(2.0, 4.0, 20)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.Beta(first, second),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 20.0),

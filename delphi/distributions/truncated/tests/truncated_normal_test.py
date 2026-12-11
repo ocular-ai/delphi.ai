@@ -6,6 +6,7 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_normal
 from delphi.distributions.truncated.tests import helpers
 
@@ -34,7 +35,7 @@ def test_one_dimension(known):
     def phi(x):
         return (x > left).prod(dim=-1, keepdim=True)
 
-    S, alpha, _ = helpers.generate_truncated_distribution_dataset(  # pylint: disable=invalid-name
+    S, alpha, _ = synthetic.sample_truncated(  # pylint: disable=invalid-name
         target, phi, 1000
     )
 

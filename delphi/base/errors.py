@@ -21,5 +21,10 @@ class EstimationWarning(UserWarning):
 class InvalidArgumentTypeError(BaseError, TypeError):
     """Raised when an argument is of a type delphi cannot use.
 
-    For a right-typed argument with a bad value, raise ValueError.
+    For a right-typed argument with a bad value, raise
+    InvalidArgumentValueError.
     """
+
+
+class InvalidArgumentValueError(BaseError, ValueError):
+    """Raised when an argument has the right type but an unusable value."""

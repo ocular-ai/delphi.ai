@@ -7,8 +7,9 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_levy
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 from delphi.probability.exponential_family import levy
 
@@ -22,7 +23,7 @@ def _levy(loc: ch.Tensor, scale: ch.Tensor) -> levy.Levy:
 def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     loc: ch.Tensor,
     scale: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -58,8 +59,8 @@ def test_one_dimension(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions(known):
     loc, scale = ch.tensor([1.0, -1.0]), ch.tensor([2.0, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0, below=True),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0, below=True),
         _levy(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(1.0, 1000.0),
@@ -70,8 +71,8 @@ def test_two_dimensions(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions_random_half_space(known):
     loc, scale = ch.tensor([1.0, -1.0]), ch.tensor([2.0, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 5, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 5, 2),
         _levy(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(-1000.0, 1000.0),
@@ -111,8 +112,8 @@ def test_ten_dimensions_identity(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_one_dimension_small_mass(known):
     loc, scale = ch.tensor([1.0]), ch.tensor([2.0])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0, below=True),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0, below=True),
         _levy(loc, scale),
         target_alpha=(0.008, 0.02),
         bounds=(1.0, 1e6),
@@ -130,8 +131,8 @@ def test_one_dimension_small_mass(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_ten_dimensions_sum_threshold(known):
     loc, scale = ch.linspace(-2.0, 2.0, 10), ch.linspace(0.5, 2.0, 10)
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.sum_threshold, below=True),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.sum_threshold, below=True),
         _levy(loc, scale),
         # At 15-25% mass the cut spreads over ten heavy tails, and the naive
         # estimate lands within the tolerance.
@@ -166,8 +167,8 @@ def test_indistinguishable_pair(known):
 @helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     loc, scale = ch.linspace(-2.0, 2.0, 20), ch.linspace(0.5, 2.0, 20)
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.sum_threshold, below=True),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.sum_threshold, below=True),
         _levy(loc, scale),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 1e7),

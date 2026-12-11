@@ -8,8 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_gamma_unknown_concentration
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -20,7 +21,7 @@ _MODEL = truncated_gamma_unknown_concentration.TruncatedGammaUnknownConcentratio
 def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     concentration: ch.Tensor,
     rate: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -54,8 +55,8 @@ def test_one_dimension(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions(known):
     concentration, rate = ch.tensor([3.0, 2.0]), ch.tensor([2.0, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Gamma(concentration, rate),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 100.0),
@@ -68,8 +69,8 @@ def test_two_dimensions(known):
 @helpers.known_and_unknown(pytest.mark.long, ci=True)
 def test_two_dimensions_random_half_space(known):
     concentration, rate = ch.tensor([3.0, 2.0]), ch.tensor([2.0, 0.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2),
         torch.distributions.Gamma(concentration, rate),
         target_alpha=(0.15, 0.25),
         bounds=(-50.0, 50.0),
@@ -110,8 +111,8 @@ def test_ten_dimensions_identity(known):
 @helpers.known_and_unknown(newton=False)
 def test_one_dimension_small_mass(known):
     concentration, rate = ch.tensor([3.0]), ch.tensor([2.0])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Gamma(concentration, rate),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 100.0),
@@ -123,8 +124,8 @@ def test_one_dimension_small_mass(known):
 @helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     concentration, rate = ch.linspace(1.5, 5.0, 10), ch.linspace(0.5, 2.0, 10)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.Gamma(concentration, rate),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 500.0),
@@ -153,8 +154,8 @@ def test_indistinguishable_pair(known):
 @helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     concentration, rate = ch.linspace(1.5, 5.0, 20), ch.linspace(0.5, 2.0, 20)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.Gamma(concentration, rate),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 1000.0),

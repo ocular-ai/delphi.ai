@@ -8,8 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_weibull
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -39,7 +40,7 @@ def weibull_kl_divergence(
 def _recovers(
     concentration: ch.Tensor,
     scale: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -67,7 +68,7 @@ def _recovers(
     """
     ch.manual_seed(0)
     target = torch.distributions.Weibull(scale, concentration)
-    S, alpha, parent = helpers.generate_truncated_distribution_dataset(  # pylint: disable=invalid-name
+    S, alpha, parent = synthetic.sample_truncated(  # pylint: disable=invalid-name
         target, phi, 10000
     )
     args = (alpha,) if pass_alpha else ()
@@ -144,8 +145,8 @@ def test_twenty_dimensions_differing_shapes(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions_random_half_space(known):
     concentration, scale = ch.tensor([2.0, 2.0]), ch.tensor([1.0, 2.0])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 2, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 2, 2),
         torch.distributions.Weibull(scale, concentration),
         bounds=(-25.0, 25.0),
     )
@@ -165,8 +166,8 @@ def test_two_dimensions_random_half_space(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions_random_disc_union(known):
     concentration, scale = ch.tensor([2.0, 2.0]), ch.tensor([1.0, 2.0])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_disc_union, 1, 2, 6),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_disc_union, 1, 2, 6),
         torch.distributions.Weibull(scale, concentration),
         bounds=(1e-4, 1e3),
     )
@@ -212,8 +213,8 @@ def test_one_dimension_small_mass(known):
     scale, concentration = ch.tensor([1.0]), ch.tensor([2.0])
     # The regime both papers state their guarantees in; nothing else in the
     # suite goes near it.
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Weibull(scale, concentration),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 50.0),
@@ -245,7 +246,7 @@ def test_indistinguishable_pair(known):
     fits, naive = [], []
     for scale in scales:
         ch.manual_seed(0)
-        sample = helpers.generate_truncated_distribution_dataset(
+        sample = synthetic.sample_truncated(
             torch.distributions.Weibull(scale, concentration), phi, 10000
         )
         target = torch.distributions.Weibull(scale, concentration)
@@ -256,11 +257,11 @@ def test_indistinguishable_pair(known):
             concentration,
             sample.alpha,
         )
-        truncated.fit(sample.S)
+        truncated.fit(sample.samples)
         if helpers.learns_set(known):
             helpers.assert_learned_set(truncated, phi, target)
         fits.append(truncated)
-        naive.append(sample.S.pow(concentration).mean(0).pow(1.0 / concentration))
+        naive.append(sample.samples.pow(concentration).mean(0).pow(1.0 / concentration))
 
     for name in helpers.TOLERANCES:
         helpers.assert_distinguishes(

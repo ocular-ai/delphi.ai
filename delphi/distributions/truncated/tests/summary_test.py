@@ -5,8 +5,8 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_exponential
-from delphi.distributions.truncated.tests import helpers
 from delphi.utils import constants
 
 
@@ -17,13 +17,13 @@ def _fitted():
     def phi(z):
         return z[:, 0] > 0.5
 
-    sample = helpers.generate_truncated_distribution_dataset(target, phi, 2000)
+    sample = synthetic.sample_truncated(target, phi, 2000)
     model = truncated_exponential.TruncatedExponential(
         phi,
         sample.alpha,
         hyperparameters={"iterations": 200, "num_samples": 500},
     )
-    return model.fit(sample.S)
+    return model.fit(sample.samples)
 
 
 def test_reports_every_section():

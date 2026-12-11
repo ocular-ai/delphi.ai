@@ -7,8 +7,9 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_logarithmic
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 from delphi.probability.exponential_family import logarithmic
 
@@ -23,7 +24,7 @@ def _logarithmic(probs: ch.Tensor) -> logarithmic.Logarithmic:
 
 def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     probs: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -55,8 +56,8 @@ def test_one_dimension(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions(known):
     probs = ch.tensor([0.9, 0.7])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         _logarithmic(probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 200.0),
@@ -68,8 +69,8 @@ def test_two_dimensions(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions_random_half_space(known):
     probs = ch.tensor([0.9, 0.7])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2),
         _logarithmic(probs),
         target_alpha=(0.15, 0.25),
         bounds=(-200.0, 200.0),
@@ -103,8 +104,8 @@ def test_ten_dimensions_identity(known):
 @helpers.known_and_unknown(newton=False)
 def test_one_dimension_small_mass(known):
     probs = ch.tensor([0.9])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         _logarithmic(probs),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 500.0),
@@ -118,8 +119,8 @@ def test_one_dimension_small_mass(known):
 @helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     probs = ch.linspace(0.5, 0.95, 10)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         _logarithmic(probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 2000.0),
@@ -154,8 +155,8 @@ def test_indistinguishable_pair(known):
 @helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     probs = ch.linspace(0.5, 0.95, 20)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         _logarithmic(probs),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 4000.0),

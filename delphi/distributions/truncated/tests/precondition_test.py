@@ -3,8 +3,8 @@
 
 import torch as ch
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_inverse_gaussian
-from delphi.distributions.truncated.tests import helpers
 from delphi.probability.exponential_family import inverse_gaussian
 
 
@@ -17,7 +17,7 @@ def _sample():
     target = inverse_gaussian.InverseGaussian(
         inverse_gaussian.InverseGaussian.to_natural(ch.tensor([1.0, 2.0])), 1
     )
-    return helpers.generate_truncated_distribution_dataset(target, _phi, 1000)
+    return synthetic.sample_truncated(target, _phi, 1000)
 
 
 def _one_step(sample, precondition: bool):
@@ -34,7 +34,7 @@ def _one_step(sample, precondition: bool):
     )
     # The same seed gives both fits the same batch and rejection draws.
     ch.manual_seed(1)
-    model.fit(sample.S)
+    model.fit(sample.samples)
     assert model.final_params is not None and model.emp_theta is not None
     return model, (model.final_params - model.emp_theta).detach()
 

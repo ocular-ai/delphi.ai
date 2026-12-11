@@ -10,13 +10,14 @@ difficulty is where the set sits relative to the mean.
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import unknown_truncated_normal
-from delphi.distributions.truncated.tests import helpers, unknown_truncation
+from delphi.distributions.truncated.tests import unknown_truncation
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
 
-def _recovers(target: torch.distributions.Normal, phi: helpers.Oracle) -> None:
+def _recovers(target: torch.distributions.Normal, phi: synthetic.Oracle) -> None:
     model = unknown_truncated_normal.UnknownTruncationNormal()
     unknown_truncation.assert_recovers(
         model,

@@ -7,13 +7,14 @@ Each test checks both the fitted mean and the recovered set.
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import unknown_truncated_normal_known_variance
-from delphi.distributions.truncated.tests import helpers, unknown_truncation
+from delphi.distributions.truncated.tests import unknown_truncation
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
 
-def _recovers(target: torch.distributions.Normal, phi: helpers.Oracle) -> None:
+def _recovers(target: torch.distributions.Normal, phi: synthetic.Oracle) -> None:
     variance = (target.scale**2)[:, None]
     model = (
         unknown_truncated_normal_known_variance.UnknownTruncationNormalKnownVariance(

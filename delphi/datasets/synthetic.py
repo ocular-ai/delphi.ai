@@ -1,7 +1,11 @@
 # Author: pstefanou12@
-"""Truncation sets with geometry, for testing truncated estimators.
+"""Synthetic truncated data: a rejection sampler and truncation sets.
 
-Two kinds of set live here. The named ones -- annulus, crescent, triangle,
+``sample_truncated`` draws from a distribution until it has the requested
+number of samples inside a truncation set, and returns the set's empirical
+survival mass and the full parent draw beside them.
+
+The sets come in two kinds. The named ones -- annulus, crescent, triangle,
 checkerboard, spiral_band -- each break one property a threshold on a single
 coordinate quietly supplies: convexity, axis alignment, connectedness, or a
 support wide enough to be cheap to sample. The random ones are drawn from a
@@ -10,24 +14,110 @@ breaks a fit is a reproducible counterexample rather than an anecdote.
 
 Every set reads the first two coordinates of a batch unless it says
 otherwise, which leaves the remaining coordinates free and so keeps a
-two-dimensional shape usable as a higher-dimensional test. Returned masks are
-shaped ``(n,)``; ``generate_truncated_distribution_dataset`` reads them
-through ``.nonzero()``.
+two-dimensional shape usable in higher dimensions. Returned masks are shaped
+``(n,)``; ``sample_truncated`` reads them through ``.nonzero()``.
 
 Survival mass under a random set swings with the seed -- six unit discs over
 seeds 0 to 5 measured 0.4864 to 0.6006 on a centered ``N(0, 2I)`` -- and
-rejection cost is one draw per alpha accepted samples, so a calibration search
+rejection cost is one draw per alpha accepted samples, so ``calibrate``
 bisects one scale parameter until the mass lands in a requested band.
+
+Usage::
+
+    import functools
+
+    import torch as ch
+
+    from delphi.datasets import synthetic
+
+    target = synthetic.correlated_normal(2)
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2), target
+    )
+    sample = synthetic.sample_truncated(
+        target, calibrated.phi, 1000, generator=ch.Generator().manual_seed(0)
+    )
+    sample.samples, sample.alpha, sample.parent
 """
 
 from collections.abc import Callable, Sequence
 import math
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 import torch as ch
 import torch.distributions
 
-from delphi.distributions.truncated.tests import helpers
+from delphi.base import errors
+from delphi.sampling import rng
+
+# Read through .nonzero(), so a bool, int or float return all work.
+Oracle = Callable[[ch.Tensor], ch.Tensor]
+
+
+class TruncatedSample(NamedTuple):
+    """A truncated sample together with the draw it came from.
+
+    Attributes:
+        samples: The accepted samples, the only data an estimator sees.
+        alpha: Empirical survival mass: accepted over drawn.
+        parent: Every sample drawn, accepted or not. Comparing a fit against
+            the estimate this gives isolates the estimator's error from the
+            sampling error both share.
+    """
+
+    samples: ch.Tensor
+    alpha: float
+    parent: ch.Tensor
+
+
+def sample_truncated(
+    distribution: torch.distributions.Distribution,
+    phi: Oracle,
+    num_samples: int,
+    generator: Optional[ch.Generator] = None,
+) -> TruncatedSample:
+    """Draw from distribution until num_samples of the draws satisfy phi.
+
+    Draws in batches of num_samples, so the parent draw is a multiple of it.
+
+    Args:
+        distribution: Untruncated distribution to draw from.
+        phi: Truncation oracle; returns a mask over a batch.
+        num_samples: Number of accepted samples to return.
+        generator: Source of the draws; None draws from torch's default
+            generator.
+
+    Returns:
+        The accepted samples, the survival mass, and the full draw.
+    """
+    num_accepted, num_drawn = 0, 0
+    accepted: list[ch.Tensor] = []
+    drawn: list[ch.Tensor] = []
+    while num_accepted < num_samples:
+        batch = rng.sample(distribution, (num_samples,), generator)
+        drawn.append(batch)
+        indices = phi(batch).nonzero()[:, 0]
+        accepted.append(batch[indices])
+        num_accepted += indices.size(0)
+        num_drawn += num_samples
+    return TruncatedSample(
+        ch.cat(accepted)[:num_samples], num_accepted / num_drawn, ch.cat(drawn)
+    )
+
+
+def correlated_normal(
+    dims: int, scale: float = 2.0
+) -> torch.distributions.MultivariateNormal:
+    """Return a normal with a nonzero mean and correlations of 0.5^|i - j|.
+
+    Args:
+        dims: Number of dimensions.
+        scale: The variance of every coordinate.
+    """
+    index = ch.arange(dims, dtype=ch.float32)
+    correlation = 0.5 ** (index[:, None] - index[None, :]).abs()
+    loc = ch.linspace(-1.0, 1.0, dims) if dims > 1 else ch.tensor([1.0])
+    return torch.distributions.MultivariateNormal(loc, scale * correlation)
 
 
 def _radius_and_angle(z: ch.Tensor) -> tuple[ch.Tensor, ch.Tensor]:
@@ -44,7 +134,7 @@ def _radius_and_angle(z: ch.Tensor) -> tuple[ch.Tensor, ch.Tensor]:
     return radius, angle
 
 
-def annulus(r_inner: float, r_outer: float) -> helpers.Oracle:
+def annulus(r_inner: float, r_outer: float) -> Oracle:
     """Return membership in the ring between two radii.
 
     Excludes the mode of any centered distribution, so the truncated mean is
@@ -68,7 +158,7 @@ def annulus(r_inner: float, r_outer: float) -> helpers.Oracle:
 
 def crescent(
     r_inner: float, r_outer: float, wedge_start: float, wedge_end: float
-) -> helpers.Oracle:
+) -> Oracle:
     """Return membership in an annulus with an angular wedge removed.
 
     Cutting one wedge out of a ring leaves a set that is neither convex nor
@@ -94,7 +184,7 @@ def crescent(
     return phi
 
 
-def triangle(vertices: Sequence[Sequence[float]]) -> helpers.Oracle:
+def triangle(vertices: Sequence[Sequence[float]]) -> Oracle:
     """Return membership in the triangle spanned by three vertices.
 
     Convex, and aligned with no axis unless the caller asks for it: the three
@@ -108,17 +198,21 @@ def triangle(vertices: Sequence[Sequence[float]]) -> helpers.Oracle:
         Oracle over the first two coordinates of a batch.
 
     Raises:
-        ValueError: If vertices does not hold exactly three points, or if the
-            three points are collinear.
+        errors.InvalidArgumentValueError: If vertices does not hold exactly
+            three points, or if the three points are collinear.
     """
     if len(vertices) != 3:
-        raise ValueError(f"a triangle needs three vertices; got {len(vertices)}.")
+        raise errors.InvalidArgumentValueError(
+            f"a triangle needs three vertices; got {len(vertices)}."
+        )
     corners = ch.tensor(vertices, dtype=ch.float32)
     edges = corners.roll(-1, dims=0) - corners
     # Twice the signed area; zero exactly when the corners are collinear.
     area = float(edges[0, 0] * edges[1, 1] - edges[0, 1] * edges[1, 0])
     if area == 0.0:
-        raise ValueError(f"the vertices {vertices} are collinear.")
+        raise errors.InvalidArgumentValueError(
+            f"the vertices {vertices} are collinear."
+        )
     orientation = math.copysign(1.0, area)
 
     def phi(z: ch.Tensor) -> ch.Tensor:
@@ -132,7 +226,7 @@ def triangle(vertices: Sequence[Sequence[float]]) -> helpers.Oracle:
     return phi
 
 
-def sierpinski(level: int) -> helpers.Oracle:
+def sierpinski(level: int) -> Oracle:
     """Return membership in a Sierpinski triangle on the unit base.
 
     Non-convex, with holes at every scale, inside the triangle with vertices
@@ -168,7 +262,7 @@ def sierpinski(level: int) -> helpers.Oracle:
     return phi
 
 
-def checkerboard(cell_size: float) -> helpers.Oracle:
+def checkerboard(cell_size: float) -> Oracle:
     """Return membership in the even cells of a square grid.
 
     Splits the support into many components with no interior path between
@@ -186,10 +280,12 @@ def checkerboard(cell_size: float) -> helpers.Oracle:
         Oracle over the first two coordinates of a batch.
 
     Raises:
-        ValueError: If cell_size is not positive.
+        errors.InvalidArgumentValueError: If cell_size is not positive.
     """
     if cell_size <= 0.0:
-        raise ValueError(f"cell_size must be positive; got {cell_size}.")
+        raise errors.InvalidArgumentValueError(
+            f"cell_size must be positive; got {cell_size}."
+        )
 
     def phi(z: ch.Tensor) -> ch.Tensor:
         cells = ch.floor(z[:, :2] / cell_size)
@@ -200,7 +296,7 @@ def checkerboard(cell_size: float) -> helpers.Oracle:
 
 def spiral_band(
     width: float, growth: float, turns: int = 3, offset: float = 0.5
-) -> helpers.Oracle:
+) -> Oracle:
     """Return membership in a band following an Archimedean spiral.
 
     The thinnest and most curved set here: ``r = offset + growth * t``
@@ -221,12 +317,17 @@ def spiral_band(
         Oracle over the first two coordinates of a batch.
 
     Raises:
-        ValueError: If width or growth is not positive, or turns is below one.
+        errors.InvalidArgumentValueError: If width or growth is not positive,
+            or turns is below one.
     """
     if width <= 0.0 or growth <= 0.0:
-        raise ValueError(f"width and growth must be positive; got {width}, {growth}.")
+        raise errors.InvalidArgumentValueError(
+            f"width and growth must be positive; got {width}, {growth}."
+        )
     if turns < 1:
-        raise ValueError(f"turns must be at least one; got {turns}.")
+        raise errors.InvalidArgumentValueError(
+            f"turns must be at least one; got {turns}."
+        )
 
     def phi(z: ch.Tensor) -> ch.Tensor:
         radius, angle = _radius_and_angle(z)
@@ -239,7 +340,7 @@ def spiral_band(
     return phi
 
 
-def sum_threshold(threshold: float, below: bool = False) -> helpers.Oracle:
+def sum_threshold(threshold: float, below: bool = False) -> Oracle:
     """Return membership in a lower bound on the coordinate sum.
 
     One scalar condition, so rejection sampling stays cheap, but it biases
@@ -262,7 +363,7 @@ def sum_threshold(threshold: float, below: bool = False) -> helpers.Oracle:
     return phi
 
 
-def norm_threshold(threshold: float) -> helpers.Oracle:
+def norm_threshold(threshold: float) -> Oracle:
     """Return membership outside a ball centered at the origin.
 
     Couples every coordinate, and excludes the mode as a one-sided bound
@@ -282,9 +383,7 @@ def norm_threshold(threshold: float) -> helpers.Oracle:
     return phi
 
 
-def coordinate_threshold(
-    index: int, threshold: float, below: bool = False
-) -> helpers.Oracle:
+def coordinate_threshold(index: int, threshold: float, below: bool = False) -> Oracle:
     """Return membership in a one-sided bound on a single coordinate.
 
     The simplest truncation there is, kept here so a test can state the
@@ -323,7 +422,7 @@ def _unit_directions(seed: int, dims: int, count: int) -> ch.Tensor:
     return directions / directions.norm(dim=-1, keepdim=True)
 
 
-def random_half_space(seed: int, dims: int, offset: float) -> helpers.Oracle:
+def random_half_space(seed: int, dims: int, offset: float) -> Oracle:
     """Return membership in a half-space with a randomly rotated normal.
 
     Args:
@@ -343,9 +442,7 @@ def random_half_space(seed: int, dims: int, offset: float) -> helpers.Oracle:
     return phi
 
 
-def random_polytope(
-    seed: int, dims: int, num_faces: int, offset: float
-) -> helpers.Oracle:
+def random_polytope(seed: int, dims: int, num_faces: int, offset: float) -> Oracle:
     """Return membership in an intersection of randomly oriented half-spaces.
 
     Convex like a half-space, but with num_faces unrelated normals no
@@ -362,10 +459,12 @@ def random_polytope(
         Oracle over a batch.
 
     Raises:
-        ValueError: If num_faces is below one.
+        errors.InvalidArgumentValueError: If num_faces is below one.
     """
     if num_faces < 1:
-        raise ValueError(f"num_faces must be at least one; got {num_faces}.")
+        raise errors.InvalidArgumentValueError(
+            f"num_faces must be at least one; got {num_faces}."
+        )
     normals = _unit_directions(seed, dims, num_faces)
 
     def phi(z: ch.Tensor) -> ch.Tensor:
@@ -374,7 +473,7 @@ def random_polytope(
     return phi
 
 
-def random_ellipsoid(seed: int, dims: int, level: float) -> helpers.Oracle:
+def random_ellipsoid(seed: int, dims: int, level: float) -> Oracle:
     """Return membership in an ellipsoid with a random shape and center.
 
     The quadratic form is ``A A^T + I`` for a random ``A``, which is positive
@@ -402,9 +501,7 @@ def random_ellipsoid(seed: int, dims: int, level: float) -> helpers.Oracle:
     return phi
 
 
-def random_disc_union(
-    seed: int, dims: int, num_discs: int, radius: float
-) -> helpers.Oracle:
+def random_disc_union(seed: int, dims: int, num_discs: int, radius: float) -> Oracle:
     """Return membership in a union of balls with random centers.
 
     Disconnected whenever the balls are small enough to stay apart, and the
@@ -421,10 +518,12 @@ def random_disc_union(
         Oracle over a batch.
 
     Raises:
-        ValueError: If num_discs is below one.
+        errors.InvalidArgumentValueError: If num_discs is below one.
     """
     if num_discs < 1:
-        raise ValueError(f"num_discs must be at least one; got {num_discs}.")
+        raise errors.InvalidArgumentValueError(
+            f"num_discs must be at least one; got {num_discs}."
+        )
     generator = ch.Generator().manual_seed(seed)
     centers = ch.randn(num_discs, dims, generator=generator)
 
@@ -445,34 +544,13 @@ class CalibratedSet(NamedTuple):
         scale: Value the scale parameter was calibrated to.
     """
 
-    phi: helpers.Oracle
+    phi: Oracle
     alpha: float
     scale: float
 
 
-def _reference_draw(
-    reference: torch.distributions.Distribution, num_samples: int, seed: int
-) -> ch.Tensor:
-    """Return a draw from reference that depends only on seed.
-
-    ``Distribution.sample`` takes no generator, so the global RNG is seeded
-    inside ``fork_rng``, which restores whatever state the caller had.
-
-    Args:
-        reference: Distribution to draw from.
-        num_samples: Samples to draw.
-        seed: Seed fixing the draw.
-
-    Returns:
-        Tensor of shape (num_samples, dims).
-    """
-    with ch.random.fork_rng():
-        ch.manual_seed(seed)
-        return reference.sample([num_samples])
-
-
 def calibrate(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
-    predicate_factory: Callable[[float], helpers.Oracle],
+    predicate_factory: Callable[[float], Oracle],
     reference: torch.distributions.Distribution,
     target_alpha: tuple[float, float] = (0.2, 0.4),
     bounds: tuple[float, float] = (1e-3, 1e2),
@@ -501,15 +579,17 @@ def calibrate(  # pylint: disable=too-many-arguments,too-many-positional-argumen
         The calibrated oracle, its measured mass, and the scale it came from.
 
     Raises:
-        ValueError: If target_alpha is not a band inside (0, 1), or if no
-            scale within bounds puts the mass in the band.
+        errors.InvalidArgumentValueError: If target_alpha is not a band
+            inside (0, 1), or if no scale within bounds puts the mass in the
+            band.
     """
     low_alpha, high_alpha = target_alpha
     if not 0.0 < low_alpha <= high_alpha < 1.0:
-        raise ValueError(
+        raise errors.InvalidArgumentValueError(
             f"target_alpha must be a band inside (0, 1); got {target_alpha}."
         )
-    samples = _reference_draw(reference, num_samples, seed)
+    with rng.seeded(seed):
+        samples = reference.sample(ch.Size([num_samples]))
 
     def measure(scale: float) -> float:
         return float(predicate_factory(scale)(samples).sum()) / num_samples
@@ -529,7 +609,7 @@ def calibrate(  # pylint: disable=too-many-arguments,too-many-positional-argumen
             low = scale
         else:
             high = scale
-    raise ValueError(
+    raise errors.InvalidArgumentValueError(
         f"no scale in {bounds} gives survival mass in {target_alpha}; the "
         f"bounds measure {measure(bounds[0]):.4f} and {measure(bounds[1]):.4f}."
     )

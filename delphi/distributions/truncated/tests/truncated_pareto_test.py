@@ -8,8 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.datasets import synthetic
 from delphi.distributions.truncated import truncated_pareto
-from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.distributions.truncated.tests import helpers
 import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -37,7 +38,7 @@ def pareto_kl_divergence(
 def _recovers(
     scale: ch.Tensor,
     tail: ch.Tensor,
-    phi: helpers.Oracle,
+    phi: synthetic.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
@@ -74,8 +75,8 @@ def test_one_dimension(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions(known):
     scale, tail = ch.tensor([1.0, 2.0]), ch.tensor([2.5, 1.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Pareto(scale, tail),
         target_alpha=(0.15, 0.25),
         bounds=(1.0, 500.0),
@@ -94,8 +95,8 @@ def test_two_dimensions(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_two_dimensions_random_half_space(known):
     scale, tail = ch.tensor([1.0, 2.0]), ch.tensor([2.5, 1.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.random_half_space, 0, 2),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.random_half_space, 0, 2),
         torch.distributions.Pareto(scale, tail),
         bounds=(-25.0, 25.0),
     )
@@ -139,8 +140,8 @@ def test_ten_dimensions_identity(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_one_dimension_small_mass(known):
     scale, tail = ch.tensor([1.0]), ch.tensor([2.5])
-    calibrated = truncation_sets.calibrate(
-        functools.partial(truncation_sets.coordinate_threshold, 0),
+    calibrated = synthetic.calibrate(
+        functools.partial(synthetic.coordinate_threshold, 0),
         torch.distributions.Pareto(scale, tail),
         target_alpha=(0.008, 0.02),
         bounds=(1.0, 500.0),
@@ -159,8 +160,8 @@ def test_one_dimension_small_mass(known):
 @helpers.KNOWN_AND_UNKNOWN
 def test_ten_dimensions_sum_threshold(known):
     scale, tail = ch.ones(10), ch.linspace(1.5, 4.0, 10)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.Pareto(scale, tail),
         target_alpha=(0.15, 0.25),
         bounds=(10.0, 500.0),
@@ -202,8 +203,8 @@ def test_indistinguishable_pair(known):
 @pytest.mark.slow
 def test_twenty_dimensions_sum_threshold():
     scale, tail = ch.ones(20), ch.linspace(1.5, 4.0, 20)
-    calibrated = truncation_sets.calibrate(
-        truncation_sets.sum_threshold,
+    calibrated = synthetic.calibrate(
+        synthetic.sum_threshold,
         torch.distributions.Pareto(scale, tail),
         target_alpha=(0.15, 0.25),
         bounds=(20.0, 1000.0),
