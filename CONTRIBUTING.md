@@ -19,8 +19,8 @@ just install    # poetry install --with dev
 just hooks      # pre-push hooks that run the static checks
 ```
 
-Run everything through `just` or `poetry run`, so your environment matches
-CI's.
+Run everything through `just` recipes, never `poetry` directly, so your
+environment matches CI's. If no recipe fits, add one.
 
 ## Style and standards
 
@@ -76,8 +76,8 @@ you and review. The points that come up most:
    ```bash
    just lint
    just fmt
-   poetry run pylint --errors-only <changed files>
-   poetry run mypy <changed files>
+   just pylint <changed files>
+   just typecheck <changed files>
    just test <changed test files> -m "not slow"
    ```
 
@@ -126,8 +126,7 @@ The test suites fit every estimator, so they are both the profile targets
 and the benchmark; there is no separate set of benchmark fits.
 
 [py-spy](https://github.com/benfred/py-spy) samples a run without changing
-it. It is not in the lock file yet, so install it into the environment with
-`poetry run pip install py-spy`.
+it. It is not in the lock file yet, so install it with `just install-profiler`.
 
 ```bash
 just profile delphi/stats/truncated/tests/truncated_linear_regression_test.py::test_1d_small_mass

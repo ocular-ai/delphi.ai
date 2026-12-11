@@ -6,7 +6,8 @@ import pathlib
 
 import pytest
 
-from tools import benchmark, errors, profile_tests
+from delphi.base import errors
+from tools import benchmark, profile_tests
 
 
 def _report(path: pathlib.Path, cases: str) -> str:

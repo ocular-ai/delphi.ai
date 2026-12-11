@@ -30,7 +30,7 @@ from xml.etree import ElementTree
 
 import fire
 
-from tools import errors
+from delphi.base import errors
 
 OUT = pathlib.Path("build") / "benchmark" / "results.json"
 # A module this many times slower than before is flagged.

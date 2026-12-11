@@ -17,6 +17,14 @@ default:
 install:
     poetry install --with dev
 
+# Install py-spy for the profile recipes; it is not in the lock file yet.
+install-profiler:
+    poetry run pip install py-spy
+
+# Print the package version from pyproject.toml.
+version:
+    @poetry version --short
+
 # Re-resolve dependencies and rewrite poetry.lock.
 lock:
     poetry lock
@@ -123,6 +131,15 @@ benchmark *ARGS:
         poetry run python -m tools.benchmark table build/benchmark/results.json
     fi
     exit "$status"
+
+# Summarize JUnit XML reports into build/benchmark/results.json.
+benchmark-summarize +REPORTS:
+    mkdir -p build/benchmark
+    poetry run python -m tools.benchmark summarize "$@" --out build/benchmark/results.json
+
+# Print build/benchmark/results.json as a Markdown table.
+benchmark-table:
+    poetry run python -m tools.benchmark table build/benchmark/results.json
 
 # Compare the latest `just benchmark` results with a saved results.json.
 benchmark-compare OLD:

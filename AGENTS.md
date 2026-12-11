@@ -8,8 +8,10 @@ This file defines coding conventions for delphi.ai. All code must follow the
 
 ## Development
 
-- Install dependencies with `just install`; run tools through `just` or
-  `poetry run`.
+- Install dependencies with `just install`, and run every tool through a
+  `just` recipe. Never call `poetry` directly, in commands, docs or CI
+  workflows: the justfile is the one place that does. If no recipe fits,
+  add one.
 - Read nearby code, configs, and tests before editing. Follow existing model
   interfaces and hooks; keep training orchestration in the trainer.
 - Keep changes focused. Add or update tests when behavior changes.
@@ -36,8 +38,8 @@ suite. Locally, check only what the change touches:
 ```bash
 just lint
 just fmt
-poetry run pylint --errors-only <changed files>
-poetry run mypy <changed files>
+just pylint <changed files>
+just typecheck <changed files>
 just test <changed test files> -m "not slow"
 ```
 

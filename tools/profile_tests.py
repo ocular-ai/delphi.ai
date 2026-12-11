@@ -22,7 +22,7 @@ import sys
 
 import fire
 
-from tools import errors
+from delphi.base import errors
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "profile" / "tests"

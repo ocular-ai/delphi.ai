@@ -191,8 +191,11 @@ jobs:
       - name: Install poetry
         uses: snok/install-poetry@v1
 
+      - name: Install just
+        uses: extractions/setup-just@v2
+
       - name: Install dependencies
-        run: poetry install --with dev
+        run: just install
 
       - name: Download the shards' test reports
         uses: actions/download-artifact@v4
@@ -202,9 +205,7 @@ jobs:
           merge-multiple: true
 
       - name: Summarize the test times
-        run: >-
-          poetry run python -m tools.benchmark summarize build/junit/*.xml
-          --out build/benchmark/results.json
+        run: just benchmark-summarize build/junit/*.xml
 
       - name: Download master's last timings
         env:
@@ -224,13 +225,12 @@ jobs:
           {
             echo "## Test timings"
             echo
-            poetry run python -m tools.benchmark table build/benchmark/results.json
+            just benchmark-table
             echo
             if [ -f build/previous/results.json ]; then
               echo "### Against master's last run"
               echo
-              poetry run python -m tools.benchmark compare \
-                build/previous/results.json build/benchmark/results.json
+              just benchmark-compare build/previous/results.json
             else
               echo "No earlier master timings to compare against."
             fi

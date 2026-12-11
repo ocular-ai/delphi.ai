@@ -42,7 +42,7 @@ jobs:
       - name: Check the tag matches the version
         if: github.ref_type == 'tag'
         run: |
-          version="$(poetry version --short)"
+          version="$(just version)"
           if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
             echo "tag $GITHUB_REF_NAME does not match pyproject version $version"
             exit 1
