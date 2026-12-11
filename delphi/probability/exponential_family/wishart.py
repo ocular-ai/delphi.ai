@@ -2,6 +2,7 @@
 """Wishart distribution in natural parameterization, over vech rows."""
 
 import math
+from typing import Optional
 
 import torch as ch
 import torch.distributions
@@ -24,7 +25,9 @@ class Wishart(
         theta: The natural parameter, which ``log_prob`` reads directly.
     """
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = False
+    ):
         """Initialize with natural parameter theta and the vech width dims."""
         self.dims = dims
         self.theta = theta
@@ -35,7 +38,7 @@ class Wishart(
         super().__init__(
             df=canonical[0],
             covariance_matrix=0.5 * (scale + scale.mT),
-            validate_args=False,
+            validate_args=validate_args,
         )
 
     def sample(self, sample_shape=ch.Size()) -> ch.Tensor:

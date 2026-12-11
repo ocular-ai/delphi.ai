@@ -268,6 +268,18 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return self.dist(_required(theta, name).detach(), self.dims)
 
     @property
+    def _unvalidated_dist(self) -> DistributionFactory:
+        """Return ``dist`` without torch's argument checks, for every step.
+
+        ``step_post_hook`` keeps theta in the domain, fit checks the sample
+        once, and draws lie in the support, so checking them on every step
+        only cost time.
+        """
+        # Every family takes validate_args, which DistributionFactory omits.
+        factory = cast(Callable[..., torch.distributions.Distribution], self.dist)
+        return functools.partial(factory, validate_args=False)
+
+    @property
     def _train_dataset(self) -> datasets.TruncatedExponentialDistributionDataset:
         """The training split, which fit sets."""
         loader = _required(self.train_loader_, "train_loader_")
@@ -304,7 +316,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.criterion_params = [
             self.phi,
             self.dims,
-            self.dist,
+            self._unvalidated_dist,
             self.calc_suff_stat,
             self.hyperparameters.num_samples,
             self.hyperparameters.eps,
@@ -312,7 +324,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.warm_start_criterion = functools.partial(
             losses.ExponentialFamilyDistributionNLL.apply,
             dims=self.dims,
-            dist=self.dist,
+            dist=self._unvalidated_dist,
         )
         self.warm_start_hessian = self._untruncated_hessian
 
@@ -330,6 +342,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # _calc_emp_model registers a fresh theta, which needs its own hook.
         self._gradient_hook = None
         self._calc_emp_model()
+        # The steps skip torch's checks, so the sample is checked here once.
+        with ch.no_grad():
+            self.dist(self.emp_theta.detach(), self.dims).log_prob(S)
         self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
         self.procedure = self.trainer.train_model(self.train_loader_, self.val_loader_)
         self._adopt_results(self.procedure)
@@ -473,7 +488,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def default_projection_set(self) -> sublevel.SublevelSet:
         """Anchor the NLL's sublevel set at the start point, at its first budget."""
         sublevel_set = sublevel.SublevelSet(
-            self.emp_theta, self._compute_nll, self._initial_radius()
+            self.emp_theta,
+            self._projection_loss(),
+            self._initial_radius(),
+            self.hyperparameters.projection_bisections,
         )
         self.nll_init = sublevel_set.level
         return sublevel_set
@@ -577,7 +595,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 theta,
                 self.phi,
                 self.dims,
-                self.dist,
+                self._unvalidated_dist,
                 self.calc_suff_stat,
                 self.hyperparameters.num_samples,
             )
@@ -620,7 +638,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """Return the Hessian of the warm-start criterion, as ``hessian`` does."""
         theta = self.emp_theta if theta is None else theta
         return losses.ExponentialFamilyDistributionNLL.hessian(
-            theta, self._train_dataset.S, self.dims, self.dist
+            theta, self._train_dataset.S, self.dims, self._unvalidated_dist
         )
 
     def mass_on_set(self, theta: ch.Tensor) -> float:
@@ -684,8 +702,43 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         with ch.no_grad():
             S = self._train_dataset.S  # pylint: disable=invalid-name
-            D = self.dist(theta, self.dims)  # pylint: disable=invalid-name
+            D = self._unvalidated_dist(theta, self.dims)  # pylint: disable=invalid-name
             return -D.log_prob(S).mean().item()
+
+    def _projection_loss(self) -> Callable[[ch.Tensor], float]:
+        """Return ``_compute_nll`` evaluated from one sample instead of all.
+
+        The projection evaluates the NLL once per bisection, up to
+        ``projection_bisections`` times a step, so each evaluation must not
+        loop over the sample. With ``log p(x) = θ·T(x) − A(θ) + log h(x)``,
+        the mean NLL is ``A(θ) − θ·mean T(S)`` plus a constant independent
+        of θ. ``A(θ)`` is read off the log density at a single sample, the
+        constant is matched to ``_compute_nll`` at ``emp_theta``, and
+        ``mean T(S)`` is computed once here. A family whose log density is
+        not of that form overrides this to return ``_compute_nll``.
+
+        Returns:
+            Maps theta to the mean NLL of the training sample, in theta's
+            dtype.
+        """
+        dataset = self._train_dataset
+        statistic = dataset.S_grad
+        mean = statistic.mean(0)
+        # The sample nearest the mean statistic keeps both terms small.
+        nearest = int((statistic - mean).norm(dim=1).argmin())
+        point = dataset.S[nearest : nearest + 1]
+        shift = statistic[nearest] - mean
+
+        def loss(theta: ch.Tensor) -> float:
+            with ch.no_grad():
+                log_prob = self._unvalidated_dist(theta, self.dims).log_prob(point)
+                # _compute_nll averages every entry log_prob returns.
+                return float(theta @ shift.to(theta.dtype)) / log_prob.numel() - float(
+                    log_prob.mean()
+                )
+
+        offset = self._compute_nll(self.emp_theta) - loss(self.emp_theta)
+        return lambda theta: loss(theta) + offset
 
     def summary(self) -> str:
         """Return a plain-text report on how the fit went.

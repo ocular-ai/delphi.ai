@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Half-normal distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -13,10 +15,12 @@ class HalfNormal(
 ):
     """Half-normal distribution parameterized by ``-1 / (2 scale^2)``."""
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(HalfNormal.to_canonical(theta))
+        super().__init__(HalfNormal.to_canonical(theta), validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

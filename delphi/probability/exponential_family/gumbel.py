@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Gumbel distribution with known scale, in natural parameterization."""
 
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -19,10 +19,19 @@ class Gumbel(
     ``exp(-x / s)`` the sufficient statistic.
     """
 
-    def __init__(self, scale: Union[ch.Tensor, float], theta: ch.Tensor, dims: int):
+    def __init__(
+        self,
+        scale: Union[ch.Tensor, float],
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
+    ):
         """Initialize with known scale, natural parameter theta and dims."""
         self.dims = dims
-        super().__init__(Gumbel.to_canonical(scale, theta), scale)
+        super().__init__(
+            Gumbel.to_canonical(scale, theta), scale, validate_args=validate_args
+        )
 
     @staticmethod
     def calc_suff_stat(scale: Union[ch.Tensor, float], x: ch.Tensor) -> ch.Tensor:

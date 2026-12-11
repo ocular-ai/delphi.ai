@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Logarithmic (log-series) distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions.constraints
 
@@ -23,11 +25,13 @@ class Logarithmic(exponential_family_distribution.ExponentialFamilyDistribution)
     }
     support = torch.distributions.constraints.positive_integer
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
         self.probs = Logarithmic.to_canonical(theta)
-        super().__init__(self.probs.shape)
+        super().__init__(self.probs.shape, validate_args=validate_args)
 
     @property
     def _natural_params(self) -> tuple[ch.Tensor]:

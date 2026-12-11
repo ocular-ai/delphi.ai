@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Dirichlet distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -17,10 +19,12 @@ class Dirichlet(
     sample is a single point on the simplex, not ``dims`` independent draws.
     """
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and number of categories."""
         self.dims = dims
-        super().__init__(theta + 1)
+        super().__init__(theta + 1, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

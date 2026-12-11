@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Chi-squared distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -13,10 +15,12 @@ class Chi2(
 ):
     """Chi-squared distribution parameterized by ``df / 2 - 1``."""
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(2 * (theta + 1))
+        super().__init__(2 * (theta + 1), validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

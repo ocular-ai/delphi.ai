@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Inverse gamma distribution with known shape, in natural parameterization."""
 
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -20,11 +20,16 @@ class InverseGamma(
     """
 
     def __init__(
-        self, concentration: Union[ch.Tensor, float], theta: ch.Tensor, dims: int
+        self,
+        concentration: Union[ch.Tensor, float],
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
     ):
         """Initialize with known shape, natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(concentration, -theta)
+        super().__init__(concentration, -theta, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

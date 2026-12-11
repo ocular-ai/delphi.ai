@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Weibull distribution in natural parameterization."""
 
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -15,11 +15,18 @@ class Weibull(
 ):
     """Weibull distribution parameterized by natural parameters."""
 
-    def __init__(self, k: Union[ch.Tensor, float], theta: ch.Tensor, dims: int):
+    def __init__(
+        self,
+        k: Union[ch.Tensor, float],
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
+    ):
         """Initialize with shape k, natural parameter theta, and dimension."""
         self.dims = dims
         lambda_ = (-1 / theta).pow(1 / k)
-        super().__init__(lambda_, k)
+        super().__init__(lambda_, k, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(k: Union[ch.Tensor, float], x: ch.Tensor) -> ch.Tensor:

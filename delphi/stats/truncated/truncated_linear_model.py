@@ -230,10 +230,13 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         if config.val > 0.0:
             return datasets.make_train_and_val(config, X, y, self.generator)
         batch_size = X.size(0) if config.batch_size == -1 else config.batch_size
+        dataset = torch.utils.data.TensorDataset(X, y)
         train_loader = torch.utils.data.DataLoader(
-            torch.utils.data.TensorDataset(X, y),
-            batch_size=batch_size,
-            shuffle=config.shuffle,
+            dataset,
+            sampler=datasets.batch_sampler(
+                dataset, batch_size, config.shuffle, self.generator
+            ),
+            batch_size=None,
             generator=self.generator,
         )
         return train_loader, None

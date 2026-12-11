@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Geometric distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -16,10 +18,12 @@ class Geometric(
     The natural parameter is ``log(1 - probs)``.
     """
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(probs=-ch.expm1(theta))
+        super().__init__(probs=-ch.expm1(theta), validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

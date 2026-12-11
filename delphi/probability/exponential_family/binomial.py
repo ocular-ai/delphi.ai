@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Binomial distribution with known trials, in natural parameterization."""
 
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -15,10 +15,17 @@ class Binomial(
 ):
     """Binomial distribution with known trials, parameterized by log-odds."""
 
-    def __init__(self, total_count: Union[ch.Tensor, int], theta: ch.Tensor, dims: int):
+    def __init__(
+        self,
+        total_count: Union[ch.Tensor, int],
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
+    ):
         """Initialize with known trials, natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(total_count, logits=theta)
+        super().__init__(total_count, logits=theta, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

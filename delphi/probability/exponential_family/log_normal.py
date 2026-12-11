@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Log-normal distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -17,11 +19,15 @@ class LogNormal(
     ``-1 / (2 * scale**2)``.
     """
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
         variance = -0.5 / theta[dims:]
-        super().__init__(theta[:dims] * variance, variance.sqrt())
+        super().__init__(
+            theta[:dims] * variance, variance.sqrt(), validate_args=validate_args
+        )
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

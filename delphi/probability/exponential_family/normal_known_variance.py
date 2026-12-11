@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Normal distribution with known variance in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -13,11 +15,17 @@ class NormalKnownVariance(
 ):
     """Normal distribution parameterized by natural parameters with known variance."""
 
-    def __init__(self, variance: ch.Tensor, theta: ch.Tensor):
+    def __init__(
+        self,
+        variance: ch.Tensor,
+        theta: ch.Tensor,
+        *,
+        validate_args: Optional[bool] = None,
+    ):
         """Initialize with known variance and natural parameter theta."""
         loc = theta * variance
         scale = ch.sqrt(variance)
-        super().__init__(loc, scale)
+        super().__init__(loc, scale, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

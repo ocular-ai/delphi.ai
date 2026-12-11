@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Boolean product distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
 import torch.distributions
 
@@ -13,11 +15,13 @@ class BooleanProduct(
 ):
     """Boolean product distribution parameterized by natural parameters."""
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
         p = ch.exp(theta) / (1 + ch.exp(theta))
-        super().__init__(p)
+        super().__init__(p, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

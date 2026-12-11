@@ -15,6 +15,7 @@ from delphi.configs import base
 from delphi.configs.models import statistical
 from delphi.delphi import DelphiModel
 import delphi.trainer
+from delphi.utils import datasets
 
 _StatisticalConfigT = TypeVar(
     "_StatisticalConfigT", bound=statistical.StatisticalModelConfig
@@ -81,7 +82,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
 
         Args:
             train_loader: The fit's training loader, whose dataset the steps
-                take in one batch.
+                take in one batch; its ``__getitem__`` must accept a list.
 
         Returns:
             The refinement's record, or None when ``newton_steps`` is 0.
@@ -108,10 +109,10 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
             with ch.no_grad():
                 param.copy_(start.reshape(param.shape))
         dataset = train_loader.dataset
-        full_batch = torch.utils.data.DataLoader(
+        full_batch = datasets.batch_loader(
             dataset,
-            batch_size=len(dataset),  # type: ignore[arg-type]
-            collate_fn=train_loader.collate_fn,
+            len(dataset),  # type: ignore[arg-type]
+            shuffle=False,
         )
         # A tensor hook runs after backward, inside optimizer.step's closure.
         hook = param.register_hook(self._newton_direction(param))

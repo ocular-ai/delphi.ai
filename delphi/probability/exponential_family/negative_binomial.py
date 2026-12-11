@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Negative binomial distribution with known failures, in natural form."""
 
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions
@@ -19,11 +19,16 @@ class NegativeBinomial(
     """
 
     def __init__(
-        self, total_count: Union[ch.Tensor, float], theta: ch.Tensor, dims: int
+        self,
+        total_count: Union[ch.Tensor, float],
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
     ):
         """Initialize with known failures, natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(total_count, probs=ch.exp(theta))
+        super().__init__(total_count, probs=ch.exp(theta), validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

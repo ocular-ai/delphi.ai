@@ -2,7 +2,7 @@
 """Lévy distribution with known location, in natural parameterization."""
 
 import math
-from typing import Union
+from typing import Optional, Union
 
 import torch as ch
 import torch.distributions.constraints
@@ -24,12 +24,19 @@ class Levy(exponential_family_distribution.ExponentialFamilyDistribution):
 
     arg_constraints = {"scale": torch.distributions.constraints.positive}
 
-    def __init__(self, loc: Union[ch.Tensor, float], theta: ch.Tensor, dims: int):
+    def __init__(
+        self,
+        loc: Union[ch.Tensor, float],
+        theta: ch.Tensor,
+        dims: int,
+        *,
+        validate_args: Optional[bool] = None,
+    ):
         """Initialize with known loc, natural parameter theta and dimension."""
         self.dims = dims
         self.scale = Levy.to_canonical(theta)
         self.loc = ch.as_tensor(loc, dtype=self.scale.dtype).expand_as(self.scale)
-        super().__init__(self.scale.shape)
+        super().__init__(self.scale.shape, validate_args=validate_args)
 
     @torch.distributions.constraints.dependent_property(is_discrete=False, event_dim=0)
     def support(self):

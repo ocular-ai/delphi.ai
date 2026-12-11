@@ -2,6 +2,7 @@
 """Inverse Wishart distribution in natural parameterization, over vech rows."""
 
 import math
+from typing import Optional
 
 import torch as ch
 import torch.distributions
@@ -31,7 +32,9 @@ class InverseWishart(exponential_family_distribution.ExponentialFamilyDistributi
     arg_constraints = {"df": torch.distributions.constraints.positive}
     support = torch.distributions.constraints.real_vector
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = False
+    ):
         """Initialize with natural parameter theta and the vech width dims."""
         self.dims = dims
         self.size = helpers.vech_side(dims)
@@ -39,7 +42,7 @@ class InverseWishart(exponential_family_distribution.ExponentialFamilyDistributi
         canonical = InverseWishart.to_canonical(theta)
         self.df = canonical[0]
         self.scale = helpers.unvech(canonical[1:], self.size)
-        super().__init__(event_shape=ch.Size([dims]), validate_args=False)
+        super().__init__(event_shape=ch.Size([dims]), validate_args=validate_args)
 
     @property
     def _natural_params(self) -> tuple[ch.Tensor]:
