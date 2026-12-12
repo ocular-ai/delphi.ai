@@ -25,34 +25,35 @@ lock:
 sync:
     poetry sync --with dev
 
-# Format the codebase in place.
-fmt:
-    poetry run ruff format delphi/
+# Format the given paths, or delphi/ and experiments/, in place.
+fmt *PATHS:
+    [ $# -gt 0 ] || set -- delphi/ experiments/; poetry run ruff format "$@"
 
-# Check formatting without modifying files, of the given paths or delphi/.
+# Check the formatting of the given paths, or delphi/ and experiments/.
 fmt-check *PATHS:
-    poetry run ruff format --check "${@:-delphi/}"
+    [ $# -gt 0 ] || set -- delphi/ experiments/; poetry run ruff format --check "$@"
 
-# Lint and apply safe fixes.
-lint:
-    poetry run ruff check --fix delphi/
+# Lint the given paths, or delphi/ and experiments/, applying safe fixes.
+lint *PATHS:
+    [ $# -gt 0 ] || set -- delphi/ experiments/; poetry run ruff check --fix "$@"
 
-# Lint the given paths or delphi/ without modifying files. ch.Tensor(...)
+# Lint the given paths, or delphi/ and experiments/, without modifying
+# them. ch.Tensor(...)
 # is the legacy constructor: it ignores the data's dtype, takes no dtype
 # argument, and ch.Tensor(3) is an uninitialized length-3 tensor. Build
 # tensors with ch.tensor(...); ch.Tensor stays for annotations and
 # isinstance, which the grep skips.
 lint-check *PATHS:
-    poetry run ruff check "${@:-delphi/}"
-    ! grep -rnE --include='*.py' '\b(ch|torch)\.Tensor\(' "${@:-delphi/}"
+    [ $# -gt 0 ] || set -- delphi/ experiments/; poetry run ruff check "$@"
+    [ $# -gt 0 ] || set -- delphi/ experiments/; ! grep -rnE --include='*.py' '\b(ch|torch)\.Tensor\(' "$@"
 
-# Detect logical errors with pylint, in the given paths or delphi/.
+# Run pylint's error checks on the given paths, or delphi/ and experiments/.
 pylint *PATHS:
-    poetry run pylint --errors-only "${@:-delphi/}"
+    [ $# -gt 0 ] || set -- delphi/ experiments/; poetry run pylint --errors-only "$@"
 
-# Type-check the given paths or delphi/ with mypy.
+# Type-check the given paths, or delphi/ and experiments/, with mypy.
 typecheck *PATHS:
-    poetry run mypy "${@:-delphi/}"
+    [ $# -gt 0 ] || set -- delphi/ experiments/; poetry run mypy "$@"
 
 # Run the tests affected by local changes, one per core. pytest-testmon
 # records the code each test executes and reruns only tests whose code changed
@@ -78,6 +79,17 @@ cov *ARGS:
     poetry run pytest --cov=delphi --cov-branch \
         --cov-report=term-missing "$@"
 
+# tmvtnorm goes to the user's R library; without R, the R baseline skips.
+# Install the dev and experiments dependencies, and R's tmvtnorm.
+install-experiments:
+    poetry install --with dev,experiments
+    if command -v Rscript >/dev/null; then Rscript -e 'if (!requireNamespace("tmvtnorm", quietly = TRUE)) { lib <- Sys.getenv("R_LIBS_USER"); dir.create(lib, recursive = TRUE, showWarnings = FALSE); install.packages("tmvtnorm", lib = lib, repos = "https://cloud.r-project.org") }'; else echo "R not found: the R baseline will be skipped"; fi
+
+# --smoke runs its tiny grid; --workers N sets the fits run at once.
+# Run experiments/configs/<NAME>.py into experiments/results/.
+experiment NAME *ARGS:
+    poetry run python -m experiments.runner "$@"
+
 # Install the pre-push git hooks.
 hooks:
     poetry run pre-commit install --hook-type pre-push
@@ -88,13 +100,14 @@ check: fmt-check lint-check pylint typecheck
 # Full gate: the static checks plus the test suite.
 ci: check test
 
-# Build the sdist and wheel into dist/, checking that they ship py.typed
-# and no tests.
+# Each must ship py.typed, and no tests, experiments or notebooks.
+# Build the sdist and wheel into dist/.
 build:
     rm -rf dist
     poetry build
     unzip -l dist/*.whl | grep -q 'delphi/py.typed'
-    ! unzip -l dist/*.whl | grep -qE '/tests/|_test\.py'
+    ! unzip -l dist/*.whl | grep -qE '/tests/|_test\.py|experiments/|notebooks/'
+    ! tar -tzf dist/*.tar.gz | grep -qE '/(experiments|notebooks)/'
 
 # Write the docs site's API manifest and its JSON Schema to build/api/. It
 # fails on a public class it cannot document.
