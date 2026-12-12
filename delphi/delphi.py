@@ -3,7 +3,7 @@
 
 from collections.abc import Callable
 import inspect
-from typing import TYPE_CHECKING, ClassVar, Generic, Optional, cast
+from typing import TYPE_CHECKING, ClassVar, Generic, Optional, Union, cast
 import warnings
 
 import pydantic
@@ -14,20 +14,27 @@ import torch.optim.lr_scheduler
 from delphi.configs import base
 from delphi.configs import optimizers as optimizers_configs
 from delphi.configs import schedulers as schedulers_configs
-from delphi.optim import newton
+from delphi.optim import convergence, newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
 from delphi.utils import constants, helpers
 
 if TYPE_CHECKING:
     import delphi.trainer
 
+# Why should_stop stopped: an optimizer's convergence status, or a short
+# string from a model's own condition.
+ModelStopReason = Union[str, convergence.Convergence]
+
 # Each torch class paired with the config section whose aliases name its
 # keyword arguments.
-OPTIMIZER_SECTIONS: dict[str, tuple[type, type[pydantic.BaseModel]]] = {
+OPTIMIZER_SECTIONS: dict[
+    str, tuple[type, type[optimizers_configs.OptimizerSection]]
+] = {
     constants.OptimizerType.SGD: (torch.optim.SGD, optimizers_configs.SGDConfig),
     constants.OptimizerType.ADAM: (torch.optim.Adam, optimizers_configs.AdamConfig),
     constants.OptimizerType.ADAMW: (torch.optim.AdamW, optimizers_configs.AdamConfig),
     constants.OptimizerType.LBFGS: (torch.optim.LBFGS, optimizers_configs.LBFGSConfig),
+    constants.OptimizerType.NEWTON: (newton.Newton, optimizers_configs.NewtonConfig),
 }
 SCHEDULER_SECTIONS: dict[
     constants.SchedulerType, tuple[type, type[pydantic.BaseModel]]
@@ -120,8 +127,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 a mapping, nor a config ``base.resolve`` accepts.
         """
         super().__init__()
-        self.hyperparameters: base.ConfigT = base.resolve(
-            self.defaults, hyperparameters
+        self.hyperparameters: base.ConfigT = _with_optimizer_defaults(
+            base.resolve(self.defaults, hyperparameters)
         )
         if (
             self.defaults.model_fields["dtype"].default == "float64"
@@ -284,7 +291,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         A factory registered via ``register_optimizer`` takes precedence, so a
         built-in name can be replaced; otherwise the optimizer is built from
         its entry in ``OPTIMIZER_SECTIONS``, or for ``newton`` from the
-        model's Hessian.
+        model's curvature: ``hessian(theta)`` and ``decrement_tolerance()``.
 
         Args:
             params: Parameter groups to optimize.
@@ -305,16 +312,13 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             return factory(self, params)
 
         if optimizer_type == constants.OptimizerType.NEWTON:
-            # parameter_groups may return bare tensors, as torch allows.
-            params = list(params)
-            if params and isinstance(params[0], ch.Tensor):
-                params = [{"params": params}]
-            return newton.Newton(
-                params,
-                self._newton_hessian(params, warm_start),
-                lr=self.hyperparameters.lr,
-                **self._kwargs_for(optimizers_configs.NewtonConfig),
+            hessian = self._model_method(
+                "warm_start_hessian" if warm_start else "hessian"
             )
+            kwargs = self._kwargs_for(optimizers_configs.NewtonConfig)
+            if "tolerance" not in kwargs:
+                kwargs["tolerance"] = self._model_method("decrement_tolerance")
+            return newton.Newton(params, hessian, **kwargs)
 
         if optimizer_type in OPTIMIZER_SECTIONS:
             target, section = OPTIMIZER_SECTIONS[optimizer_type]
@@ -324,34 +328,23 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
         raise ValueError(f"Unsupported optimizer: {optimizer_type}")
 
-    def _newton_hessian(
-        self, params: list[dict], warm_start: bool
-    ) -> Callable[[ch.Tensor], ch.Tensor]:
-        """Return the run's Hessian as a function of the flattened parameter.
+    def _model_method(self, name: str) -> Callable:
+        """Return the model's method name, which an optimizer needs.
 
-        Args:
-            params: Parameter groups to optimize.
-            warm_start: Whether the run is the warm start.
-
-        Returns:
-            The Hessian of the flattened parameter; with several tensors,
-            the model's Hessian takes their concatenation in group order.
+        Newton needs ``hessian`` (``warm_start_hessian`` in the warm start)
+        and, unless ``newton_tolerance`` is set, ``decrement_tolerance``.
 
         Raises:
-            ValueError: If the model has no Hessian for the run.
+            ValueError: If the model has no such method.
         """
-        name = "warm_start_hessian" if warm_start else "hessian"
         # nn.Module.__getattr__ types every attribute as a Tensor.
-        hessian = cast(Optional[Callable[..., ch.Tensor]], getattr(self, name, None))
-        if hessian is None:
+        method = cast(Optional[Callable], getattr(self, name, None))
+        if method is None:
             raise ValueError(
-                f"{type(self).__name__} has no {name}, which the newton "
-                "optimizer needs."
+                f"{type(self).__name__} has no {name}, which the "
+                f"{self._get_optimizer_type()} optimizer needs."
             )
-        tensors = [tensor for group in params for tensor in group["params"]]
-        if len(tensors) != 1:
-            return hessian
-        return lambda flat: hessian(flat.view_as(tensors[0]))  # pylint: disable=not-callable
+        return method
 
     def _get_optimizer_type(self) -> str:
         """Return the lowercase optimizer type string from hyperparameters."""
@@ -394,7 +387,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         Each section's fields carry ``serialization_alias`` set to torch's own
         parameter name, so dumping by alias yields the keyword arguments
         directly. Fields left as None are dropped so torch applies its own
-        default.
+        default, and fields without an alias are read by the model instead.
 
         Args:
             section: The config section whose fields to collect.
@@ -403,7 +396,13 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             Keyword arguments for the torch class that section describes.
         """
         return self.hyperparameters.model_dump(
-            by_alias=True, include=set(section.model_fields), exclude_none=True
+            by_alias=True,
+            include={
+                name
+                for name, field in section.model_fields.items()
+                if field.serialization_alias
+            },
+            exclude_none=True,
         )
 
     def _shared_optimizer_kwargs(self, target: type) -> dict:
@@ -774,18 +773,23 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """
         return {}
 
-    def should_stop(self) -> tuple[bool, Optional[str]]:
+    def should_stop(self) -> tuple[bool, Optional[ModelStopReason]]:
         """Return whether training should stop and why.
 
         Called by the trainer's stop-criterion check in addition to the
-        standard criteria (max_iterations, grad_tol, etc.). Return
-        ``(True, reason_string)`` to halt training. The trainer records
-        the stop reason as ``"model_stop"`` regardless of the returned
-        string; log any detail from within this method before returning.
+        standard criteria (max_iterations, grad_tol, etc.). By default it
+        stops once the optimizer reports that it converged, as Newton's
+        ``convergence`` does. A model with its own condition overrides
+        this, calls ``super().should_stop()`` first, and adds its own.
 
         Returns:
-            Tuple of (stop, reason) where reason is a short string or None.
+            Tuple of (stop, reason): the optimizer's ``Convergence``, a
+            short string from an override, or None. The trainer records it
+            as the run's ``model_stop_reason``.
         """
+        status = getattr(self.optimizer, "convergence", None)
+        if isinstance(status, convergence.Convergence) and status.converged:
+            return True, status
         return False, None
 
     def batch_metrics(self) -> dict:
@@ -800,3 +804,28 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             Dict mapping metric names to scalar or float values.
         """
         return {}
+
+
+def _with_optimizer_defaults(config: base.ConfigT) -> base.ConfigT:
+    """Return config with its optimizer's training defaults in unset fields.
+
+    An optimizer such as Newton needs training settings other than SGD's
+    (see ``OptimizerSection.training_defaults``); each applies only where
+    the model's config has the field and the caller left it unset.
+    """
+    entry = OPTIMIZER_SECTIONS.get(str(getattr(config, "optimizer", "")).lower())
+    if entry is None:
+        return config
+    defaults = {
+        name: value
+        for name, value in entry[1].training_defaults(config).items()
+        if name in type(config).model_fields and name not in config.model_fields_set
+    }
+    if not defaults:
+        return config
+    # A copy, since base.resolve may return the caller's own config.
+    config = config.model_copy()
+    for name, value in defaults.items():
+        # Assigned past validation so the field still counts as unset.
+        object.__setattr__(config, name, value)
+    return config

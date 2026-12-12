@@ -56,6 +56,7 @@ from delphi.probability.exponential_family import (
     rayleigh,
     wishart,
 )
+from delphi.projection_sets import domain
 from delphi.utils import helpers
 
 _Model = (
@@ -307,7 +308,8 @@ def test_matches_the_full_sample_nll(family):
     thetas = [start, model.final_params.detach()]
     for scale in (0.02, 0.1):
         step = start * (1.0 + scale * ch.randn(start.shape, generator=generator))
-        thetas.append(model._interior_step(start, step))  # pylint: disable=protected-access
+        domain_set = domain.DomainSet(start, model._constraints)  # pylint: disable=protected-access
+        thetas.append(domain_set.project(step))
     for theta in thetas:
         expected = model._compute_nll(theta)  # pylint: disable=protected-access
         assert loss(theta) == pytest.approx(expected, rel=1e-6, abs=1e-6)

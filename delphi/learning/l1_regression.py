@@ -27,6 +27,7 @@ import torch as ch
 
 from delphi.configs import base
 from delphi.configs.learning import l1_regression as l1_regression_configs
+import delphi.delphi
 from delphi.delphi import DelphiModel
 import delphi.trainer
 
@@ -222,8 +223,13 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         self._measure()
         return {"loss": ch.tensor(self.objective_)}
 
-    def should_stop(self) -> tuple[bool, Optional[str]]:
+    def should_stop(
+        self,
+    ) -> tuple[bool, Optional[delphi.delphi.ModelStopReason]]:
         """Stop once the duality gap and both residuals meet the tolerance."""
+        stop, reason = super().should_stop()
+        if stop:
+            return stop, reason
         tolerance = self.hyperparameters.tolerance
         primal, dual = self._residuals()
         done = (

@@ -45,6 +45,8 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
     seconds: float
     # Algorithm-specific facts about the run, from the model's run_metrics.
     metrics: dict
+    # Why the model stopped the run, when stop_reason is MODEL_STOP.
+    model_stop_reason: Optional[delphi.delphi.ModelStopReason] = None
 
     @property
     def best_params(self) -> Optional[ch.Tensor]:
@@ -200,6 +202,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         # best checkpoint; None when neither saving mode is active.
         self._best_model_state: Optional[Union[dict, str]] = None
         self.stop_reason: Optional[constants.StopReason] = None
+        self.model_stop_reason: Optional[delphi.delphi.ModelStopReason] = None
         # Size of the training dataset; set by train_model for ELBO scaling etc.
         self.dataset_size: Optional[int] = None
 
@@ -454,8 +457,9 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 self.t_end = time()
                 self.procedure_duration = self.t_end - self.t_start
                 self.logger.info(
-                    f"stopped due to {self.stop_reason} after {self.iterations} "
-                    f"iterations. total time: {self.procedure_duration:.2f} seconds"
+                    f"stopped due to {self._stop_description()} after "
+                    f"{self.iterations} iterations. total time: "
+                    f"{self.procedure_duration:.2f} seconds"
                 )
                 break
 
@@ -780,6 +784,12 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 val.item() if isinstance(val, ch.Tensor) else float(val)
             )
 
+    def _stop_description(self) -> str:
+        """Return the stop reason, with the model's own when it stopped."""
+        if self.model_stop_reason is None:
+            return str(self.stop_reason)
+        return f"{self.stop_reason} ({self.model_stop_reason})"
+
     def should_stop(self):
         """Return (stop, reason) based on current training state.
 
@@ -806,8 +816,9 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 if smoothed < self.hyperparameters.grad_tol:
                     return True, constants.StopReason.GRAD_TOL
 
-        model_stop, _ = self.model.should_stop()
+        model_stop, reason = self.model.should_stop()
         if model_stop:
+            self.model_stop_reason = reason
             return True, constants.StopReason.MODEL_STOP
 
         return False, None
@@ -1106,6 +1117,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             stop_reason=self.stop_reason,
             seconds=time() - self.t_start,
             metrics=dict(self.model.run_metrics()),
+            model_stop_reason=self.model_stop_reason,
         )
 
     def restore_best_weights(self) -> None:

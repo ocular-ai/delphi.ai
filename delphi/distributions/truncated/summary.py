@@ -6,8 +6,13 @@ standard errors or p-values, since neither analysis the library follows gives
 an asymptotic distribution for the estimate.
 """
 
+from typing import TYPE_CHECKING
+
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
+
+if TYPE_CHECKING:
+    import delphi.trainer
 
 # Longer vectors are cut to their first few entries.
 MAX_ENTRIES = 6
@@ -89,7 +94,10 @@ def optimization(procedure) -> list[tuple[str, str]]:
         ("optimizer", f"{config.optimizer}, lr {config.lr:g}"),
         ("scheduler", config.scheduler or "constant"),
         ("steps", f"{procedure.iterations} over {len(procedure.phases)} phase(s)"),
-        ("stop reason", f"{procedure.stop_reason}; last phase {final.stop_reason}"),
+        (
+            "stop reason",
+            f"{procedure.stop_reason}; last phase {_stop_reason(final)}",
+        ),
         ("wall time", f"{procedure.seconds:.2f}s"),
         ("final train loss", scalar(final.train_losses[-1])),
         ("final validation loss", scalar(final.final_loss)),
@@ -97,7 +105,8 @@ def optimization(procedure) -> list[tuple[str, str]]:
     warm = procedure.warm_start
     if warm is not None:
         rows.insert(
-            3, ("warm start", f"{warm.iterations} steps, stopped on {warm.stop_reason}")
+            3,
+            ("warm start", f"{warm.iterations} steps, stopped on {_stop_reason(warm)}"),
         )
     if len(final.grad_norms):
         rows.append(("final gradient norm", f"{float(final.grad_norms[-1]):.4e}"))
@@ -159,3 +168,10 @@ def tensor(value) -> str:
     shown = ", ".join(f"{float(x):.4f}" for x in flat[:MAX_ENTRIES])
     more = f", ... ({flat.numel()} total)" if flat.numel() > MAX_ENTRIES else ""
     return f"({shown}{more})"
+
+
+def _stop_reason(run: "delphi.trainer.RunResult") -> str:
+    """Return why run stopped: the model's own reason, when it gave one."""
+    if run.model_stop_reason is not None:
+        return str(run.model_stop_reason)
+    return str(run.stop_reason)

@@ -57,16 +57,14 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         """
         raise NotImplementedError(f"{type(self).__name__} has no hessian().")
 
-    def _newton_hessian(
-        self, params: list[dict], warm_start: bool
-    ) -> Callable[[ch.Tensor], ch.Tensor]:
+    def _model_method(self, name: str) -> Callable:
         """Refuse a model that inherits ``hessian`` without supplying one."""
-        if not warm_start and type(self).hessian is StatisticalModel.hessian:
+        if name == "hessian" and type(self).hessian is StatisticalModel.hessian:
             raise ValueError(
-                f"{type(self).__name__} has no hessian(), which the newton "
-                "optimizer needs."
+                f"{type(self).__name__} has no hessian(), which the "
+                f"{self._get_optimizer_type()} optimizer needs."
             )
-        return super()._newton_hessian(params, warm_start)
+        return super()._model_method(name)
 
     @property
     def final_run(self) -> delphi.trainer.RunResult:

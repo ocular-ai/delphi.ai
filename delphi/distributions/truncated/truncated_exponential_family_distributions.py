@@ -28,7 +28,7 @@ from delphi.models.psgd import PSGDModel
 from delphi.optim import newton
 import delphi.oracle
 from delphi.probability.exponential_family import exponential_family_distribution
-from delphi.projection_sets import sublevel
+from delphi.projection_sets import domain, sublevel
 from delphi.sampling import rng
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transformed
 import delphi.trainer
@@ -86,10 +86,6 @@ def _flatten_draws(
 _ConfigT = TypeVar(
     "_ConfigT", bound=exponential_family.TruncatedExponentialFamilyDistributionConfig
 )
-
-
-# Halvings locating where a step leaves the domain: 2^-30 of the step.
-_BOUNDARY_BISECTIONS = 30
 
 
 class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instance-attributes
@@ -230,9 +226,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # the config asks for preconditioning; set per run.
         self._preconditioner: Optional[ch.Tensor] = None
         self._gradient_hook: Optional[ch.utils.hooks.RemovableHandle] = None
-        # Theta before the current step, which the step falls back toward.
-        self._step_start: Optional[ch.Tensor] = None
-        # Rejection draws behind each gradient and Hessian; Newton grows them.
+        # The domain anchored at theta before the current step.
+        self._domain_set: Optional[domain.DomainSet] = None
+        # Rejection draws behind each gradient and Hessian, which grow once
+        # Newton's decrement reaches their noise floor.
         self._draws = self.hyperparameters.num_samples
         self._warm_starting = False
 
@@ -321,7 +318,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         if self.learns_truncation_set:
             S = self._learn_truncation_set(S)  # pylint: disable=invalid-name
             self._check_shape(S)
-        self._set_draws(self.hyperparameters.num_samples)
+        self._draws = self.hyperparameters.num_samples
+        self._bind_criterion()
         self.warm_start_criterion = functools.partial(
             losses.ExponentialFamilyDistributionNLL.apply,
             dims=self.dims,
@@ -489,7 +487,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def default_projection_set(self) -> sublevel.SublevelSet:
         """Anchor the NLL's sublevel set at the start point, at its first budget."""
         sublevel_set = sublevel.SublevelSet(
-            self.emp_theta, self._projection_loss(), self._initial_radius()
+            self.emp_theta,
+            self._projection_loss(),
+            self._initial_radius(),
+            self.hyperparameters.projection_bisections,
         )
         self.nll_init = sublevel_set.level
         return sublevel_set
@@ -552,12 +553,13 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def _estimates(
         self, run: delphi.trainer.RunResult
     ) -> tuple[Optional[ch.Tensor], Optional[ch.Tensor]]:
-        """Return a run's (ema, avg) iterates; under Newton, both its last.
+        """Return a run's (ema, avg) iterates, or its last for both.
 
-        Newton's iterates converge rather than hover around the optimum, so
+        An optimizer that tests its own convergence, as Newton does, has
+        iterates that converge rather than hover around the optimum, so
         averaging them only mixes in the earlier, farther ones.
         """
-        if self._newton:
+        if getattr(self.optimizer, "convergence", None) is not None:
             return run.final_params, run.final_params
         return run.ema_params, run.avg_params
 
@@ -610,25 +612,58 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 self._draws,
             )
 
-    def _set_draws(self, draws: int) -> None:
-        """Set the rejection draws behind the criterion and ``hessian``."""
-        self._draws = draws
+    def _bind_criterion(self) -> None:
+        """Bind the criterion's arguments, drawing ``_draws`` per evaluation."""
         self.criterion_params = [
             self.phi,
             self.dims,
             self._unvalidated_dist,
             self.calc_suff_stat,
-            draws,
+            self._draws,
             self.hyperparameters.eps,
         ]
 
+    def decrement_tolerance(self) -> float:
+        """Return the squared Newton decrement at which the run has converged.
+
+        The squared decrement estimates twice the NLL above the optimum,
+        whose statistical scale is ``k / n``, so the target is
+        ``newton_tolerance_scale * k / n``. The warm start's moments are
+        exact; the fit's are drawn, and once the draws reach their cap the
+        decrement cannot fall below their noise floor, so the tolerance
+        rises to it.
+        """
+        k, n = self.theta.numel(), len(self._train_dataset)
+        tolerance = self.hyperparameters.newton_tolerance_scale * k / n
+        if self._warm_starting or self._draws < self._max_draws:
+            return tolerance
+        return max(tolerance, self._noise_floor)
+
     @property
-    def _newton(self) -> bool:
-        """Whether the run steps by the newton optimizer."""
-        return self.hyperparameters.optimizer.lower() == constants.OptimizerType.NEWTON
+    def _noise_floor(self) -> float:
+        """The squared decrement the sampling noise of ``_draws`` alone gives."""
+        return 2.0 * self.theta.numel() / self._draws
+
+    @property
+    def _max_draws(self) -> int:
+        """The cap on the draws, ``newton_max_draws`` per training sample."""
+        return math.ceil(
+            self.hyperparameters.newton_max_draws * len(self._train_dataset)
+        )
+
+    def _double_draws_at_noise_floor(self, decrement_squared: float) -> None:
+        """Double the draws, up to their cap, once the decrement reaches noise.
+
+        Below the floor the decrement measures the draws' noise rather than
+        the distance to the optimum, so only more draws can lower it.
+        """
+        if decrement_squared > self._noise_floor or self._draws >= self._max_draws:
+            return
+        self._draws = min(2 * self._draws, self._max_draws)
+        self._bind_criterion()
 
     def make_optimizer_and_schedule(self, checkpoint=None, warm_start=False):
-        """Note which stage the run is, which Newton's draws and stop read."""
+        """Note whether the run is the warm start, whose moments are exact."""
         self._warm_starting = warm_start
         return super().make_optimizer_and_schedule(checkpoint, warm_start)
 
@@ -648,8 +683,13 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         scaled by it left the Wishart's domain at once.
         """
         self._preconditioner = None
-        # Newton is affine invariant, so preconditioning would change nothing.
-        if warm_start or self._newton or not self.hyperparameters.precondition:
+        # Newton is affine invariant, and a preconditioned gradient without
+        # a preconditioned Hessian would only skew its step.
+        if (
+            warm_start
+            or isinstance(self.optimizer, newton.Newton)
+            or not self.hyperparameters.precondition
+        ):
             return super()._choose_schedule_hessian(warm_start)
         factor = ch.linalg.cholesky(self._empirical_hessian())  # pylint: disable=not-callable
         self._preconditioner = ch.cholesky_inverse(factor)
@@ -739,20 +779,23 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             return -D.log_prob(S).mean().item()
 
     def _projection_loss(self) -> Callable[[ch.Tensor], float]:
-        """Return ``_compute_nll`` at a cost independent of the sample size.
+        """Return ``_compute_nll`` evaluated from one sample instead of all.
 
-        The projection bisects on the NLL up to 50 times a step. With
-        ``log p(x) = θ·T(x) − A(θ) + log h(x)``, the mean NLL is
-        ``A(θ) − θ·mean T(S)`` plus a constant, and ``A(θ)`` is read off the
-        log density at one sample. The constant is matched to
-        ``_compute_nll`` at ``emp_theta``. A family whose log density is not
-        of that form overrides this to return ``_compute_nll``.
+        The projection evaluates the NLL once per bisection, up to
+        ``projection_bisections`` times a step, so each evaluation must not
+        loop over the sample. With ``log p(x) = θ·T(x) − A(θ) + log h(x)``,
+        the mean NLL is ``A(θ) − θ·mean T(S)`` plus a constant independent
+        of θ. ``A(θ)`` is read off the log density at a single sample, the
+        constant is matched to ``_compute_nll`` at ``emp_theta``, and
+        ``mean T(S)`` is computed once here. A family whose log density is
+        not of that form overrides this to return ``_compute_nll``.
 
         Returns:
-            Maps theta to the mean NLL of the training sample.
+            Maps theta to the mean NLL of the training sample, in theta's
+            dtype.
         """
         dataset = self._train_dataset
-        statistic = dataset.S_grad.double()
+        statistic = dataset.S_grad
         mean = statistic.mean(0)
         # The sample nearest the mean statistic keeps both terms small.
         nearest = int((statistic - mean).norm(dim=1).argmin())
@@ -763,7 +806,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             with ch.no_grad():
                 log_prob = self._unvalidated_dist(theta, self.dims).log_prob(point)
                 # _compute_nll averages every entry log_prob returns.
-                return float(theta.double() @ shift) / log_prob.numel() - float(
+                return float(theta @ shift.to(theta.dtype)) / log_prob.numel() - float(
                     log_prob.mean()
                 )
 
@@ -817,57 +860,29 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return family.to_canonical(theta).chunk(len(self.estimate_suffixes))
 
     def step_pre_hook(self, optimizer, args, kwargs) -> None:
-        """Note the step's start; under Newton, double the draws per step.
-
-        The warm start's criterion is exact, so it draws nothing.
-        """
-        self._step_start = self.theta.detach().clone()
-        if self._newton and not self._warm_starting:
-            hp = self.hyperparameters
-            self._set_draws(
-                min(hp.newton_initial_samples * 2**optimizer.steps, self._max_draws)
-            )
-
-    @property
-    def _max_draws(self) -> int:
-        """The cap on Newton's draws, ``newton_max_samples`` per training row."""
-        return math.ceil(
-            self.hyperparameters.newton_max_samples * len(self._train_dataset)
+        super().step_pre_hook(optimizer, args, kwargs)
+        self._domain_set = domain.DomainSet(
+            self.theta.detach().clone(),
+            self._constraints,
+            self.hyperparameters.boundary_bisections,
         )
-
-    def should_stop(self) -> tuple[bool, Optional[str]]:
-        """Under Newton, stop once the decrement is within the noise.
-
-        The squared decrement estimates twice the NLL above the optimum,
-        whose statistical scale is ``k / n``; its own sampling noise is
-        about ``k / draws``, below which it cannot fall.
-        """
-        if not isinstance(self.optimizer, newton.Newton):
-            return False, None
-        decrement = self.optimizer.decrement
-        if decrement is None:
-            return False, None
-        k, n = self.theta.numel(), len(self._train_dataset)
-        tol = self.hyperparameters.newton_decrement_tol * k / n
-        if not self._warm_starting:
-            if self._draws < self._max_draws:
-                return False, None
-            tol = max(tol, 2.0 * k / self._draws)
-        if decrement**2 < tol:
-            return True, "newton_decrement"
-        return False, None
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Keep theta in its domain, and optionally on the NLL sublevel set.
 
-        A step that leaves the domain is shortened to half the way to its
-        boundary rather than clamped onto it: a parameter at the boundary is
-        degenerate, and its draws overflow. With ``project`` set, theta is
-        then projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
-        al. (2025), Algorithm 2.
+        A step that leaves the domain is shortened by ``DomainSet``'s
+        fraction-to-boundary rule. With ``project`` set, theta is then
+        projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
+        al. (2025), Algorithm 2, which lies inside the domain since the
+        untruncated NLL is infinite outside it.
         """
+        super().step_post_hook(optimizer, args, kwargs)
         with ch.no_grad():
-            self._write_theta(self._interior_step(self._step_start, self.theta))
+            domain_set = _required(self._domain_set, "the step's domain set")
+            self._write_theta(domain_set.project(self.theta))
+            status = getattr(optimizer, "convergence", None)
+            if status is not None and not self._warm_starting:
+                self._double_draws_at_noise_floor(status.value)
             # A warm start runs before the first phase builds the set.
             if self.hyperparameters.project and self.projection_set is not None:
                 self._write_theta(self._constraints(self.project(self.theta)))
@@ -875,41 +890,6 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def _write_theta(self, value: ch.Tensor) -> None:
         """Write a projected theta value back to the parameter storage."""
         self.theta.copy_(value)
-
-    def _in_domain(self, theta: ch.Tensor) -> bool:
-        """Return whether ``_constraints`` leaves theta (nearly) unchanged."""
-        if not bool(ch.isfinite(theta).all()):
-            return False
-        moved = float((self._constraints(theta) - theta).abs().max())
-        return moved <= 1e-6 * (1.0 + float(theta.abs().max()))
-
-    def _interior_step(self, start: Optional[ch.Tensor], end: ch.Tensor) -> ch.Tensor:
-        """Return end, or the point halfway from start to the domain's edge.
-
-        Args:
-            start: Theta before the step, inside the domain; None clamps end.
-            end: Theta after the step.
-
-        Returns:
-            end if it lies in the domain; otherwise the point of the segment
-            from start toward end halfway to where it leaves the domain, or
-            start itself if end is not finite.
-        """
-        end = end.detach()
-        if self._in_domain(end):
-            return end
-        if start is None or not self._in_domain(start):
-            return self._constraints(end)
-        if not bool(ch.isfinite(end).all()):
-            return start
-        inside, outside = 0.0, 1.0
-        for _ in range(_BOUNDARY_BISECTIONS):
-            middle = (inside + outside) / 2.0
-            if self._in_domain(start + middle * (end - start)):
-                inside = middle
-            else:
-                outside = middle
-        return start + (inside / 2.0) * (end - start)
 
     def __str__(self):
         """Return a human-readable name for this distribution."""

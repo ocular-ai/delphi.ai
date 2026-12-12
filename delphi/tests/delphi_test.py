@@ -13,7 +13,7 @@ from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import regression
 import delphi.delphi
 from delphi.delphi import DelphiModel
-from delphi.optim import newton
+from delphi.optim import convergence, newton
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
@@ -46,6 +46,9 @@ class SiblingModel(DelphiModel[regression.TruncatedRegressionConfig]):
 def test_builtin_optimizers_build_from_their_sections() -> None:
     """Each built-in is constructed without needing a registered factory."""
     for name, (target, _) in delphi.delphi.OPTIMIZER_SECTIONS.items():
+        if name == constants.OptimizerType.NEWTON:
+            # Built from the model's curvature, which Model lacks; see below.
+            continue
         optimizer, _ = Model(
             {"optimizer": name, "lr": 0.05, "constant": True}
         ).make_optimizer_and_schedule()
@@ -104,9 +107,11 @@ def test_section_aliases_match_their_torch_signature() -> None:
         delphi.delphi.SCHEDULER_SECTIONS.values()
     ):
         accepted = set(inspect.signature(target).parameters)
+        # A field without an alias is read by the model, not passed on.
         emitted = {
-            field.serialization_alias or name
-            for name, field in section.model_fields.items()
+            field.serialization_alias
+            for field in section.model_fields.values()
+            if field.serialization_alias
         }
         assert emitted <= accepted, f"{sorted(emitted - accepted)} not on {target}"
 
@@ -231,18 +236,103 @@ def test_newton_refuses_a_model_without_a_hessian() -> None:
         Model({"optimizer": "newton", "constant": True}).make_optimizer_and_schedule()
 
 
-def test_newton_reads_the_model_hessian() -> None:
-    """The Hessian takes the parameters flattened in group order."""
+class CurvedModel(Model):
+    """Model whose Hessian is twice the identity, as Newton needs."""
 
-    class CurvedModel(Model):  # pylint: disable=too-few-public-methods
-        """Model whose Hessian is twice the identity."""
+    def hessian(self, theta: torch.Tensor) -> torch.Tensor:
+        """Return twice the identity, sized to theta."""
+        return 2.0 * torch.eye(theta.numel())
 
-        def hessian(self, theta: torch.Tensor) -> torch.Tensor:
-            """Return twice the identity, sized to theta."""
-            return 2.0 * torch.eye(theta.numel())
+    def decrement_tolerance(self) -> float:
+        """Return a fixed tolerance."""
+        return 0.5
 
+
+def _status(converged: bool) -> convergence.Convergence:
+    return convergence.Convergence(
+        converged, convergence.StopCriterion.DECREMENT, 0.1, 0.5, 3
+    )
+
+
+def test_newton_reads_the_model_curvature() -> None:
     optimizer, _ = CurvedModel(
         {"optimizer": "newton", "constant": True}
     ).make_optimizer_and_schedule()
     assert isinstance(optimizer, newton.Newton)
     assert optimizer.hessian(torch.zeros(3)).shape == (3, 3)
+    assert callable(optimizer.tolerance) and optimizer.tolerance() == 0.5
+
+
+def test_newton_tolerance_overrides_the_model() -> None:
+    optimizer, _ = CurvedModel(
+        {"optimizer": "newton", "constant": True, "newton_tolerance": 1e-3}
+    ).make_optimizer_and_schedule()
+    assert isinstance(optimizer, newton.Newton)
+    assert optimizer.tolerance == 1e-3
+
+
+def test_newton_refuses_a_model_without_a_tolerance() -> None:
+    class HessianOnly(Model):  # pylint: disable=too-few-public-methods
+        """Model with a Hessian but no decrement tolerance."""
+
+        def hessian(self, theta: torch.Tensor) -> torch.Tensor:
+            """Return the identity, sized to theta."""
+            return torch.eye(theta.numel())
+
+    with pytest.raises(ValueError, match="decrement_tolerance"):
+        HessianOnly({"optimizer": "newton"}).make_optimizer_and_schedule()
+
+
+def test_newton_training_defaults_fill_only_unset_fields() -> None:
+    given = {"optimizer": "newton", "iterations": 7, "newton_max_iter": 12}
+    hyperparameters = Model(given).hyperparameters
+    assert (hyperparameters.batch_size, hyperparameters.scheduler) == (-1, None)
+    assert hyperparameters.iterations == 7
+    assert "batch_size" not in hyperparameters.model_fields_set
+    assert Model({"optimizer": "newton"}).hyperparameters.iterations == 30
+
+
+def test_newton_training_defaults_leave_the_callers_config_alone() -> None:
+    given = regression.TruncatedRegressionConfig(optimizer="newton")
+    Model(given)
+    assert given.batch_size != -1
+
+
+def test_sgd_keeps_the_model_defaults() -> None:
+    default = regression.TruncatedRegressionConfig()
+    assert Model({}).hyperparameters.batch_size == default.batch_size
+
+
+def test_should_stop_once_the_optimizer_converges() -> None:
+    model = CurvedModel({"optimizer": "newton", "constant": True})
+    assert model.should_stop() == (False, None)
+    model.make_optimizer_and_schedule()
+    model.required_optimizer.state[next(model.parameters())]["convergence"] = _status(
+        False
+    )
+    assert model.should_stop() == (False, None)
+    status = _status(True)
+    model.required_optimizer.state[next(model.parameters())]["convergence"] = status
+    assert model.should_stop() == (True, status)
+
+
+def test_a_subclass_extends_should_stop_with_super() -> None:
+    class Budgeted(CurvedModel):  # pylint: disable=too-few-public-methods
+        """Model that also stops on a condition of its own."""
+
+        out_of_budget = False
+
+        def should_stop(self):
+            stop, reason = super().should_stop()
+            if stop:
+                return stop, reason
+            return self.out_of_budget, "budget" if self.out_of_budget else None
+
+    model = Budgeted({"optimizer": "newton", "constant": True})
+    model.make_optimizer_and_schedule()
+    assert model.should_stop() == (False, None)
+    model.out_of_budget = True
+    assert model.should_stop() == (True, "budget")
+    status = _status(True)
+    model.required_optimizer.state[next(model.parameters())]["convergence"] = status
+    assert model.should_stop() == (True, status)

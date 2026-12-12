@@ -41,6 +41,7 @@ from delphi.configs import base
 from delphi.configs.learning import (
     constrained_regression as constrained_regression_configs,
 )
+import delphi.delphi
 from delphi.delphi import DelphiModel
 from delphi.learning import l1_regression
 import delphi.trainer
@@ -187,8 +188,13 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             self._high = fit
         return self.evaluate()
 
-    def should_stop(self) -> tuple[bool, Optional[str]]:
+    def should_stop(
+        self,
+    ) -> tuple[bool, Optional[delphi.delphi.ModelStopReason]]:
         """Stop once a solve touches the meeting point of the lines."""
+        stop, reason = super().should_stop()
+        if stop:
+            return stop, reason
         return self._met, "multiplier" if self._met else None
 
     def evaluate(self) -> dict:

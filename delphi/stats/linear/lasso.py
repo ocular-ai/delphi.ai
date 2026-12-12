@@ -22,6 +22,7 @@ import torch as ch
 
 from delphi.configs import base
 from delphi.configs.stats import linear
+import delphi.delphi
 from delphi.delphi import DelphiModel
 import delphi.trainer
 
@@ -251,8 +252,13 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         self._measure()
         return {"loss": ch.tensor(self.objective_)}
 
-    def should_stop(self) -> tuple[bool, Optional[str]]:
+    def should_stop(
+        self,
+    ) -> tuple[bool, Optional[delphi.delphi.ModelStopReason]]:
         """Stop once the gap is below tolerance times the objective at zero."""
+        stop, reason = super().should_stop()
+        if stop:
+            return stop, reason
         scale = float(self._y.pow(2).sum()) / (2 * self._X.size(0))
         done = self.gap_ <= self.hyperparameters.tolerance * max(scale, 1e-12)
         return done, "duality_gap" if done else None
