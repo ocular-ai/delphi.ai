@@ -107,23 +107,48 @@ def _stop_reason(model: Any) -> tuple[Optional[int], Optional[str]]:
 
 
 @dataclasses.dataclass(frozen=True)
+class _StandardizedOracle:
+    """The oracle of the set in standardized coordinates ``(x - loc) / scale``."""
+
+    phi: synthetic.Oracle
+    loc: ch.Tensor
+    scale: ch.Tensor
+
+    def __call__(self, x: ch.Tensor) -> ch.Tensor:
+        return self.phi(x * self.scale + self.loc)
+
+
+@dataclasses.dataclass(frozen=True)
 class Delphi:
     """A delphi estimator at given hyperparameters: PSGD, Newton or Adam.
 
     Attributes:
         hyperparameters: Passed to the family's estimator.
         estimate: The iterate reported: ``avg``, ``ema``, ``final``, ``best``.
+        standardize: Fit ``(x - mean) / sd`` and map the estimates back, as
+            the family tests do; a fixed SGD step size is tuned for unit
+            scale, so unscaled data leaves PSGD near its start.
     """
 
     hyperparameters: dict[str, Any]
     estimate: str = "avg"
+    standardize: bool = True
 
     def fit(self, family, scenario, sample, generator) -> Fit:
+        samples = sample.samples
+        if self.standardize:
+            loc, scale = samples.mean(0), samples.std(0)
+            scenario = dataclasses.replace(
+                scenario, phi=_StandardizedOracle(scenario.phi, loc, scale)
+            )
+            samples = (samples - loc) / scale
         model = family.estimator(scenario, self.hyperparameters, generator)
         start = time.perf_counter()
-        model.fit(sample.samples)
+        model.fit(samples)
         seconds = time.perf_counter() - start
         parameters = family.parameters(getattr(model, f"{self.estimate}_"))
+        if self.standardize:
+            parameters = family.unstandardize(parameters, loc, scale)
         iterations, reason = _stop_reason(model)
         return Fit(parameters, seconds, iterations, reason)
 

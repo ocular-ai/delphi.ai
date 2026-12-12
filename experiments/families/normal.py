@@ -147,6 +147,17 @@ class Normal:
             parameters["loc"].double(), parameters["covariance_matrix"].double()
         )
 
+    def unstandardize(
+        self, parameters: base.Parameters, loc: ch.Tensor, scale: ch.Tensor
+    ) -> base.Parameters:
+        """Map a standardized fit's mean and covariance back to x's units."""
+        loc, scale = loc.double(), scale.double()
+        return {
+            "loc": parameters["loc"] * scale + loc,
+            "covariance_matrix": parameters["covariance_matrix"]
+            * (scale[:, None] * scale[None, :]),
+        }
+
     def naive(self, samples: ch.Tensor) -> base.Parameters:
         """Return the sample mean and the biased sample covariance."""
         samples = samples.double()

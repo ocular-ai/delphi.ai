@@ -75,6 +75,11 @@ class Family(Protocol):
     def distribution(self, parameters: Parameters) -> torch.distributions.Distribution:
         """Return the distribution canonical parameters describe."""
 
+    def unstandardize(
+        self, parameters: Parameters, loc: ch.Tensor, scale: ch.Tensor
+    ) -> Parameters:
+        """Map parameters fit to ``(x - loc) / scale`` back to x's units."""
+
     def naive(self, samples: ch.Tensor) -> Parameters:
         """Return the MLE that ignores the truncation."""
 
