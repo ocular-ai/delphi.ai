@@ -103,6 +103,22 @@ references:
   conference:
     name: NeurIPS
 - type: conference-paper
+  title: A Statistical Taylor Theorem and Extrapolation of Truncated Densities
+  authors:
+  - family-names: Daskalakis
+    given-names: Constantinos
+  - family-names: Kontonis
+    given-names: Vasilis
+  - family-names: Tzamos
+    given-names: Christos
+  - family-names: Zampetakis
+    given-names: Manolis
+  year: 2021
+  url: https://arxiv.org/abs/2106.15908
+  collection-title: Proceedings of the Conference on Learning Theory (COLT)
+  conference:
+    name: COLT
+- type: conference-paper
   title: Learning Exponential Families from Truncated Samples
   authors:
   - family-names: Lee

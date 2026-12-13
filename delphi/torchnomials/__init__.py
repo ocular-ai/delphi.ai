@@ -3,6 +3,7 @@
 
 ``polynomial`` holds the abstract families over total-degree multi-indices;
 ``hermite`` the Hermite polynomials, physicist or probabilist; ``laguerre``
-the generalized Laguerre polynomials; and ``empirical`` any family made
+the generalized Laguerre polynomials; ``legendre`` the shifted Legendre
+polynomials on the unit box; and ``empirical`` any family made
 orthonormal under samples from a reference distribution.
 """
