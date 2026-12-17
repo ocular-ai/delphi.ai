@@ -139,13 +139,13 @@ class NewtonConfig(OptimizerSection):
         newton_initial_draws: Monte Carlo draws behind the first step's
             moments, for a model that samples them; None keeps the model's
             own ``num_samples``.
-        newton_max_draws: The cap on those draws, per training sample; the
-            model doubles them each time the decrement reaches their noise
-            floor.
+        newton_max_draws: Limit on gradient draw growth per training row,
+            rounded up. Sampled Hessians use at least twice as many draws
+            as there are parameters, independently of this limit.
         newton_damping_threshold: The Newton decrement above which steps are
             damped by ``1 / (1 + decrement)``.
-        newton_ridge: Added to the Hessian's diagonal, as a fraction of its
-            mean diagonal entry.
+        newton_ridge: Relative diagonal shift. Zero disables regularization
+            and the fallback for indefinite curvature.
     """
 
     newton_max_iter: int = pydantic.Field(default=30, ge=1)

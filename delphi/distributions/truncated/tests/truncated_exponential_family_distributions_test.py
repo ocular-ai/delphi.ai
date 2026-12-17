@@ -8,7 +8,11 @@ import torch as ch
 import torch.distributions
 import torch.nn
 
-from delphi.distributions.truncated import truncated_exponential
+from delphi.distributions.truncated import (
+    known_truncated_multivariate_normal,
+    losses,
+    truncated_exponential,
+)
 from delphi.optim import convergence
 
 
@@ -119,3 +123,60 @@ def test_a_newton_fit_records_how_it_converged():
     assert isinstance(reason, convergence.Convergence) and reason.converged
     assert reason.value <= reason.tolerance
     assert str(reason) in model.summary()
+
+
+def test_draw_cap_rounds_fractional_draws_up():
+    model = _newton_model(newton_max_draws=1.001)
+    assert model._max_draws == 161  # pylint: disable=protected-access
+
+
+def test_newton_curvature_draws_do_not_change_the_gradient_budget(monkeypatch):
+    samples = ch.randn(200, 4, generator=ch.Generator().manual_seed(0))
+    model = known_truncated_multivariate_normal.KnownTruncationMultivariateNormal(
+        lambda rows: rows[:, 0] > -100.0,
+        alpha=0.99,
+        hyperparameters={
+            "iterations": 1,
+            "optimizer": "newton",
+            "num_samples": 5,
+            "precondition": True,
+        },
+        generator=ch.Generator().manual_seed(2),
+    )
+    original = losses.TruncatedExponentialFamilyDistributionNLL.hessian
+    budgets = []
+
+    def record(*args):
+        budgets.append(args[-1])
+        return original(*args)
+
+    monkeypatch.setattr(
+        losses.TruncatedExponentialFamilyDistributionNLL,
+        "hessian",
+        staticmethod(record),
+    )
+    model.fit(samples)
+    assert budgets == [28]
+    # A single update may double the next gradient budget at the noise floor.
+    assert model.criterion_params[4] in (5, 10)
+    assert model._preconditioner is None  # pylint: disable=protected-access
+    assert ch.isfinite(model.theta).all()
+
+
+def test_newton_recovers_the_conditional_mle_on_the_training_split():
+    cutoff = 1.5
+    samples = cutoff + ch.empty(3000, 1).exponential_(
+        generator=ch.Generator().manual_seed(31)
+    )
+    model = truncated_exponential.TruncatedExponential(
+        lambda z: z[:, 0] > cutoff,
+        alpha=0.2,
+        hyperparameters={"optimizer": "newton"},
+        generator=ch.Generator().manual_seed(7),
+    )
+    model.fit(samples)
+    # Above a fixed cut, excesses have the same exponential rate.
+    mle = 1 / (model.train_loader_.dataset.S - cutoff).mean(0)
+    ch.testing.assert_close(model.avg_rate_, mle, rtol=0.03, atol=0.0)
+    status = model.procedure.final.model_stop_reason
+    assert isinstance(status, convergence.Convergence) and status.converged

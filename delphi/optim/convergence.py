@@ -10,6 +10,7 @@ Usage::
 
 import dataclasses
 import enum
+from typing import Optional
 
 
 class StopCriterion(enum.StrEnum):
@@ -28,6 +29,7 @@ class Convergence:
         value: The criterion's value after the last step.
         tolerance: The value at or below which the optimizer converged.
         steps: The steps taken.
+        deferred_reason: Why the step could not certify convergence.
     """
 
     converged: bool
@@ -35,9 +37,15 @@ class Convergence:
     value: float
     tolerance: float
     steps: int
+    deferred_reason: Optional[str] = None
 
     def __str__(self) -> str:
         """Return e.g. "Newton decrement^2 3.1e-05 <= tolerance 1.1e-04 ..."."""
+        if self.deferred_reason:
+            return (
+                f"{self.criterion} test deferred at step {self.steps} "
+                f"({self.deferred_reason})"
+            )
         relation = "<=" if self.converged else ">"
         return (
             f"{self.criterion} {self.value:.1e} {relation} tolerance "

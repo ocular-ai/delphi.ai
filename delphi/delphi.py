@@ -11,6 +11,7 @@ import torch as ch
 import torch.optim
 import torch.optim.lr_scheduler
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs import optimizers as optimizers_configs
 from delphi.configs import schedulers as schedulers_configs
@@ -335,12 +336,12 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         and, unless ``newton_tolerance`` is set, ``decrement_tolerance``.
 
         Raises:
-            ValueError: If the model has no such method.
+            errors.InvalidArgumentValueError: If the model lacks the method.
         """
         # nn.Module.__getattr__ types every attribute as a Tensor.
         method = cast(Optional[Callable], getattr(self, name, None))
-        if method is None:
-            raise ValueError(
+        if not callable(method):
+            raise errors.InvalidArgumentValueError(
                 f"{type(self).__name__} has no {name}, which the "
                 f"{self._get_optimizer_type()} optimizer needs."
             )

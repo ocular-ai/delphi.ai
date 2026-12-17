@@ -11,6 +11,7 @@ from typing import Generic, Optional, TypeVar
 import torch as ch
 import torch.utils.data
 
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import statistical
 from delphi.delphi import DelphiModel
@@ -60,7 +61,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
     def _model_method(self, name: str) -> Callable:
         """Refuse a model that inherits ``hessian`` without supplying one."""
         if name == "hessian" and type(self).hessian is StatisticalModel.hessian:
-            raise ValueError(
+            raise errors.InvalidArgumentValueError(
                 f"{type(self).__name__} has no hessian(), which the "
                 f"{self._get_optimizer_type()} optimizer needs."
             )

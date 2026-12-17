@@ -232,7 +232,7 @@ def test_a_config_of_another_model_raises() -> None:
 
 
 def test_newton_refuses_a_model_without_a_hessian() -> None:
-    with pytest.raises(ValueError, match="hessian"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="hessian"):
         Model({"optimizer": "newton", "constant": True}).make_optimizer_and_schedule()
 
 
@@ -279,7 +279,7 @@ def test_newton_refuses_a_model_without_a_tolerance() -> None:
             """Return the identity, sized to theta."""
             return torch.eye(theta.numel())
 
-    with pytest.raises(ValueError, match="decrement_tolerance"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="decrement_tolerance"):
         HessianOnly({"optimizer": "newton"}).make_optimizer_and_schedule()
 
 

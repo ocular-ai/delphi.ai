@@ -7,6 +7,7 @@ import math
 import pytest
 import torch as ch
 
+from delphi.base import errors
 from delphi.optim import convergence, newton
 
 # The quadratic 0.5 x^T A x - b^T x, minimized at A^-1 b.
@@ -92,7 +93,7 @@ def test_ridge_solves_a_singular_hessian():
 
 def test_step_requires_a_closure():
     _, optimizer, _ = _quadratic(ch.zeros(2, dtype=ch.float64))
-    with pytest.raises(ValueError, match="closure"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="closure"):
         optimizer.step()
 
 
@@ -108,13 +109,13 @@ def test_step_requires_every_gradient():
         loss.backward()
         return loss
 
-    with pytest.raises(ValueError, match="every parameter"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="every parameter"):
         optimizer.step(closure)
 
 
 def test_rejects_several_parameter_groups():
     first, second = ch.nn.Parameter(ch.zeros(1)), ch.nn.Parameter(ch.zeros(1))
-    with pytest.raises(ValueError, match="one parameter group"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="one parameter group"):
         newton.Newton(
             [{"params": [first]}, {"params": [second]}],
             hessian=lambda point: ch.eye(2),
@@ -161,3 +162,170 @@ def test_reads_a_callable_tolerance_after_every_step():
     assert optimizer.convergence.tolerance == 0.0
     optimizer.step(closure)
     assert optimizer.convergence.tolerance == 1.0
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"ridge": -1.0},
+        {"ridge": math.inf},
+        {"damping_threshold": math.nan},
+        {"damping_threshold": -1.0},
+        {"tolerance": math.nan},
+        {"tolerance": -1.0},
+        {"tolerance": math.inf},
+    ],
+)
+def test_invalid_settings_use_delphi_errors(settings):
+    with pytest.raises(errors.InvalidArgumentValueError):
+        _quadratic(ch.zeros(2), **settings)
+
+
+def test_negative_curvature_takes_a_descent_step_without_declaring_convergence():
+    parameter = ch.nn.Parameter(ch.ones(1))
+    optimizer = newton.Newton([parameter], hessian=lambda _: -ch.eye(1), tolerance=2.0)
+
+    def closure():
+        optimizer.zero_grad()
+        loss = -parameter.square().sum() / 2
+        loss.backward()
+        return loss
+
+    before = optimizer.step(closure)
+    assert -parameter.square().sum() / 2 < before
+    status = optimizer.convergence
+    assert status is not None and not status.converged
+    assert "curvature retry" in str(status)
+
+
+def test_retry_does_not_change_the_next_hessian_or_ridge():
+    point, optimizer, closure = _quadratic(ch.zeros(2))
+    original = optimizer.hessian
+    indefinite = ch.tensor([[1.0, 2.0], [2.0, 1.0]])
+    optimizer.hessian = lambda _: indefinite
+    optimizer.step(closure)
+    ch.testing.assert_close(indefinite, ch.tensor([[1.0, 2.0], [2.0, 1.0]]))
+    assert optimizer.convergence.deferred_reason
+    optimizer.hessian = original
+    optimizer.step(closure)
+    assert optimizer.convergence.deferred_reason is None
+    assert optimizer.param_groups[0]["ridge"] == 1e-8
+    assert ch.isfinite(point).all()
+
+
+def test_default_ridge_is_effective_on_rank_one_float32_curvature():
+    point = ch.nn.Parameter(ch.zeros(2, dtype=ch.float32))
+    optimizer = newton.Newton([point], hessian=lambda _: ch.ones(2, 2), tolerance=0.0)
+
+    def closure():
+        optimizer.zero_grad()
+        loss = (point.sum() - 1.0).square() / 2
+        loss.backward()
+        return loss
+
+    before = optimizer.step(closure)
+    assert (point.sum() - 1.0).square() / 2 < before
+    assert not optimizer.convergence.converged
+
+
+@pytest.mark.parametrize(
+    ("hessian", "error"),
+    [
+        (ch.eye(3), errors.InvalidArgumentValueError),
+        (ch.tensor([[1.0, 0.0], [2.0, 1.0]]), errors.EstimationError),
+        (ch.eye(2) * math.nan, errors.EstimationError),
+        (ch.ones(2, 2), errors.EstimationError),
+        (-ch.eye(2), errors.EstimationError),
+    ],
+)
+def test_rejected_hessian_keeps_parameters_and_step_count(hessian, error):
+    point, optimizer, closure = _quadratic(ch.zeros(2), ridge=0.0)
+    optimizer.hessian = lambda _: hessian
+    with pytest.raises(error):
+        optimizer.step(closure)
+    assert optimizer.convergence is None
+    ch.testing.assert_close(point, ch.zeros_like(point))
+
+
+def test_invalid_dynamic_tolerance_does_not_commit_the_step():
+    point, optimizer, closure = _quadratic(ch.zeros(2), tolerance=lambda: math.nan)
+    with pytest.raises(errors.InvalidArgumentValueError, match="tolerance"):
+        optimizer.step(closure)
+    ch.testing.assert_close(point, ch.zeros_like(point))
+    assert optimizer.convergence is None
+
+
+def test_nonfinite_gradient_does_not_update_either_block():
+    first, second = ch.nn.Parameter(ch.ones(1)), ch.nn.Parameter(ch.zeros(1))
+    optimizer = newton.Newton(
+        [first, second], hessian=lambda _: ch.eye(2), tolerance=0.0
+    )
+
+    def closure():
+        optimizer.zero_grad()
+        loss = (first + second.sqrt()).sum()
+        loss.backward()
+        return loss
+
+    with pytest.raises(errors.EstimationError, match="gradient"):
+        optimizer.step(closure)
+    assert first.item() == 1.0 and second.item() == 0.0
+    assert optimizer.convergence is None
+
+
+def test_exact_stationary_point_converges_with_zero_tolerance():
+    point = ch.nn.Parameter(ch.zeros(1))
+    optimizer = newton.Newton([point], hessian=lambda _: ch.eye(1), tolerance=0.0)
+
+    def closure():
+        optimizer.zero_grad()
+        loss = point.square().sum() / 2
+        loss.backward()
+        return loss
+
+    optimizer.step(closure)
+    assert optimizer.convergence.converged
+    assert optimizer.convergence.value == 0
+    assert point.item() == 0
+
+
+def test_named_parameters_take_a_joint_step_and_restore_the_stop_record():
+    model = ch.nn.Linear(1, 1, dtype=ch.float64)
+    with ch.no_grad():
+        model.weight.zero_()
+        model.bias.zero_()
+
+    def hessian(flat):
+        assert flat.shape == (2,)
+        return _A
+
+    optimizer = newton.Newton(
+        model.named_parameters(),
+        hessian,
+        tolerance=0.0,
+        ridge=0.0,
+        damping_threshold=math.inf,
+    )
+
+    def closure():
+        optimizer.zero_grad()
+        point = ch.cat([model.weight.flatten(), model.bias])
+        loss = 0.5 * point @ _A @ point - _B @ point
+        loss.backward()
+        return loss
+
+    optimizer.step(closure)
+    ch.testing.assert_close(ch.cat([model.weight.flatten(), model.bias]), _SOLUTION)
+    restored = newton.Newton(model.named_parameters(), hessian, tolerance=0.0)
+    restored.load_state_dict(optimizer.state_dict())
+    assert restored.convergence == optimizer.convergence
+
+
+def test_roundoff_near_zero_in_float32_covariance_is_symmetrized():
+    point, optimizer, closure = _quadratic(
+        ch.zeros(2), damping_threshold=math.inf, ridge=0.0
+    )
+    eps = ch.finfo(ch.float32).eps
+    optimizer.hessian = lambda _: ch.tensor([[1.0, eps], [-eps, 1.0]])
+    optimizer.step(closure)
+    ch.testing.assert_close(point, _B.float())

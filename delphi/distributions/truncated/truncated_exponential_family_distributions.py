@@ -20,7 +20,7 @@ import torch.distributions.constraints
 import torch.distributions.transforms
 import torch.utils.data
 
-from delphi.base import papers
+from delphi.base import errors, papers
 from delphi.configs import base as base_configs
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
@@ -225,7 +225,6 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # The inverse curvature each step multiplies the gradient by, when
         # the config asks for preconditioning; set per run.
         self._preconditioner: Optional[ch.Tensor] = None
-        self._gradient_hook: Optional[ch.utils.hooks.RemovableHandle] = None
         # The domain anchored at theta before the current step.
         self._domain_set: Optional[domain.DomainSet] = None
         # Rejection draws behind each gradient and Hessian, which grow once
@@ -338,8 +337,6 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.n_samples_ = S.size(0)
         self.projection_set, self.radius = None, None
         self.nll_init, self._previous_phase_loss = None, None
-        # _calc_emp_model registers a fresh theta, which needs its own hook.
-        self._gradient_hook = None
         self._calc_emp_model()
         # The steps skip torch's checks, so the sample is checked here once.
         with ch.no_grad():
@@ -602,6 +599,14 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 the truncation set.
         """
         theta = self.emp_theta if theta is None else theta
+        # Centering m draws leaves at most m - 1 independent directions.
+        # Give the dense solve headroom without changing the gradient budget.
+        draws = self._draws
+        if (
+            isinstance(self.optimizer, newton.Newton)
+            or not self.independent_coordinates
+        ):
+            draws = max(draws, 2 * theta.numel())
         with rng.fork(self.generator):
             return losses.TruncatedExponentialFamilyDistributionNLL.hessian(
                 theta,
@@ -609,7 +614,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 self.dims,
                 self._unvalidated_dist,
                 self.calc_suff_stat,
-                self._draws,
+                draws,
             )
 
     def _bind_criterion(self) -> None:
@@ -693,19 +698,18 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             return super()._choose_schedule_hessian(warm_start)
         factor = ch.linalg.cholesky(self._empirical_hessian())  # pylint: disable=not-callable
         self._preconditioner = ch.cholesky_inverse(factor)
-        # A tensor hook rather than step_pre_hook, which runs before
-        # optimizer.step's closure recomputes the gradient.
-        if self._gradient_hook is None:
-            self._gradient_hook = self.theta.register_hook(self._precondition)
         return helpers.whitened_hessian(self.hessian, factor)
 
     def _empirical_hessian(self) -> ch.Tensor:
         """Return the covariance of ``T(x)`` over the training sample."""
-        return ch.atleast_2d(self._train_dataset.S_grad.T.cov())
-
-    def _precondition(self, grad: ch.Tensor) -> ch.Tensor:
-        """Return the gradient times the run's preconditioner, if it has one."""
-        return grad if self._preconditioner is None else self._preconditioner @ grad
+        stats = self._train_dataset.S_grad
+        rows, width = stats.shape
+        if rows <= width:
+            raise errors.EstimationError(
+                f"Cannot precondition {rows} training rows with {width} statistics. "
+                f"Use at least {width + 1} training rows or set precondition=False."
+            )
+        return ch.atleast_2d(stats.T.cov())
 
     def _untruncated_hessian(self, theta: Optional[ch.Tensor] = None) -> ch.Tensor:
         """Return the Hessian of the warm-start criterion, as ``hessian`` does."""
@@ -835,7 +839,19 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         Args:
             x: Input data (unused).
         """
-        return self.theta
+        theta = self.theta
+        if (
+            self._preconditioner is None
+            or not ch.is_grad_enabled()
+            or not theta.requires_grad
+        ):
+            return theta
+        # The Gaussian assembles theta anew from two parameters. Attach the
+        # joint transform to this forward pass, before autograd splits the
+        # gradient. A fresh view keeps hooks off persistent parameters.
+        output = theta.view_as(theta)
+        output.register_hook(self._preconditioner.mv)
+        return output
 
     def _constraints(self, theta):
         """Apply parameter constraints. Override in subclasses if needed."""

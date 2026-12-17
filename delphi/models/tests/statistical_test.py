@@ -4,6 +4,7 @@
 import pytest
 import torch
 
+from delphi.base import errors
 from delphi.configs.models import statistical as statistical_configs
 from delphi.models.statistical import StatisticalModel
 
@@ -19,5 +20,5 @@ class _Model(StatisticalModel[statistical_configs.StatisticalModelConfig]):
 
 
 def test_newton_refuses_an_inherited_hessian():
-    with pytest.raises(ValueError, match="hessian"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="hessian"):
         _Model({"optimizer": "newton", "constant": True}).make_optimizer_and_schedule()
