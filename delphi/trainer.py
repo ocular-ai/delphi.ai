@@ -15,6 +15,7 @@ import torch.optim.lr_scheduler
 import torch.utils.data
 from tqdm import tqdm
 
+from delphi.algorithms import base as algorithms
 from delphi.configs import base
 import delphi.delphi
 from delphi.sampling import rng
@@ -47,6 +48,8 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
     metrics: dict
     # Why the model stopped the run, when stop_reason is MODEL_STOP.
     model_stop_reason: Optional[delphi.delphi.ModelStopReason] = None
+
+    updates: dict[str, int] = dataclasses.field(default_factory=dict)
 
     @property
     def best_params(self) -> Optional[ch.Tensor]:
@@ -100,6 +103,8 @@ class ProcedureResult:
     phases: tuple[RunResult, ...]
     stop_reason: Optional[str]
     seconds: float
+
+    converged: bool = False
 
     @property
     def final(self) -> RunResult:
@@ -155,6 +160,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             store: Optional cox store for experiment logging.
         """
         self.model: delphi.delphi.DelphiModel = model
+        self.algorithm: algorithms.Algorithm = model.make_algorithm()
         self.hyperparameters: base.TrainerConfig = hyperparameters
         self.logger: logging.Logger = logging.getLogger(__name__)
         self.store: Optional[Store] = store
@@ -206,10 +212,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         # Size of the training dataset; set by train_model for ELBO scaling etc.
         self.dataset_size: Optional[int] = None
 
-        # Gradient accumulation counter.
-        self._accum_step: int = 0
-        # GradScaler for mixed precision; set by train_model.
-        self.scaler: Optional[ch.cuda.amp.GradScaler] = None
+        self._updates: dict[str, int] = {}
+        self._last_step = algorithms.StepResult()
         # Most recent global gradient L2 norm; set every step regardless of
         # record_params_every so it is always available for logging.
         self._last_grad_norm: Optional[float] = None
@@ -225,7 +229,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
         A config with a warm-start budget runs the model's warm-start
         criterion first. Each phase then trains the model's own criterion from
-        the current parameters until ``model.post_phase_hook`` stops them or
+        the current parameters until ``algorithm.post_phase_hook`` stops them or
         ``max_phases`` caps them. A model that never changes its problem keeps
         the default hook and trains once.
 
@@ -286,6 +290,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self.procedure = ProcedureResult(
             warm_start=warm_start,
             phases=phases,
+            converged=self.algorithm.converged(phases[-1], reason),
             stop_reason=reason,
             seconds=time() - started,
         )
@@ -327,7 +332,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             stage = Stage(
                 name=f"phase {len(phases) + 1}",
                 config=self.hyperparameters,
-                pre_hook=self.model.pre_phase_hook,
+                pre_hook=self.algorithm.pre_phase_hook,
             )
             run = self._run_stage(stage, train_loader, val_loader, store, checkpoint)
             phases.append(run)
@@ -335,7 +340,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             cap = self.hyperparameters.max_phases
             if cap is not None and len(phases) >= cap:
                 return tuple(phases), "max_phases"
-            stop, reason = self.model.post_phase_hook(run)
+            stop, reason = self.algorithm.post_phase_hook(run)
             if stop:
                 return tuple(phases), reason
 
@@ -386,10 +391,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         # Move model to the configured device.
         self.model.to(self.hyperparameters.device)
 
-        # Initialise mixed-precision scaler.
-        if self.hyperparameters.use_amp:
-            self.scaler = ch.cuda.amp.GradScaler()
-
         self.t_start = time()
         if self._stage is not None and self._stage.pre_hook is not None:
             self._stage.pre_hook()
@@ -401,11 +402,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             except TypeError:
                 self.dataset_size = None  # IterableDataset has no len().
 
-        if not self.model.owns_updates:
-            self.model.make_optimizer_and_schedule(
-                checkpoint,
-                warm_start=self._stage is not None and self._stage.warm_start,
-            )
+        assert self._stage is not None
+        self.algorithm.setup(self._stage, checkpoint)
         self.logger.info(f"training: {self.model}\n{self.hyperparameters}")
 
         if (
@@ -507,6 +505,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
         if loader is None:
             loss = self._loaderless_step(loss_)
+            if self.model.training:
+                self._update_metric_meters(metric_meters)
         else:
             loss = self._batch_epoch(loader, val_loader, mode, loss_, metric_meters)
 
@@ -517,9 +517,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     def _loaderless_step(self, loss_: helpers.AverageMeter) -> ch.Tensor:
         """Run one loader-free step and return the loss tensor.
 
-        Called by ``run_epoch`` when no DataLoader is provided.  On the
-        training side the model is expected to generate its own batch via
-        ``train_batch(None)``; on the validation side ``evaluate()`` is used.
+        The algorithm receives None during training. Validation calls
+        the model's evaluate method.
 
         Args:
             loss_: Running average meter updated in-place with the step loss.
@@ -527,21 +526,9 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         Returns:
             Loss tensor for the completed step.
 
-        Raises:
-            ValueError: If the model is training but ``train_batch`` returns
-                ``None`` instead of a metrics dict.
         """
         if self.model.training:
-            custom = self.model.train_batch(None)
-            if custom is None:
-                raise ValueError(
-                    "train_loader is None but model.train_batch returned None. "
-                    "Override train_batch to generate batches internally."
-                )
-            raw = custom.get("loss", ch.zeros(1))
-            loss = raw if isinstance(raw, ch.Tensor) else ch.tensor(float(raw))
-            self.train_losses.append(loss.detach())
-            self.iterations += 1
+            loss = self.train_step(None)
             loss_.update(loss.item())
             stop, reason = self.should_stop()
             if stop:
@@ -601,114 +588,25 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 )
         return loss
 
-    def train_step(self, batch: Iterable) -> ch.Tensor:
-        """Run a single training step on the given batch and return the loss.
-
-        Supports three paths:
-        1. Custom: ``model.train_batch(batch)`` returns a dict — model owns the
-           entire update; trainer skips grad-norm/EMA/param-history recording.
-        2. AMP or gradient accumulation: inline forward-backward-step without
-           the make_closure pattern (incompatible with LBFGS).
-        3. Standard: ``optimizer.step(make_closure)`` for LBFGS compatibility.
-        """
-        # --- Custom path ---
-        custom = self.model.train_batch(batch)
-        if custom is not None:
-            raw = custom.get("loss", ch.zeros(1))
-            loss = raw if isinstance(raw, ch.Tensor) else ch.tensor(float(raw))
-            self.train_losses.append(loss.detach())
-            self.iterations += 1
-            return loss
-
-        accum = self.hyperparameters.accumulate_grad_batches
-
-        # --- AMP / accumulation path ---
-        if self.hyperparameters.use_amp or accum > 1:
-            if self._accum_step == 0:
-                self.model.required_optimizer.zero_grad()
-
-            if self.hyperparameters.use_amp and self.scaler is not None:
-                with ch.autocast(device_type=self.hyperparameters.device):
-                    loss = self._forward_loss(batch)
-                self.scaler.scale(loss / accum).backward()
-            else:
-                loss = self._forward_loss(batch)
-                (loss / accum).backward()
-
-            self._accum_step += 1
-            if self._accum_step >= accum:
-                self._optimizer_step()
-                self._schedule_step()
-                self._accum_step = 0
-                self._record_step(loss)
-
-            self.iterations += 1
-            return loss
-
-        # --- Standard path (closure, LBFGS-compatible) ---
-        loss = self.model.required_optimizer.step(self.make_closure(batch))
-        self._schedule_step()
-        self._record_step(loss)
+    def train_step(self, batch: Optional[Iterable]) -> ch.Tensor:
+        """Execute one logical step and record only completed updates."""
+        result = self.algorithm.step(batch)
+        self._last_step = result
+        for name, count in result.updates.items():
+            self._updates[name] = self._updates.get(name, 0) + count
+        loss = result.loss.detach() if result.loss is not None else ch.zeros(())
+        if result.updates.get("optimizer", 0):
+            self._record_step(loss)
+        elif result.loss is not None and any(result.updates.values()):
+            self.train_losses.append(loss)
         self.iterations += 1
         return loss
-
-    def make_closure(self, batch):
-        """Create an optimizer closure for the given batch.
-
-        Used by the standard (non-AMP, non-accumulation) training path.
-        Calls ``model.compute_loss(batch)`` so subclasses can override only
-        the loss computation without touching optimizer bookkeeping.
-        """
-
-        def closure():
-            self.model.required_optimizer.zero_grad()
-            loss = self._forward_loss(batch)
-            loss.backward()
-            if self.hyperparameters.max_grad_norm is not None:
-                ch.nn.utils.clip_grad_norm_(
-                    self.model.parameters(), self.hyperparameters.max_grad_norm
-                )
-            return loss
-
-        return closure
-
-    def _forward_loss(self, batch) -> ch.Tensor:
-        """Compute forward pass + regularization and return the scalar loss."""
-        loss = self.model.compute_loss(batch, *self._stage_args())
-        if loss.ndim > 0:
-            loss = loss.sum()
-        return loss + self.model.regularize(batch)
 
     def _stage_args(self) -> tuple:
         """Return the stage's criterion arguments, or none for the model's own."""
         if self._stage is None or self._stage.criterion is None:
             return ()
         return (self._stage.criterion,)
-
-    def _optimizer_step(self) -> None:
-        """Perform the optimizer step, handling AMP and grad clipping."""
-        if self.hyperparameters.use_amp and self.scaler is not None:
-            if self.hyperparameters.max_grad_norm is not None:
-                self.scaler.unscale_(self.model.required_optimizer)
-                ch.nn.utils.clip_grad_norm_(
-                    self.model.parameters(), self.hyperparameters.max_grad_norm
-                )
-            self.scaler.step(self.model.required_optimizer)
-            self.scaler.update()
-        else:
-            self.model.required_optimizer.step()
-
-    def _schedule_step(self) -> None:
-        """Step the LR scheduler after each optimizer update.
-
-        Skips ``ReduceLROnPlateau`` schedulers, which require a validation
-        metric and are stepped separately in ``train_model`` after each
-        validation epoch.
-        """
-        if self.model.schedule is not None and not isinstance(
-            self.model.schedule, torch.optim.lr_scheduler.ReduceLROnPlateau
-        ):
-            self.model.schedule.step()
 
     def _record_step(self, loss: ch.Tensor) -> None:
         """Record the scalar loss, grad norm, and (when enabled) param vector.
@@ -736,7 +634,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             self._ema_sum = ch.zeros_like(param_vec)
         self._ema_sum = decay * self._ema_sum + (1 - decay) * param_vec
         self._ema_steps += 1
-        if self.iterations % self.hyperparameters.record_params_every == 0:
+        # Sample history by completed updates even when batches accumulate.
+        if (self._ema_steps - 1) % self.hyperparameters.record_params_every == 0:
             self.param_history.append(param_vec)
 
     def _compute_grad_norm(self) -> float:
@@ -777,7 +676,10 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             metric_meters: Dict of metric name → AverageMeter, updated
                 in-place from ``model.batch_metrics()``.
         """
-        for name, val in self.model.batch_metrics().items():
+        metrics = dict(self.model.batch_metrics())
+        if self.model.training:
+            metrics.update(self._last_step.metrics)
+        for name, val in metrics.items():
             if name not in metric_meters:
                 metric_meters[name] = helpers.AverageMeter()
             metric_meters[name].update(
@@ -796,7 +698,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         Called per step for iteration- and grad-norm-based criteria.
         Epoch-level criteria (loss_tol, patience) are checked in
         ``_check_epoch_stop`` after each full epoch. Also delegates to
-        ``model.should_stop()`` so algorithms can inject custom stopping
+        ``algorithm.should_stop()`` so algorithms can inject custom stopping
         criteria (e.g. reward threshold in RL).
 
         Returns:
@@ -816,7 +718,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 if smoothed < self.hyperparameters.grad_tol:
                     return True, constants.StopReason.GRAD_TOL
 
-        model_stop, reason = self.model.should_stop()
+        model_stop, reason = self.algorithm.should_stop(self._last_step)
         if model_stop:
             self.model_stop_reason = reason
             return True, constants.StopReason.MODEL_STOP
@@ -1116,7 +1018,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             epochs=self.epoch,
             stop_reason=self.stop_reason,
             seconds=time() - self.t_start,
-            metrics=dict(self.model.run_metrics()),
+            metrics=dict(self.algorithm.run_metrics()),
+            updates=dict(self._updates),
             model_stop_reason=self.model_stop_reason,
         )
 

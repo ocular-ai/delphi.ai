@@ -652,14 +652,13 @@ decisions rely on.
 
 ## Architecture
 
-delphi separates *how a model is fit*, which the trainer owns, from *what is
-fit*, which each model describes.
+A `DelphiModel` supplies the problem, its parameters and its loss. The
+`Trainer` owns the loops over phases, epochs and batches. The model's
+`make_algorithm()` selects the procedure that updates those parameters.
 
 ### The trainer
 
-`delphi/trainer.py` fits any model built on the `DelphiModel` base class
-(`delphi/delphi.py`). Its one entry point, `Trainer.train_model`, runs a
-**procedure**:
+`Trainer.train_model` in `delphi/trainer.py` runs two kinds of stages.
 
 1. **An optional warm start.** If the config sets a budget,
    `warm_start_iterations` or `warm_start_epochs`, the trainer first trains
@@ -668,22 +667,61 @@ fit*, which each model describes.
    handed to the model's `post_warm_start_hook`.
 2. **Phases.** Each phase trains the model's own `criterion` from the current
    parameters, with a fresh optimizer and scheduler. After each one, the
-   model's `post_phase_hook` either stops the procedure, giving a reason, or
-   changes the problem for the next phase, such as widening a projection
-   budget. `max_phases` caps the number. A model that never changes its
-   problem keeps the default hook and trains once.
-Each run, warm start or phase, is one **stage**: a config, a criterion and
-that criterion's Hessian, which the Fisher learning-rate schedule sizes its
-steps from. `train_model` returns a `ProcedureResult` with the warm start,
-the phases in order and why the procedure stopped. Each run is a `RunResult`
-holding the config it ran under, its loss, gradient and iterate histories,
-its stop reason and wall time, and any `metrics` the model reports through
-`run_metrics`. The best, final, moving-average and averaged estimates are
-computed from the iterates.
+   algorithm's `post_phase_hook` decides whether to continue. The default
+   delegates to the model and runs one phase. `max_phases` caps the count.
 
-Within a run the trainer steps the optimizer and records every iterate. It
-stops on the first of the iteration or epoch budget, the gradient or loss
-tolerances, patience, or the model's own `should_stop`.
+The trainer calls `algorithm.step(batch)` once per training batch, passing
+`None` for a solver that supplies its own data. A `StepResult` carries an
+optional detached loss, metrics, named update counts and a stop reason.
+For instance, accumulating gradients over two batches gives two iterations
+and one optimizer update. Only completed updates advance the per-update
+schedule and parameter history.
+
+Each `RunResult` records one stage's config, histories, update counts,
+metrics and stop reason. `ProcedureResult` collects the warm start and
+phases. Check `procedure.converged` or `model.converged_` for the overall
+outcome. Two phases can exhaust their individual iteration budgets and
+still satisfy a tolerance on the difference between their best losses.
+
+### Algorithms and projection
+
+The implementations live in `delphi/algorithms/`. `GradientDescent` handles
+optimizer closures, clipping, mixed precision and gradient accumulation.
+Newton and LBFGS require a fresh closure on every step, so they require
+`use_amp=False` and `accumulate_grad_batches=1`. Existing solvers that
+own their updates use `ModelUpdates`.
+
+`PSGD` extends the optimizer step with projection. `ProgressiveSublevel`
+adds the comparison between successive phases for truncated exponential
+families. The numerical optimizer is still selected by `optimizer`.
+For example, a truncated distribution can use the following overrides.
+
+```python
+hyperparameters = {
+    "optimizer": "sgd",
+    "iterations": 2500,
+    "project": True,
+    "projection_set": "sublevel",
+    "projection_schedule": "additive",
+    "min_radius": 1.0,
+    "max_radius": 8.0,
+    "phase_loss_tol": 1e-3,
+}
+```
+
+- `project=False` disables optional projection. The distribution still
+  enforces its mathematical parameter domain.
+- `projection_set="default"` uses the model's set. For truncated exponential
+  families, `"sublevel"` selects that same set. A `ProjectionSet` instance
+  or a function such as `lambda w: w.clamp(-5, 5)` supplies a fixed
+  alternative. Functions receive joint natural parameters for distributions
+  and a weight matrix for regression. Return a finite tensor with the same
+  shape, dtype and device. A custom heuristic may change convergence behavior.
+- `projection_schedule="auto"` keeps the default set fixed when alpha is
+  given. Otherwise it expands the radius by `rate` until the set stops
+  binding, another stopping criterion is met or the budget runs out.
+  Explicit `"fixed"`, `"additive"` (+1) and `"geometric"` (× `rate`)
+  schedules override this choice for the built-in set.
 
 ### Models
 
@@ -697,7 +735,7 @@ A model subclasses `DelphiModel` and supplies:
 | `warm_start_criterion`, `warm_start_hessian` | the warm start's loss, its parameters bound, and its curvature |
 | `pre_phase_hook`, `post_phase_hook` | prepare each phase; decide after it whether another runs |
 | `post_warm_start_hook`, `post_training_hook` | adopt the warm start's result; finish after the whole procedure |
-| `step_post_hook`, `run_metrics` | act after each step (e.g. project); report facts about a run |
+| `step_post_hook`, `run_metrics` | enforce the domain after an update and report run metrics |
 
 `hyperparameters` may be a dict of overrides or an instance of the model's
 config class; the model keeps its own copy, so the instance can be reused:
@@ -721,15 +759,10 @@ The truncated distributions add two layers on top of this:
   `avg_loc_`, ...). `avg_`, `ema_`, `final_` and `best_` return the fitted
   torch distribution itself.
 
-The truncated linear models follow the same pattern. `delphi/models/` holds
-the bases under them. `delphi/models/statistical.py`'s `StatisticalModel`:
-once the trainer has fit a model, `refine()` takes `newton_steps` Newton
-steps with its `hessian()`. `delphi/models/psgd.py`'s `PSGDModel` runs
-projected SGD for both the truncated linear models and the exponential
-families: it takes the model's `default_projection_set()` on the first
-phase, projects in `step_post_hook`, counts the projections, and widens the
-radius phase by phase unless the model sets `fixed_radius`, as the truncated
-models do when alpha is known.
+The truncated linear models also supply a `default_projection_set()` and
+a `project_parameters()` method. The algorithm handles when to project and
+how to adjust the radius. `StatisticalModel.refine()` can take optional
+Newton steps after fitting a model that supplies its Hessian.
 `delphi/stats/linear_model.py`'s `LinearModel` owns the prediction
 `h_W(x) = x W`, the design matrix and the `avg_`, `ema_`, `final_` and
 `best_` estimates of `coef_` and `intercept_`.

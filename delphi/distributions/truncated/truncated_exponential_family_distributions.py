@@ -20,15 +20,16 @@ import torch.distributions.constraints
 import torch.distributions.transforms
 import torch.utils.data
 
+from delphi.algorithms.progressive_sublevel import ProgressiveSublevel
 from delphi.base import errors, papers
 from delphi.configs import base as base_configs
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
-from delphi.models.psgd import PSGDModel
+from delphi.models.statistical import StatisticalModel
 from delphi.optim import newton
 import delphi.oracle
 from delphi.probability.exponential_family import exponential_family_distribution
-from delphi.projection_sets import domain, sublevel
+from delphi.projection_sets import domain, projection_set, sublevel
 from delphi.sampling import rng
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transformed
 import delphi.trainer
@@ -89,7 +90,7 @@ _ConfigT = TypeVar(
 
 
 class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instance-attributes
-    PSGDModel[_ConfigT],
+    StatisticalModel[_ConfigT],
     distributions.Distribution[_ConfigT],
     Generic[_ConfigT],
     abc.ABC,
@@ -221,7 +222,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self._emp_theta: Optional[ch.Tensor] = None
         # The projection's level, set once the start point is final.
         self.nll_init: Optional[float] = None
-        self._previous_phase_loss: Optional[float] = None
+        self.radius: Optional[float] = None
+        self.projection_set: Optional[projection_set.ProjectionSet] = None
         # The inverse curvature each step multiplies the gradient by, when
         # the config asks for preconditioning; set per run.
         self._preconditioner: Optional[ch.Tensor] = None
@@ -336,7 +338,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         self.n_samples_ = S.size(0)
         self.projection_set, self.radius = None, None
-        self.nll_init, self._previous_phase_loss = None, None
+        self.nll_init = None
         self._calc_emp_model()
         # The steps skip torch's checks, so the sample is checked here once.
         with ch.no_grad():
@@ -492,53 +494,11 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.nll_init = sublevel_set.level
         return sublevel_set
 
-    def post_phase_hook(
-        self, result: delphi.trainer.RunResult
-    ) -> tuple[bool, Optional[str]]:
-        """Widen the projection budget, or say why the procedure is done.
+    project_initial = False
 
-        With alpha known the budget is log(1 / alpha), whose sublevel set
-        holds the truth (Karatapanis et al., 2025), so one phase suffices.
-        Without it the budget is a guess, widened by ``rate`` up to
-        ``max_radius``. A budget the phase never projected onto constrained
-        nothing, so widening it would only rerun the same fit, and widening
-        stops once it no longer improves the loss.
-        """
-        previous = self.radius
-        stop, reason = super().post_phase_hook(result)
-        if not stop:
-            self.logger.info(
-                f"widening the projection budget {previous:.4f} -> {self.radius:.4f}"
-            )
-        return stop, reason
-
-    def _phase_converged(
-        self, result: delphi.trainer.RunResult
-    ) -> tuple[bool, Optional[str]]:
-        """Compare this phase's best loss with the previous phase's."""
-        previous, self._previous_phase_loss = (
-            self._previous_phase_loss,
-            None if result.best_loss is None else float(result.best_loss),
-        )
-        current = self._previous_phase_loss
-        if previous is None or current is None:
-            return False, None
-        hp = self.hyperparameters
-        improvement = previous - current
-        if hp.phase_loss_tol is not None and abs(improvement) < hp.phase_loss_tol:
-            return True, f"phase_loss_converged ({improvement:.3e})"
-        relative = abs(improvement) / (abs(previous) + 1e-10)
-        if (
-            hp.phase_relative_loss_tol is not None
-            and relative < hp.phase_relative_loss_tol
-        ):
-            return True, f"phase_relative_loss_converged ({relative:.3e})"
-        if (
-            hp.phase_loss_increase_tol is not None
-            and -improvement > hp.phase_loss_increase_tol
-        ):
-            return True, f"phase_loss_increasing ({-improvement:.3e})"
-        return False, None
+    def make_algorithm(self) -> ProgressiveSublevel:
+        """Fit over one fixed set or a sequence of sublevel sets."""
+        return ProgressiveSublevel(self)
 
     def _adopt_results(self, result: delphi.trainer.ProcedureResult) -> None:
         """Take the estimates from the last phase."""
@@ -884,14 +844,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         )
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
-        """Keep theta in its domain, and optionally on the NLL sublevel set.
-
-        A step that leaves the domain is shortened by ``DomainSet``'s
-        fraction-to-boundary rule. With ``project`` set, theta is then
-        projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
-        al. (2025), Algorithm 2, which lies inside the domain since the
-        untruncated NLL is infinite outside it.
-        """
+        """Restore the parameter domain before any optional projection."""
         super().step_post_hook(optimizer, args, kwargs)
         with ch.no_grad():
             domain_set = _required(self._domain_set, "the step's domain set")
@@ -899,9 +852,15 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             status = getattr(optimizer, "convergence", None)
             if status is not None and not self._warm_starting:
                 self._double_draws_at_noise_floor(status.value)
-            # A warm start runs before the first phase builds the set.
-            if self.hyperparameters.project and self.projection_set is not None:
-                self._write_theta(self._constraints(self.project(self.theta)))
+
+    def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
+        """Project the joint natural parameters, preserving their domain."""
+        projected = project(self.theta)
+        if self.hyperparameters.projection_set != "default":
+            projected = _required(self._domain_set, "the step's domain set").project(
+                projected
+            )
+        self._write_theta(self._constraints(projected))
 
     def _write_theta(self, value: ch.Tensor) -> None:
         """Write a projected theta value back to the parameter storage."""

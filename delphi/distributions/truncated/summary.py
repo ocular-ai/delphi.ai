@@ -68,6 +68,7 @@ def frame(title: str, sections: list[tuple[str, list[tuple[str, str]]]]) -> str:
 
 
 def _data(model) -> list[tuple[str, str]]:
+    radius = model.procedure.final.metrics["radius"]
     alpha = (
         "not given; radius from min_radius"
         if model.alpha is None
@@ -77,7 +78,7 @@ def _data(model) -> list[tuple[str, str]]:
         ("dimensions", str(model.dims)),
         ("observed samples", str(model.n_samples_)),
         ("survival mass (alpha)", alpha),
-        ("final radius", f"{model.procedure.final.metrics['radius']:.4f}"),
+        ("final radius", "none" if radius is None else f"{radius:.4f}"),
     ]
 
 
@@ -110,10 +111,11 @@ def optimization(procedure) -> list[tuple[str, str]]:
         )
     if len(final.grad_norms):
         rows.append(("final gradient norm", f"{float(final.grad_norms[-1]):.4e}"))
-    if config.project:
+    if config.project and config.projection_set != "none":
         count = sum(procedure.series("projections"))
         mean = sum(procedure.series("projection_distance")) / max(count, 1)
-        share = 100.0 * count / max(procedure.iterations, 1)
+        updates = sum(run.updates.get("optimizer", 0) for run in procedure.phases)
+        share = 100.0 * count / max(updates, 1)
         rows.append(
             ("projections", f"{count} ({share:.1f}% of steps), mean move {mean:.4f}")
         )

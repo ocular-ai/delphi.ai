@@ -16,8 +16,8 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         min_radius: Initial NLL budget above the empirical initialization
             for the sublevel-set projection (phase 1).
         max_radius: Maximum NLL budget; the procedure stops when reached.
-        rate: Multiplicative budget expansion factor per phase, applied
-            only when alpha is unknown.
+        rate: Multiplicative expansion factor for geometric phases.
+            The automatic schedule expands only when alpha is unknown.
         batch_size: Mini-batch size for training.
         num_samples: Monte Carlo samples drawn per NLL evaluation.
         project: Enable per-step sublevel-set projection.
@@ -73,7 +73,6 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
     max_radius: float = pydantic.Field(default=10.0, ge=0.0)
     rate: float = pydantic.Field(default=1.1, gt=1.0)
     num_samples: int = pydantic.Field(default=1000, ge=1)
-    project: bool = True
     boundary_bisections: int = pydantic.Field(default=30, ge=1)
     projection_bisections: int = pydantic.Field(default=50, ge=1)
     phase_loss_tol: Optional[float] = pydantic.Field(default=1e-3, ge=0.0)
@@ -89,6 +88,12 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         default=None, gt=0.0, lt=1.0
     )
     truncation_set_num_samples: Optional[int] = pydantic.Field(default=None, ge=1)
+
+    @pydantic.field_validator("projection_set", mode="before")
+    @classmethod
+    def sublevel_projection(cls, value):
+        """The built-in projection for these families is the NLL sublevel set."""
+        return "default" if isinstance(value, str) and value == "sublevel" else value
 
     @pydantic.model_validator(mode="after")
     def check_radius(self) -> "TruncatedExponentialFamilyDistributionConfig":

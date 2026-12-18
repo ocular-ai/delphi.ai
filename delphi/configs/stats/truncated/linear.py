@@ -5,7 +5,7 @@
 truncation set via ``TruncatedLinearModelConfig``.
 """
 
-from typing import Literal, Optional
+from typing import Optional
 
 import pydantic
 
@@ -27,7 +27,7 @@ class TruncatedLinearModelConfig(LinearModelConfig, PSGDModelConfig):
         min_accepted: Kept draws each sample collects, in further rounds,
             before its conditional mean is taken.
         eps: Numerical stability constant for the criterion.
-        projection_set: The model's own projection set, or "none".
+        projection_set: Default projection, fixed set, custom function or "none".
         radius: The projection set's radius; None lets the model derive it
             from alpha.
         rate: Factor the projection radius grows by per phase when alpha
@@ -45,7 +45,6 @@ class TruncatedLinearModelConfig(LinearModelConfig, PSGDModelConfig):
     num_samples: int = pydantic.Field(default=1000, ge=1)
     min_accepted: int = pydantic.Field(default=10, ge=1)
     eps: float = pydantic.Field(default=1e-5, gt=0.0)
-    projection_set: Literal["default", "none"] = "default"
     radius: Optional[float] = pydantic.Field(default=None, gt=0.0)
     rate: float = pydantic.Field(default=1.5, gt=1.0)
     max_radius: float = pydantic.Field(default=50.0, gt=0.0)

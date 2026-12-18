@@ -11,6 +11,8 @@ import torch as ch
 import torch.optim
 import torch.optim.lr_scheduler
 
+from delphi.algorithms import base as algorithms
+from delphi.algorithms import gradient_descent
 from delphi.base import errors
 from delphi.configs import base
 from delphi.configs import optimizers as optimizers_configs
@@ -164,14 +166,16 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """The floating dtype the config's ``dtype`` names."""
         return getattr(ch, self.hyperparameters.dtype)
 
+    def make_algorithm(self) -> algorithms.Algorithm:
+        """Build fresh learning state for one training procedure."""
+        if self.owns_updates:
+            return algorithms.ModelUpdates(self)
+        return gradient_descent.GradientDescent(self)
+
     @property
     def converged_(self) -> bool:
         """Whether the last fit stopped on a criterion rather than its budget."""
-        return self.procedure is not None and self.procedure.final.stop_reason in (
-            constants.StopReason.GRAD_TOL,
-            constants.StopReason.LOSS_TOL,
-            constants.StopReason.MODEL_STOP,
-        )
+        return self.procedure is not None and self.procedure.converged
 
     def parameter_groups(self) -> list[dict]:
         """Return optimizer parameter groups.

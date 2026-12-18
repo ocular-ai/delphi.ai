@@ -17,10 +17,10 @@ import torch as ch
 import torch.nn
 import torch.utils.data
 
+from delphi.algorithms.psgd import PSGD
 from delphi.configs import base
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
-from delphi.models.psgd import PSGDModel
 from delphi.projection_sets import projection_set
 from delphi.sampling import rng
 from delphi.stats import linear_model
@@ -34,7 +34,6 @@ _TruncatedConfigT = TypeVar(
 
 class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     linear_model.LinearModel[_TruncatedConfigT],
-    PSGDModel[_TruncatedConfigT],
     Generic[_TruncatedConfigT],
     abc.ABC,
 ):
@@ -47,7 +46,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     The descent starts from ``emp_weight`` when the caller gives one, and
     from the OLS fit otherwise. The radius starts at the ``radius``
     hyperparameter when set, and otherwise at the radius alpha implies,
-    taking alpha = 1 when it is unknown. ``PSGDModel`` runs the phases from
+    taking alpha = 1 when it is unknown. ``PSGD`` runs the phases from
     there.
 
     Attributes:
@@ -100,6 +99,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.alpha = alpha
         # alpha bounds the radius that holds the truth, so one phase runs.
         self.fixed_radius = alpha is not None
+        self.radius: Optional[float] = None
+        self.projection_set: Optional[projection_set.ProjectionSet] = None
         # Seeds the draws that must repeat on every call, as evaluate's.
         self._fixed_seed = rng.draw_seed(self.generator)
         self.trainer: Optional[delphi.trainer.Trainer] = None
@@ -242,31 +243,23 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         return train_loader, None
 
     def default_projection_set(self) -> projection_set.ProjectionSet:
-        """Return ``_constrained_projection_set``, or the whole space if disabled."""
+        """Construct the default set from the observed design and targets."""
         hp = self.hyperparameters
         radius = self.default_radius() if hp.radius is None else hp.radius
-        if hp.projection_set != "default":
-            return projection_set.Unconstrained(self.emp_start, radius)
         X, y = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         return self._constrained_projection_set(X, y, radius)
 
-    def pre_phase_hook(self) -> None:
-        """Build or resize the projection set, and start the weight inside it."""
-        first = self.projection_set is None
-        super().pre_phase_hook()
-        if first and "weight" in self._parameters:
-            feasible_set = linear_model.require_fitted(
-                self.projection_set, "projection_set"
-            )
-            with ch.no_grad():
-                self.weight.copy_(feasible_set.project(self.weight))
+    project_initial = True
 
-    def step_post_hook(self, optimizer, args, kwargs) -> None:
-        """Project the weight back onto the projection set."""
-        with ch.no_grad():
-            projected = self.project(self.weight)
-            if projected is not self.weight:
-                self.weight.copy_(projected)
+    def make_algorithm(self) -> PSGD:
+        """Keep the regression weights in the chosen feasible set."""
+        return PSGD(self)
+
+    def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
+        """Project the regression weight in its native matrix shape."""
+        projected = project(self.weight)
+        if projected is not self.weight:
+            self.weight.copy_(projected)
 
     def evaluate(self) -> dict:
         """Return the criterion at the current iterate on the training set.

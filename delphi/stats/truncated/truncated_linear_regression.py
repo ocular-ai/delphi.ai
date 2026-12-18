@@ -39,7 +39,7 @@ from typing import ClassVar, Optional, Union, cast
 import torch as ch
 import torch.autograd.functional
 
-from delphi.base import papers
+from delphi.base import errors, papers
 from delphi.configs import base
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
@@ -431,6 +431,35 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             self._oblivious_pairs += int((~aware).sum())
         # Sigma grows by the batch's sum of x x^T, so the gradient sums too.
         return loss.sum()
+
+    def _check_precision(self, weight: ch.Tensor) -> None:
+        """A learned variance needs positive precision even without its usual set."""
+        if self.noise_var is None and not bool(
+            (ch.isfinite(weight[-1]) & (weight[-1] > 0)).all()
+        ):
+            raise errors.EstimationError(
+                "Regression requires finite positive precision in the last row. "
+                "Check the projection or enable the default set."
+            )
+
+    def step_post_hook(self, optimizer, args, kwargs) -> None:
+        """Check the unconstrained iterate when optional projection is off."""
+        super().step_post_hook(optimizer, args, kwargs)
+        hp = self.hyperparameters
+        if not hp.project or hp.projection_set == "none":
+            self._check_precision(self.weight)
+
+    def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
+        """Check custom projections before committing a learned precision."""
+        if (
+            self.noise_var is not None
+            or self.hyperparameters.projection_set == "default"
+        ):
+            super().project_parameters(project)
+            return
+        projected = project(self.weight)
+        self._check_precision(projected)
+        self.weight.copy_(projected)
 
     def pre_phase_hook(self) -> None:
         """Build or resize the projection set, and zero the branch counts.

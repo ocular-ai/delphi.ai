@@ -7,6 +7,8 @@ import pytest
 import torch as ch
 import torch.utils.data
 
+from delphi.algorithms import base as algorithms
+from delphi.algorithms import gradient_descent
 from delphi.configs import base
 import delphi.delphi
 import delphi.trainer
@@ -288,3 +290,38 @@ def test_converged_reads_how_the_last_fit_stopped(iterations, converged):
         None, None
     )
     assert model.converged_ is converged
+
+
+def test_custom_algorithm_controls_a_loader_free_step_without_an_optimizer():
+    class Alternating(algorithms.Algorithm):
+        def step(self, batch):
+            assert batch is None
+            return algorithms.StepResult(
+                metrics={"score": 2.0},
+                updates={"first": 1, "second": 3},
+                stop_reason="done",
+            )
+
+    class Example(Mean):
+        def make_algorithm(self):
+            return Alternating(self)
+
+    model = Example(_SETTINGS)
+    result = delphi.trainer.Trainer(model, model.hyperparameters).train_model(
+        None, None
+    )
+    assert model.optimizer is None
+    assert result.iterations == 1
+    assert result.final.updates == {"first": 1, "second": 3}
+    assert result.final.model_stop_reason == "done"
+    assert not result.final.train_losses.numel()
+
+
+def test_accumulation_counts_batches_and_updates_separately():
+    model = _phased(iterations=25, accumulate_grad_batches=2, record_params_every=2)
+    assert isinstance(model.make_algorithm(), gradient_descent.GradientDescent)
+    run = _fit(model).final
+    assert run.updates == {"optimizer": 12}
+    assert run.iterations == 25
+    assert run.epochs == 3
+    assert run.param_history.size(0) == 6
