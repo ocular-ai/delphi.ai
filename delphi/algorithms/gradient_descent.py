@@ -1,111 +1,158 @@
 # Author: pstefanou12@
-"""Optimizer-driven steps shared by SGD, Adam and closure-based solvers."""
+"""Gradient updates with closures or accumulation and mixed precision."""
 
-from typing import TYPE_CHECKING, Optional
+from collections.abc import Callable
+import math
+from typing import Optional
 
 import torch as ch
 import torch.optim.lr_scheduler
 
-from delphi.algorithms import base
-from delphi.base import errors
+from delphi.algorithms import base, convergence
+from delphi.base.errors import InvalidArgumentValueError
+import delphi.delphi
 from delphi.optim import newton
-
-if TYPE_CHECKING:
-    import delphi.trainer
+import delphi.training
 
 
 class GradientDescent(base.Algorithm):
-    """Execute one batch, advancing the schedule only after a real update."""
+    """Train a differentiable objective with one optimizer per stage.
 
-    def setup(self, stage: "delphi.trainer.Stage", checkpoint: Optional[dict]) -> None:
-        self._criterion = stage.criterion
+    Attributes:
+        optimizer: The stage's numerical update rule.
+        schedule: Optional learning rate schedule for committed updates.
+        scaler: Gradient scaler for mixed precision, when enabled.
+    """
+
+    def __init__(self, stage: delphi.training.Stage, model: delphi.delphi.DelphiModel):
+        """Create the optimizer and accumulation state before the first batch.
+
+        Args:
+            stage: Objective, configuration and optional checkpoint.
+            model: Model providing the scalar loss and parameter groups.
+        """
+        super().__init__(stage, model)
         self._accum_step = 0
-        hp = self.model.hyperparameters
-        self.scaler = ch.cuda.amp.GradScaler() if hp.use_amp else None
-        optimizer, _ = self.model.make_optimizer_and_schedule(
-            checkpoint, warm_start=stage.warm_start
+        self.scaler = ch.cuda.amp.GradScaler() if self.hp.use_amp else None
+        self.optimizer, self.schedule = model.make_optimizer_and_schedule(
+            stage.checkpoint, warm_start=stage.warm_start, hp=self.hp
         )
-        if (hp.use_amp or hp.accumulate_grad_batches > 1) and isinstance(
-            optimizer, (torch.optim.LBFGS, newton.Newton)
-        ):
-            raise errors.InvalidArgumentValueError(
-                "Newton and LBFGS require a closure on every step. "
-                "Disable AMP and set accumulate_grad_batches=1."
-            )
+        model.validate_before_training()
+        self._tolerance: Optional[Callable[[], float]] = None
+        if isinstance(self.optimizer, newton.Newton):
+            threshold = self.hp.newton_tolerance
+            if threshold is None:
+                self._tolerance = model.decrement_tolerance
+            else:
+                self._tolerance = lambda: threshold
 
-    def step(self, batch) -> base.StepResult:
-        # Dependent regression updates its sufficient statistics once per
-        # batch, even when an optimizer evaluates the closure several times.
-        custom = self.model.train_batch(batch)
-        if custom is not None:
-            return base.model_step_result(custom)
+    def step(self, batch: object) -> delphi.training.StepResult:
+        """Run one training batch and report only committed optimizer steps.
+
+        Args:
+            batch: Observations passed to the model's loss.
+
+        Returns:
+            Detached loss, update count and any convergence decision.
+
+        Raises:
+            InvalidArgumentValueError: For missing data or an invalid tolerance.
+        """
         if batch is None:
-            raise errors.InvalidArgumentValueError(
-                "Training without a loader requires a batch-generating algorithm."
+            raise InvalidArgumentValueError(
+                "Gradient descent requires a training batch."
             )
-        hp = self.model.hyperparameters
-        if self.scaler is not None or hp.accumulate_grad_batches > 1:
+        self.model.prepare_batch(batch)
+        # Capture before the step. Its measurements may change the next budget.
+        tolerance = self._tolerance() if self._tolerance is not None else None
+        if tolerance is not None and (not math.isfinite(tolerance) or tolerance < 0):
+            raise InvalidArgumentValueError("Invalid decrement tolerance.")
+        if self.scaler is not None or self.hp.accumulate_grad_batches > 1:
             loss, updated = self._accumulate(batch)
         else:
-            loss = self.model.required_optimizer.step(self.make_closure(batch))
+            # PyTorch types closures as returning float. Delphi returns a scalar tensor.
+            loss = self.optimizer.step(self._closure(batch))  # type: ignore[assignment, arg-type]
             updated = True
-        schedule = self.model.schedule
         if (
             updated
-            and schedule is not None
-            and not isinstance(schedule, torch.optim.lr_scheduler.ReduceLROnPlateau)
+            and self.schedule is not None
+            and not isinstance(
+                self.schedule, torch.optim.lr_scheduler.ReduceLROnPlateau
+            )
         ):
-            schedule.step()
-        return base.StepResult(loss=loss.detach(), updates={"optimizer": int(updated)})
+            self.schedule.step()
+        reason = None
+        metrics = self.model.batch_metrics()
+        if (
+            updated
+            and isinstance(self.optimizer, newton.Newton)
+            and tolerance is not None
+        ):
+            diagnostics = self.optimizer.diagnostics
+            if diagnostics is None:
+                raise InvalidArgumentValueError(
+                    "Newton returned a step without diagnostics."
+                )
+            decision = convergence.check_decrement(diagnostics, tolerance)
+            metrics = {**metrics, "decrement_squared": decision.value}
+            if decision.converged:
+                reason = decision
+        return delphi.training.StepResult(
+            loss=loss.detach(),
+            metrics=metrics,
+            updates={"optimizer": int(updated)},
+            stop_reason=reason,
+        )
 
-    def _loss(self, batch) -> ch.Tensor:
-        args = () if self._criterion is None else (self._criterion,)
-        loss = self.model.compute_loss(batch, *args)
-        return loss.sum() + self.model.regularize(batch)
+    def after_validation(self, loss: float) -> None:
+        """Advance a metric-based scheduler once per validated epoch.
+
+        Args:
+            loss: Mean loss across the validation batches.
+        """
+        if isinstance(self.schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
+            self.schedule.step(loss)
 
     def _clip(self) -> None:
-        limit = self.model.hyperparameters.max_grad_norm
+        limit = self.hp.max_grad_norm
         if limit is not None:
             ch.nn.utils.clip_grad_norm_(self.model.parameters(), limit)
 
-    def make_closure(self, batch):
-        """Recompute gradients at the current iterate for each evaluation."""
+    def _closure(self, batch: object) -> Callable[[], ch.Tensor]:
+        """Recompute gradients at the current iterate on each evaluation."""
 
-        def closure():
-            self.model.required_optimizer.zero_grad()
-            loss = self._loss(batch)
+        def closure() -> ch.Tensor:
+            self.optimizer.zero_grad()
+            loss = self.model.loss(batch, self.stage.criterion)
             loss.backward()
             self._clip()
             return loss
 
         return closure
 
-    def _accumulate(self, batch) -> tuple[ch.Tensor, bool]:
+    def _accumulate(self, batch: object) -> tuple[ch.Tensor, bool]:
         """Return the batch loss and whether the optimizer actually stepped."""
-        optimizer = self.model.required_optimizer
-        hp = self.model.hyperparameters
-        accum = hp.accumulate_grad_batches
         if self._accum_step == 0:
-            optimizer.zero_grad()
+            self.optimizer.zero_grad()
         if self.scaler is None:
-            loss = self._loss(batch)
-            (loss / accum).backward()
+            loss = self.model.loss(batch, self.stage.criterion)
+            (loss / self.hp.accumulate_grad_batches).backward()
         else:
-            with ch.autocast(device_type=ch.device(hp.device).type):
-                loss = self._loss(batch)
-            self.scaler.scale(loss / accum).backward()
+            with ch.autocast(device_type=ch.device(self.hp.device).type):
+                loss = self.model.loss(batch, self.stage.criterion)
+            self.scaler.scale(loss / self.hp.accumulate_grad_batches).backward()
         self._accum_step += 1
-        if self._accum_step < accum:
+        if self._accum_step < self.hp.accumulate_grad_batches:
             return loss, False
         self._accum_step = 0
         if self.scaler is None:
             self._clip()
-            optimizer.step()
+            self.optimizer.step()
             return loss, True
-        self.scaler.unscale_(optimizer)
+        self.scaler.unscale_(self.optimizer)
         self._clip()
         scale = self.scaler.get_scale()
-        self.scaler.step(optimizer)
+        self.scaler.step(self.optimizer)
         self.scaler.update()
         # GradScaler skips the update and reduces its scale on overflow.
         return loss, self.scaler.get_scale() >= scale

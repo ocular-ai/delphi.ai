@@ -20,7 +20,7 @@ import torch.distributions.constraints
 import torch.distributions.transforms
 import torch.utils.data
 
-from delphi.algorithms.progressive_sublevel import ProgressiveSublevel
+from delphi.algorithms.plan import TrainingPlan
 from delphi.base import errors, papers
 from delphi.configs import base as base_configs
 from delphi.configs.distributions.truncated import exponential_family
@@ -229,9 +229,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self._preconditioner: Optional[ch.Tensor] = None
         # The domain anchored at theta before the current step.
         self._domain_set: Optional[domain.DomainSet] = None
-        # Rejection draws behind each gradient and Hessian, which grow once
-        # Newton's decrement reaches their noise floor.
-        self._draws = self.hyperparameters.num_samples
+        # Each fit starts a new sampling budget. A warm start uses exact moments.
+        self._draws: int = 0
         self._warm_starting = False
 
     @property
@@ -274,7 +273,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return self.dist(_required(theta, name).detach(), self.dims)
 
     @property
-    def _unvalidated_dist(self) -> DistributionFactory:
+    def _distribution_without_arg_checks(self) -> DistributionFactory:
         """Return ``dist`` without torch's argument checks, for every step.
 
         ``step_post_hook`` keeps theta in the domain, fit checks the sample
@@ -324,7 +323,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.warm_start_criterion = functools.partial(
             losses.ExponentialFamilyDistributionNLL.apply,
             dims=self.dims,
-            dist=self._unvalidated_dist,
+            dist=self._distribution_without_arg_checks,
         )
         self.warm_start_hessian = self._untruncated_hessian
 
@@ -343,7 +342,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # The steps skip torch's checks, so the sample is checked here once.
         with ch.no_grad():
             self.dist(self.emp_theta.detach(), self.dims).log_prob(S)
-        self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
+        self.trainer = delphi.trainer.Trainer(TrainingPlan(self))
         self.procedure = self.trainer.train_model(self.train_loader_, self.val_loader_)
         self._adopt_results(self.procedure)
         return self
@@ -496,10 +495,6 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     project_initial = False
 
-    def make_algorithm(self) -> ProgressiveSublevel:
-        """Fit over one fixed set or a sequence of sublevel sets."""
-        return ProgressiveSublevel(self)
-
     def _adopt_results(self, result: delphi.trainer.ProcedureResult) -> None:
         """Take the estimates from the last phase."""
         final = result.final
@@ -512,11 +507,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     ) -> tuple[Optional[ch.Tensor], Optional[ch.Tensor]]:
         """Return a run's (ema, avg) iterates, or its last for both.
 
-        An optimizer that tests its own convergence, as Newton does, has
-        iterates that converge rather than hover around the optimum, so
-        averaging them only mixes in the earlier, farther ones.
+        Use the final iterate for a full-batch curvature solve. Earlier
+        iterates would bias this estimate toward its initialization.
         """
-        if getattr(self.optimizer, "convergence", None) is not None:
+        if run.config.optimizer.lower() == constants.OptimizerType.NEWTON:
             return run.final_params, run.final_params
         return run.ema_params, run.avg_params
 
@@ -572,7 +566,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 theta,
                 self.phi,
                 self.dims,
-                self._unvalidated_dist,
+                self._distribution_without_arg_checks,
                 self.calc_suff_stat,
                 draws,
             )
@@ -582,7 +576,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.criterion_params = [
             self.phi,
             self.dims,
-            self._unvalidated_dist,
+            self._distribution_without_arg_checks,
             self.calc_suff_stat,
             self._draws,
             self.hyperparameters.eps,
@@ -627,11 +621,6 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self._draws = min(2 * self._draws, self._max_draws)
         self._bind_criterion()
 
-    def make_optimizer_and_schedule(self, checkpoint=None, warm_start=False):
-        """Note whether the run is the warm start, whose moments are exact."""
-        self._warm_starting = warm_start
-        return super().make_optimizer_and_schedule(checkpoint, warm_start)
-
     def _choose_schedule_hessian(
         self, warm_start: bool
     ) -> Optional[Callable[..., ch.Tensor]]:
@@ -647,6 +636,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         curvature at a rough start can be far from the optimum's, and a step
         scaled by it left the Wishart's domain at once.
         """
+        self._warm_starting = warm_start
         self._preconditioner = None
         # Newton is affine invariant, and a preconditioned gradient without
         # a preconditioned Hessian would only skew its step.
@@ -675,7 +665,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """Return the Hessian of the warm-start criterion, as ``hessian`` does."""
         theta = self.emp_theta if theta is None else theta
         return losses.ExponentialFamilyDistributionNLL.hessian(
-            theta, self._train_dataset.S, self.dims, self._unvalidated_dist
+            theta,
+            self._train_dataset.S,
+            self.dims,
+            self._distribution_without_arg_checks,
         )
 
     def mass_on_set(self, theta: ch.Tensor) -> float:
@@ -739,7 +732,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         with ch.no_grad():
             S = self._train_dataset.S  # pylint: disable=invalid-name
-            D = self._unvalidated_dist(theta, self.dims)  # pylint: disable=invalid-name
+            D = self._distribution_without_arg_checks(theta, self.dims)  # pylint: disable=invalid-name
             return -D.log_prob(S).mean().item()
 
     def _projection_loss(self) -> Callable[[ch.Tensor], float]:
@@ -768,7 +761,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         def loss(theta: ch.Tensor) -> float:
             with ch.no_grad():
-                log_prob = self._unvalidated_dist(theta, self.dims).log_prob(point)
+                log_prob = self._distribution_without_arg_checks(
+                    theta, self.dims
+                ).log_prob(point)
                 # _compute_nll averages every entry log_prob returns.
                 return float(theta @ shift.to(theta.dtype)) / log_prob.numel() - float(
                     log_prob.mean()
@@ -849,9 +844,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         with ch.no_grad():
             domain_set = _required(self._domain_set, "the step's domain set")
             self._write_theta(domain_set.project(self.theta))
-            status = getattr(optimizer, "convergence", None)
+            status = getattr(optimizer, "diagnostics", None)
             if status is not None and not self._warm_starting:
-                self._double_draws_at_noise_floor(status.value)
+                self._double_draws_at_noise_floor(status.squared_decrement)
 
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
         """Project the joint natural parameters, preserving their domain."""

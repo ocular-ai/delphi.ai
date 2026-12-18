@@ -11,6 +11,7 @@ from typing import Generic, Optional, TypeVar
 import torch as ch
 import torch.utils.data
 
+from delphi.algorithms.plan import TrainingPlan
 from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import statistical
@@ -128,11 +129,10 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         hook = param.register_hook(self._newton_direction(param))
         try:
             self.refinement = delphi.trainer.Trainer(
-                self, main.refinement_overlay()
+                TrainingPlan(self, config=main.refinement_overlay())
             ).train_model(full_batch, None)
         finally:
             hook.remove()
-            self.hyperparameters = main
         return self.refinement
 
     def _newton_direction(self, param: ch.Tensor) -> Callable[[ch.Tensor], ch.Tensor]:

@@ -1,11 +1,12 @@
 # Author: pstefanou12@
 """Configuration models for truncated distribution algorithms."""
 
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 import pydantic
 
 from delphi.configs.models.psgd import PSGDModelConfig
+from delphi.utils import constants
 
 
 class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
@@ -60,6 +61,11 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
 
     model_config = pydantic.ConfigDict(extra="ignore")
 
+    supported_algorithms: ClassVar[tuple[constants.AlgorithmType, ...]] = (
+        constants.AlgorithmType.PROJECTED,
+        constants.AlgorithmType.SUBLEVEL,
+    )
+    algorithm: constants.AlgorithmType = constants.AlgorithmType.SUBLEVEL
     batch_size: int = 10
     tol: float = pydantic.Field(default=1e-1, ge=0.0)
     record_params_every: int = pydantic.Field(default=1, ge=1)
@@ -75,9 +81,6 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
     num_samples: int = pydantic.Field(default=1000, ge=1)
     boundary_bisections: int = pydantic.Field(default=30, ge=1)
     projection_bisections: int = pydantic.Field(default=50, ge=1)
-    phase_loss_tol: Optional[float] = pydantic.Field(default=1e-3, ge=0.0)
-    phase_relative_loss_tol: Optional[float] = pydantic.Field(default=None, ge=0.0)
-    phase_loss_increase_tol: Optional[float] = pydantic.Field(default=None, ge=0.0)
     precondition: bool = False
     truncation_set_degree: Optional[int] = pydantic.Field(default=None, ge=1)
     truncation_set_learner: Literal["pu", "constrained"] = "pu"
@@ -98,6 +101,12 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
     @pydantic.model_validator(mode="after")
     def check_radius(self) -> "TruncatedExponentialFamilyDistributionConfig":
         """Validate that min_radius does not exceed max_radius."""
+        if self.algorithm == constants.AlgorithmType.PROJECTED:
+            if self.projection_schedule not in ("fixed", "auto"):
+                raise ValueError(
+                    "Use progressive_sublevel for an expanding distribution fit."
+                )
+            object.__setattr__(self, "projection_schedule", "fixed")
         if self.min_radius > self.max_radius:
             raise ValueError(
                 f"min_radius ({self.min_radius}) must be <= "

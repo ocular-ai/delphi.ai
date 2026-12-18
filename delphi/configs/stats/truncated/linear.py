@@ -11,6 +11,7 @@ import pydantic
 
 from delphi.configs.models.psgd import PSGDModelConfig
 from delphi.configs.stats.linear import LinearModelConfig
+from delphi.utils import constants
 
 
 class TruncatedLinearModelConfig(LinearModelConfig, PSGDModelConfig):
@@ -41,6 +42,7 @@ class TruncatedLinearModelConfig(LinearModelConfig, PSGDModelConfig):
             precompute to speed up its membership test, in float64 entries.
     """
 
+    algorithm: constants.AlgorithmType = constants.AlgorithmType.PROJECTED
     alpha: float = pydantic.Field(default=1.0, gt=0.0, le=1.0)
     num_samples: int = pydantic.Field(default=1000, ge=1)
     min_accepted: int = pydantic.Field(default=10, ge=1)

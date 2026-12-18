@@ -8,7 +8,7 @@ import pytest
 import torch as ch
 
 from delphi.base import errors
-from delphi.optim import convergence, newton
+from delphi.optim import newton
 
 # The quadratic 0.5 x^T A x - b^T x, minimized at A^-1 b.
 _A = ch.tensor([[3.0, 1.0], [1.0, 2.0]], dtype=ch.float64)
@@ -22,7 +22,6 @@ def _quadratic(
 ) -> tuple[ch.nn.Parameter, newton.Newton, Callable[[], ch.Tensor]]:
     """Return a parameter, a Newton optimizer over it, and the closure."""
     x = ch.nn.Parameter(start.clone())
-    kwargs.setdefault("tolerance", 1e-12)
     optimizer = newton.Newton([x], hessian=lambda point: _A.to(point.dtype), **kwargs)
 
     def closure() -> ch.Tensor:
@@ -76,7 +75,6 @@ def test_ridge_solves_a_singular_hessian():
     optimizer = newton.Newton(
         [x],
         hessian=lambda point: singular,
-        tolerance=0.0,
         ridge=1e-6,
         damping_threshold=math.inf,
     )
@@ -99,9 +97,7 @@ def test_step_requires_a_closure():
 
 def test_step_requires_every_gradient():
     used, unused = ch.nn.Parameter(ch.zeros(1)), ch.nn.Parameter(ch.zeros(1))
-    optimizer = newton.Newton(
-        [used, unused], hessian=lambda point: ch.eye(2), tolerance=0.0
-    )
+    optimizer = newton.Newton([used, unused], hessian=lambda point: ch.eye(2))
 
     def closure() -> ch.Tensor:
         optimizer.zero_grad(set_to_none=True)
@@ -119,49 +115,20 @@ def test_rejects_several_parameter_groups():
         newton.Newton(
             [{"params": [first]}, {"params": [second]}],
             hessian=lambda point: ch.eye(2),
-            tolerance=0.0,
         )
 
 
-def test_reports_no_convergence_before_the_first_step():
-    _, optimizer, _ = _quadratic(ch.zeros(2, dtype=ch.float64))
-    assert optimizer.convergence is None
-
-
-def test_convergence_reports_the_criterion_value_tolerance_and_steps():
-    start = ch.tensor([2.0, 0.0], dtype=ch.float64)
-    _, optimizer, closure = _quadratic(start, tolerance=1e-3)
+def test_diagnostics_describe_the_committed_solve():
+    start = ch.zeros(2, dtype=ch.float64)
+    _, optimizer, closure = _quadratic(start)
+    assert optimizer.diagnostics is None
     optimizer.step(closure)
-    status = optimizer.convergence
-    assert status is not None and not status.converged
-    assert status.criterion is convergence.StopCriterion.DECREMENT
-    assert status.value == pytest.approx(_decrement(start) ** 2)
-    assert (status.tolerance, status.steps) == (1e-3, 1)
-    assert str(status).startswith("Newton decrement^2 ")
-    assert "> tolerance 1.0e-03 after 1 steps" in str(status)
-
-
-def test_converges_once_the_decrement_reaches_the_tolerance():
-    _, optimizer, closure = _quadratic(
-        ch.tensor([2.0, 0.0], dtype=ch.float64), tolerance=1e-3
-    )
-    while not (optimizer.convergence and optimizer.convergence.converged):
-        optimizer.step(closure)
-    status = optimizer.convergence
-    assert status.value <= 1e-3 and status.steps > 1
-    assert "<= tolerance" in str(status)
-
-
-def test_reads_a_callable_tolerance_after_every_step():
-    tolerances = iter([0.0, 1.0])
-    _, optimizer, closure = _quadratic(
-        ch.tensor([2.0, 0.0], dtype=ch.float64), tolerance=lambda: next(tolerances)
-    )
+    record = optimizer.diagnostics
+    assert record is not None and not record.repaired
+    assert record.squared_decrement == pytest.approx(_decrement(start) ** 2)
+    assert record.steps == 1
     optimizer.step(closure)
-    assert optimizer.convergence is not None
-    assert optimizer.convergence.tolerance == 0.0
-    optimizer.step(closure)
-    assert optimizer.convergence.tolerance == 1.0
+    assert optimizer.diagnostics.steps == 2
 
 
 @pytest.mark.parametrize(
@@ -171,9 +138,6 @@ def test_reads_a_callable_tolerance_after_every_step():
         {"ridge": math.inf},
         {"damping_threshold": math.nan},
         {"damping_threshold": -1.0},
-        {"tolerance": math.nan},
-        {"tolerance": -1.0},
-        {"tolerance": math.inf},
     ],
 )
 def test_invalid_settings_use_delphi_errors(settings):
@@ -183,7 +147,7 @@ def test_invalid_settings_use_delphi_errors(settings):
 
 def test_negative_curvature_takes_a_descent_step_without_declaring_convergence():
     parameter = ch.nn.Parameter(ch.ones(1))
-    optimizer = newton.Newton([parameter], hessian=lambda _: -ch.eye(1), tolerance=2.0)
+    optimizer = newton.Newton([parameter], hessian=lambda _: -ch.eye(1))
 
     def closure():
         optimizer.zero_grad()
@@ -193,9 +157,7 @@ def test_negative_curvature_takes_a_descent_step_without_declaring_convergence()
 
     before = optimizer.step(closure)
     assert -parameter.square().sum() / 2 < before
-    status = optimizer.convergence
-    assert status is not None and not status.converged
-    assert "curvature retry" in str(status)
+    assert optimizer.diagnostics.repaired
 
 
 def test_retry_does_not_change_the_next_hessian_or_ridge():
@@ -205,17 +167,17 @@ def test_retry_does_not_change_the_next_hessian_or_ridge():
     optimizer.hessian = lambda _: indefinite
     optimizer.step(closure)
     ch.testing.assert_close(indefinite, ch.tensor([[1.0, 2.0], [2.0, 1.0]]))
-    assert optimizer.convergence.deferred_reason
+    assert optimizer.diagnostics.repaired
     optimizer.hessian = original
     optimizer.step(closure)
-    assert optimizer.convergence.deferred_reason is None
+    assert not optimizer.diagnostics.repaired
     assert optimizer.param_groups[0]["ridge"] == 1e-8
     assert ch.isfinite(point).all()
 
 
 def test_default_ridge_is_effective_on_rank_one_float32_curvature():
     point = ch.nn.Parameter(ch.zeros(2, dtype=ch.float32))
-    optimizer = newton.Newton([point], hessian=lambda _: ch.ones(2, 2), tolerance=0.0)
+    optimizer = newton.Newton([point], hessian=lambda _: ch.ones(2, 2))
 
     def closure():
         optimizer.zero_grad()
@@ -225,7 +187,7 @@ def test_default_ridge_is_effective_on_rank_one_float32_curvature():
 
     before = optimizer.step(closure)
     assert (point.sum() - 1.0).square() / 2 < before
-    assert not optimizer.convergence.converged
+    assert optimizer.diagnostics.squared_decrement > 0
 
 
 @pytest.mark.parametrize(
@@ -243,23 +205,13 @@ def test_rejected_hessian_keeps_parameters_and_step_count(hessian, error):
     optimizer.hessian = lambda _: hessian
     with pytest.raises(error):
         optimizer.step(closure)
-    assert optimizer.convergence is None
+    assert optimizer.diagnostics is None
     ch.testing.assert_close(point, ch.zeros_like(point))
-
-
-def test_invalid_dynamic_tolerance_does_not_commit_the_step():
-    point, optimizer, closure = _quadratic(ch.zeros(2), tolerance=lambda: math.nan)
-    with pytest.raises(errors.InvalidArgumentValueError, match="tolerance"):
-        optimizer.step(closure)
-    ch.testing.assert_close(point, ch.zeros_like(point))
-    assert optimizer.convergence is None
 
 
 def test_nonfinite_gradient_does_not_update_either_block():
     first, second = ch.nn.Parameter(ch.ones(1)), ch.nn.Parameter(ch.zeros(1))
-    optimizer = newton.Newton(
-        [first, second], hessian=lambda _: ch.eye(2), tolerance=0.0
-    )
+    optimizer = newton.Newton([first, second], hessian=lambda _: ch.eye(2))
 
     def closure():
         optimizer.zero_grad()
@@ -270,12 +222,12 @@ def test_nonfinite_gradient_does_not_update_either_block():
     with pytest.raises(errors.EstimationError, match="gradient"):
         optimizer.step(closure)
     assert first.item() == 1.0 and second.item() == 0.0
-    assert optimizer.convergence is None
+    assert optimizer.diagnostics is None
 
 
-def test_exact_stationary_point_converges_with_zero_tolerance():
+def test_exact_stationary_point_has_zero_decrement():
     point = ch.nn.Parameter(ch.zeros(1))
-    optimizer = newton.Newton([point], hessian=lambda _: ch.eye(1), tolerance=0.0)
+    optimizer = newton.Newton([point], hessian=lambda _: ch.eye(1))
 
     def closure():
         optimizer.zero_grad()
@@ -284,12 +236,11 @@ def test_exact_stationary_point_converges_with_zero_tolerance():
         return loss
 
     optimizer.step(closure)
-    assert optimizer.convergence.converged
-    assert optimizer.convergence.value == 0
+    assert optimizer.diagnostics.squared_decrement == 0
     assert point.item() == 0
 
 
-def test_named_parameters_take_a_joint_step_and_restore_the_stop_record():
+def test_named_parameters_take_a_joint_step_and_restore_the_diagnostics():
     model = ch.nn.Linear(1, 1, dtype=ch.float64)
     with ch.no_grad():
         model.weight.zero_()
@@ -302,7 +253,6 @@ def test_named_parameters_take_a_joint_step_and_restore_the_stop_record():
     optimizer = newton.Newton(
         model.named_parameters(),
         hessian,
-        tolerance=0.0,
         ridge=0.0,
         damping_threshold=math.inf,
     )
@@ -316,9 +266,9 @@ def test_named_parameters_take_a_joint_step_and_restore_the_stop_record():
 
     optimizer.step(closure)
     ch.testing.assert_close(ch.cat([model.weight.flatten(), model.bias]), _SOLUTION)
-    restored = newton.Newton(model.named_parameters(), hessian, tolerance=0.0)
+    restored = newton.Newton(model.named_parameters(), hessian)
     restored.load_state_dict(optimizer.state_dict())
-    assert restored.convergence == optimizer.convergence
+    assert restored.diagnostics == optimizer.diagnostics
 
 
 def test_roundoff_near_zero_in_float32_covariance_is_symmetrized():

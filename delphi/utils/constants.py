@@ -32,6 +32,27 @@ class StopReason(StrEnum):
     MODEL_STOP = "model_stop"
 
 
+class ProcedureStop(StrEnum):
+    """Reasons for ending a sequence of optimization phases."""
+
+    SINGLE = "single phase"
+    PHASE_LIMIT = "max_phases"
+    FIXED = "fixed_radius"
+    INACTIVE = "radius_not_binding"
+    RADIUS_LIMIT = "max_radius"
+    ABSOLUTE = "phase_loss_converged"
+    RELATIVE = "phase_relative_loss_converged"
+    INCREASE = "phase_loss_increasing"
+
+
+class AlgorithmType(StrEnum):
+    """Learning procedures available in an estimator configuration."""
+
+    GRADIENT = "gradient_descent"
+    PROJECTED = "psgd"
+    SUBLEVEL = "progressive_sublevel"
+
+
 class Estimator(StrEnum):
     """The iterates a fit reports estimates at, as ``{estimator}_coef_``.
 

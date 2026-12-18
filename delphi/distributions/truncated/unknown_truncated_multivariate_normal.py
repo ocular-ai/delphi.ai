@@ -39,6 +39,7 @@ import torch.distributions
 import torch.nn
 import torch.utils.data
 
+from delphi.algorithms.plan import TrainingPlan
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
@@ -209,7 +210,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         emp_theta = self._initial_theta().to(S.dtype)
         self.emp_theta = emp_theta
         self.theta = torch.nn.Parameter(emp_theta.clone())
-        self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
+        self.trainer = delphi.trainer.Trainer(TrainingPlan(self))
         self.procedure = self.trainer.train_model(self.train_loader_, self.val_loader_)
         final = self.procedure.final
         self.best_params, self.final_params = final.best_params, final.final_params
@@ -223,20 +224,21 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         more terms than samples adds more noise than the extra degree removes
         bias; the default stays within one term per sample.
         """
-        hp = self.hyperparameters
-        if hp.degree is None:
+        if self.hyperparameters.degree is None:
             return polynomial.largest_degree(
-                self.dims, hp.max_terms or num_samples, hp.max_degree
+                self.dims,
+                self.hyperparameters.max_terms or num_samples,
+                self.hyperparameters.max_degree,
             )
-        terms = polynomial.num_terms(hp.degree, self.dims)
+        terms = polynomial.num_terms(self.hyperparameters.degree, self.dims)
         if terms > num_samples:
             warnings.warn(
-                f"a degree-{hp.degree} basis has {terms} terms, more than the "
+                f"a degree-{self.hyperparameters.degree} basis has {terms} terms, more than the "
                 f"{num_samples} samples that estimate them; its sampling noise "
                 "may outweigh the bias the degree removes.",
                 stacklevel=3,
             )
-        return hp.degree
+        return self.hyperparameters.degree
 
     def _split(self, S: ch.Tensor) -> tuple[ch.Tensor, ch.Tensor, ch.Tensor]:  # pylint: disable=invalid-name
         """Shuffle S into the expansion's, the descent's and the validation set.
@@ -277,12 +279,13 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         """
         alpha = self.alpha if self.alpha is not None else DEFAULT_ALPHA
         log_inverse = math.log(1.0 / alpha)
-        hp = self.hyperparameters
-        self._min_precision = hp.min_precision or alpha**2 / 4.0
-        self._max_precision = hp.max_precision or 2.0 * log_inverse + 2.0
-        self._loc_radius = hp.loc_radius or math.sqrt(self._largest_precision()) * (
-            2.0 * math.sqrt(2.0 * log_inverse) + 1.0
+        self._min_precision = self.hyperparameters.min_precision or alpha**2 / 4.0
+        self._max_precision = (
+            self.hyperparameters.max_precision or 2.0 * log_inverse + 2.0
         )
+        self._loc_radius = self.hyperparameters.loc_radius or math.sqrt(
+            self._largest_precision()
+        ) * (2.0 * math.sqrt(2.0 * log_inverse) + 1.0)
 
     def forward(self, x):  # pylint: disable=unused-argument
         """Return the free natural parameters; the input is unused."""

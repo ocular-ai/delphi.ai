@@ -13,7 +13,7 @@ from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import regression
 import delphi.delphi
 from delphi.delphi import DelphiModel
-from delphi.optim import convergence, newton
+from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
@@ -248,39 +248,12 @@ class CurvedModel(Model):
         return 0.5
 
 
-def _status(converged: bool) -> convergence.Convergence:
-    return convergence.Convergence(
-        converged, convergence.StopCriterion.DECREMENT, 0.1, 0.5, 3
-    )
-
-
 def test_newton_reads_the_model_curvature() -> None:
     optimizer, _ = CurvedModel(
         {"optimizer": "newton", "constant": True}
     ).make_optimizer_and_schedule()
     assert isinstance(optimizer, newton.Newton)
     assert optimizer.hessian(torch.zeros(3)).shape == (3, 3)
-    assert callable(optimizer.tolerance) and optimizer.tolerance() == 0.5
-
-
-def test_newton_tolerance_overrides_the_model() -> None:
-    optimizer, _ = CurvedModel(
-        {"optimizer": "newton", "constant": True, "newton_tolerance": 1e-3}
-    ).make_optimizer_and_schedule()
-    assert isinstance(optimizer, newton.Newton)
-    assert optimizer.tolerance == 1e-3
-
-
-def test_newton_refuses_a_model_without_a_tolerance() -> None:
-    class HessianOnly(Model):  # pylint: disable=too-few-public-methods
-        """Model with a Hessian but no decrement tolerance."""
-
-        def hessian(self, theta: torch.Tensor) -> torch.Tensor:
-            """Return the identity, sized to theta."""
-            return torch.eye(theta.numel())
-
-    with pytest.raises(errors.InvalidArgumentValueError, match="decrement_tolerance"):
-        HessianOnly({"optimizer": "newton"}).make_optimizer_and_schedule()
 
 
 def test_newton_training_defaults_fill_only_unset_fields() -> None:
@@ -301,38 +274,3 @@ def test_newton_training_defaults_leave_the_callers_config_alone() -> None:
 def test_sgd_keeps_the_model_defaults() -> None:
     default = regression.TruncatedRegressionConfig()
     assert Model({}).hyperparameters.batch_size == default.batch_size
-
-
-def test_should_stop_once_the_optimizer_converges() -> None:
-    model = CurvedModel({"optimizer": "newton", "constant": True})
-    assert model.should_stop() == (False, None)
-    model.make_optimizer_and_schedule()
-    model.required_optimizer.state[next(model.parameters())]["convergence"] = _status(
-        False
-    )
-    assert model.should_stop() == (False, None)
-    status = _status(True)
-    model.required_optimizer.state[next(model.parameters())]["convergence"] = status
-    assert model.should_stop() == (True, status)
-
-
-def test_a_subclass_extends_should_stop_with_super() -> None:
-    class Budgeted(CurvedModel):  # pylint: disable=too-few-public-methods
-        """Model that also stops on a condition of its own."""
-
-        out_of_budget = False
-
-        def should_stop(self):
-            stop, reason = super().should_stop()
-            if stop:
-                return stop, reason
-            return self.out_of_budget, "budget" if self.out_of_budget else None
-
-    model = Budgeted({"optimizer": "newton", "constant": True})
-    model.make_optimizer_and_schedule()
-    assert model.should_stop() == (False, None)
-    model.out_of_budget = True
-    assert model.should_stop() == (True, "budget")
-    status = _status(True)
-    model.required_optimizer.state[next(model.parameters())]["convergence"] = status
-    assert model.should_stop() == (True, status)

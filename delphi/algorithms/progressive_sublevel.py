@@ -1,52 +1,53 @@
 # Author: pstefanou12@
 """Phase termination for a sequence of loss sublevel sets."""
 
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from delphi.algorithms.psgd import PSGD
+import delphi.training
+from delphi.utils import constants
 
-if TYPE_CHECKING:
-    import delphi.trainer
+_RELATIVE_FLOOR = 1e-10
 
 
 class ProgressiveSublevel(PSGD):
     """Compare the best losses across successively wider sublevel sets."""
 
-    _previous_phase_loss: Optional[float] = None
-
     def converged(
-        self, result: "delphi.trainer.RunResult", reason: Optional[str]
+        self, result: delphi.training.RunResult, reason: Optional[str]
     ) -> bool:
-        if reason in ("phase_loss_converged", "phase_relative_loss_converged"):
+        if reason in (
+            constants.ProcedureStop.ABSOLUTE,
+            constants.ProcedureStop.RELATIVE,
+        ):
             return True
-        if reason == "phase_loss_increasing":
+        if reason == constants.ProcedureStop.INCREASE:
             return False
         return super().converged(result, reason)
 
     def _phase_converged(
-        self, result: "delphi.trainer.RunResult"
+        self, result: delphi.training.RunResult
     ) -> tuple[bool, Optional[str]]:
         """Compare this phase's best loss with the previous phase's."""
-        previous, self._previous_phase_loss = (
-            self._previous_phase_loss,
-            None if result.best_loss is None else float(result.best_loss),
-        )
-        current = self._previous_phase_loss
-        if previous is None or current is None:
+        prior = self.stage.previous
+        if prior is None or prior.best_loss is None or result.best_loss is None:
             return False, None
-        hp = self.model.hyperparameters
-        improvement = previous - current
-        if hp.phase_loss_tol is not None and abs(improvement) <= hp.phase_loss_tol:
-            return True, "phase_loss_converged"
-        relative = abs(improvement) / (abs(previous) + 1e-10)
+        previous = float(prior.best_loss)
+        improvement = previous - float(result.best_loss)
         if (
-            hp.phase_relative_loss_tol is not None
-            and relative <= hp.phase_relative_loss_tol
+            self.hp.phase_loss_tol is not None
+            and abs(improvement) <= self.hp.phase_loss_tol
         ):
-            return True, "phase_relative_loss_converged"
+            return True, constants.ProcedureStop.ABSOLUTE
+        relative = abs(improvement) / (abs(previous) + _RELATIVE_FLOOR)
         if (
-            hp.phase_loss_increase_tol is not None
-            and -improvement > hp.phase_loss_increase_tol
+            self.hp.phase_relative_loss_tol is not None
+            and relative <= self.hp.phase_relative_loss_tol
         ):
-            return True, "phase_loss_increasing"
+            return True, constants.ProcedureStop.RELATIVE
+        if (
+            self.hp.phase_loss_increase_tol is not None
+            and -improvement > self.hp.phase_loss_increase_tol
+        ):
+            return True, constants.ProcedureStop.INCREASE
         return False, None

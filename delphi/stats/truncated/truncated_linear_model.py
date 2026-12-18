@@ -17,7 +17,8 @@ import torch as ch
 import torch.nn
 import torch.utils.data
 
-from delphi.algorithms.psgd import PSGD
+from delphi.algorithms import summary as algorithm_summary
+from delphi.algorithms.plan import TrainingPlan
 from delphi.configs import base
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
@@ -201,7 +202,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self._calc_emp_model(X, y)
         self.criterion_params = self.criterion_parameters(X, y)
         self.projection_set, self.radius = None, None
-        self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
+        self.trainer = delphi.trainer.Trainer(TrainingPlan(self))
         train_loader, val_loader = self._loaders(X, y, self.hyperparameters)
         self.procedure = self.trainer.train_model(train_loader, val_loader)
         self.refine(train_loader)
@@ -244,16 +245,15 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
 
     def default_projection_set(self) -> projection_set.ProjectionSet:
         """Construct the default set from the observed design and targets."""
-        hp = self.hyperparameters
-        radius = self.default_radius() if hp.radius is None else hp.radius
+        radius = (
+            self.default_radius()
+            if self.hyperparameters.radius is None
+            else self.hyperparameters.radius
+        )
         X, y = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         return self._constrained_projection_set(X, y, radius)
 
     project_initial = True
-
-    def make_algorithm(self) -> PSGD:
-        """Keep the regression weights in the chosen feasible set."""
-        return PSGD(self)
 
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
         """Project the regression weight in its native matrix shape."""
@@ -336,13 +336,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
 
     def _summary_procedure(self) -> list[tuple[str, str]]:
         procedure = linear_model.require_fitted(self.procedure, "procedure")
-        rows = [
-            (
-                "descent",
-                f"{procedure.iterations} steps over {len(procedure.phases)} "
-                f"phase(s), {procedure.seconds:.2f}s; {procedure.stop_reason}",
-            )
-        ]
+        rows = algorithm_summary.optimization(procedure)
         if self.refinement is not None:
             rows.append(
                 (
@@ -353,7 +347,6 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             )
         radius = "none" if self.radius is None else f"{self.radius:.4f}"
         rows.append(("projection radius", radius))
-        rows.append(("projections", str(sum(procedure.series("projections")))))
         return rows
 
     def _summary_estimates(self) -> list[tuple[str, str]]:

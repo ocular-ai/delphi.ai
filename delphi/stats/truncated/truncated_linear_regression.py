@@ -191,15 +191,16 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             self.criterion = losses.TruncatedGaussianNLL.apply
 
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
-        hp = self.hyperparameters
         if self.dependent:
-            lds = cast(regression.TruncatedLinearDynamicalSystemConfig, hp)
+            lds = cast(
+                regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
+            )
             gamma = (cast(float, self.alpha) / 2.0) ** lds.c_gamma
             # Enough draws that each of the n tests errs with probability 1 / n^2.
             draws = max(math.ceil(4.0 / gamma * math.log(X.size(0))), 1)
             test = sampling.GaussianRejectionSampler(draws, min_accepted=0)
             return [self.latent_phi, gamma, test]
-        return [self.latent_phi, self.noise_var, self.sampler, hp.eps]
+        return [self.latent_phi, self.noise_var, self.sampler, self.hyperparameters.eps]
 
     def fit(self, X: ch.Tensor, y: ch.Tensor):  # pylint: disable=invalid-name
         """Fit the model, with y divided by OLS's residual sd when learning it.
@@ -445,8 +446,10 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Check the unconstrained iterate when optional projection is off."""
         super().step_post_hook(optimizer, args, kwargs)
-        hp = self.hyperparameters
-        if not hp.project or hp.projection_set == "none":
+        if (
+            not self.hyperparameters.project
+            or self.hyperparameters.projection_set == "none"
+        ):
             self._check_precision(self.weight)
 
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
@@ -478,7 +481,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             metrics["censor_oblivious"] = self._oblivious_pairs
         return metrics
 
-    def train_batch(self, batch) -> Optional[dict]:
+    def prepare_batch(self, batch: tuple[ch.Tensor, ch.Tensor]) -> None:
         """Grow dependent data's Sigma by the batch, then let the trainer step.
 
         Here rather than in forward, which evaluation also calls.
@@ -487,7 +490,6 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             X, _ = batch  # pylint: disable=invalid-name
             with ch.no_grad():
                 self.Sigma += X.T @ X  # pylint: disable=no-member
-        return None
 
     def evaluate(self) -> dict:
         """Return the loss over the pairs the descent steps on.
@@ -542,12 +544,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             return ellipsoid.ConfidenceEllipsoid(
                 self.emp_start, self._sigma_0(), metric, radius
             )
-        hp = self.hyperparameters
         anchor = self.emp_start
-        if hp.weight_bound is not None and float(anchor.norm()) > hp.weight_bound:
+        if (
+            self.hyperparameters.weight_bound is not None
+            and float(anchor.norm()) > self.hyperparameters.weight_bound
+        ):
             raise ValueError(
                 f"emp_weight has norm {float(anchor.norm()):.4f} in the scaled "
-                f"coordinates, outside weight_bound {hp.weight_bound}."
+                f"coordinates, outside weight_bound {self.hyperparameters.weight_bound}."
             )
         if self.noise_var is None:
             residual_var = self._residual_var(anchor)
@@ -555,7 +559,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 residual_var,
                 radius,
                 ch.cat([anchor / residual_var, 1.0 / residual_var[None]]),
-                hp.weight_bound,
+                self.hyperparameters.weight_bound,
             )
         variance = float(linear_model.require_fitted(self.noise_var, "noise_var"))
         projection = residual.ResidualSpectralSet(
@@ -564,12 +568,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             variance,
             radius,
             anchor,
-            hp.weight_bound,
-            bisection_steps=hp.bisection_steps,
-            max_quadratic_entries=hp.max_quadratic_entries,
+            self.hyperparameters.weight_bound,
+            bisection_steps=self.hyperparameters.bisection_steps,
+            max_quadratic_entries=self.hyperparameters.max_quadratic_entries,
         )
         while not projection.contains(anchor):
-            projection.radius = cast(float, projection.radius) * hp.rate
+            projection.radius = (
+                cast(float, projection.radius) * self.hyperparameters.rate
+            )
             self.logger.warning(
                 f"emp_weight lies outside D_{{r,B}}; r -> {projection.radius:.4f}."
             )

@@ -3,7 +3,7 @@
 
 from collections.abc import Callable
 import inspect
-from typing import TYPE_CHECKING, ClassVar, Generic, Optional, Union, cast
+from typing import Any, ClassVar, Generic, Optional, cast
 import warnings
 
 import pydantic
@@ -11,28 +11,20 @@ import torch as ch
 import torch.optim
 import torch.optim.lr_scheduler
 
-from delphi.algorithms import base as algorithms
-from delphi.algorithms import gradient_descent
 from delphi.base import errors
 from delphi.configs import base
 from delphi.configs import optimizers as optimizers_configs
 from delphi.configs import schedulers as schedulers_configs
-from delphi.optim import convergence, newton
+from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
+import delphi.training
 from delphi.utils import constants, helpers
 
-if TYPE_CHECKING:
-    import delphi.trainer
-
-# Why should_stop stopped: an optimizer's convergence status, or a short
-# string from a model's own condition.
-ModelStopReason = Union[str, convergence.Convergence]
+ModelStopReason = delphi.training.ModelStopReason
 
 # Each torch class paired with the config section whose aliases name its
 # keyword arguments.
-OPTIMIZER_SECTIONS: dict[
-    str, tuple[type, type[optimizers_configs.OptimizerSection]]
-] = {
+OPTIMIZER_SECTIONS: dict[str, tuple[type, type[pydantic.BaseModel]]] = {
     constants.OptimizerType.SGD: (torch.optim.SGD, optimizers_configs.SGDConfig),
     constants.OptimizerType.ADAM: (torch.optim.Adam, optimizers_configs.AdamConfig),
     constants.OptimizerType.ADAMW: (torch.optim.AdamW, optimizers_configs.AdamConfig),
@@ -130,9 +122,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 a mapping, nor a config ``base.resolve`` accepts.
         """
         super().__init__()
-        self.hyperparameters: base.ConfigT = _with_optimizer_defaults(
-            base.resolve(self.defaults, hyperparameters)
-        )
+        self.hyperparameters = base.resolve(
+            self.defaults, hyperparameters
+        ).training_config()
         if (
             self.defaults.model_fields["dtype"].default == "float64"
             and self.hyperparameters.dtype == "float32"
@@ -159,18 +151,12 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         self.model: Optional[ch.nn.Module] = None
         # Additional optimizer slots for multi-optimizer algorithms (GANs, etc.).
         self.optimizers: dict[str, torch.optim.Optimizer] = {}
-        self.procedure: Optional[delphi.trainer.ProcedureResult] = None
+        self.procedure: Optional[delphi.training.ProcedureResult] = None
 
     @property
     def dtype(self) -> ch.dtype:
         """The floating dtype the config's ``dtype`` names."""
         return getattr(ch, self.hyperparameters.dtype)
-
-    def make_algorithm(self) -> algorithms.Algorithm:
-        """Build fresh learning state for one training procedure."""
-        if self.owns_updates:
-            return algorithms.ModelUpdates(self)
-        return gradient_descent.GradientDescent(self)
 
     @property
     def converged_(self) -> bool:
@@ -197,7 +183,11 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         return [{"params": list(self.parameters())}]
 
     def make_optimizer_and_schedule(
-        self, checkpoint: Optional[dict] = None, warm_start: bool = False
+        self,
+        checkpoint: Optional[dict] = None,
+        warm_start: bool = False,
+        *,
+        hp: Optional[base.DelphiConfig] = None,
     ) -> tuple[torch.optim.Optimizer, Optional[torch.optim.lr_scheduler.LRScheduler]]:
         """Create and store the optimizer and learning-rate scheduler.
 
@@ -207,20 +197,32 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
         Args:
             checkpoint: Optional dict containing optimizer/scheduler state to restore.
+            hp: Active stage settings. Direct calls use the estimator defaults.
             warm_start: Whether the run is the warm start, which trains
                 ``warm_start_criterion`` instead of the model's own.
 
         Returns:
             Tuple of (optimizer, scheduler).
         """
+        if hp is None:
+            hp = self.hyperparameters
+        if (
+            warm_start
+            and self.warm_start_hessian is None
+            and self._get_scheduler_type(hp) is constants.SchedulerType.FISHER
+        ):
+            raise ValueError(
+                f"{self} warm-starts under the fisher scheduler but has no "
+                "warm_start_hessian; its hessian belongs to the main criterion."
+            )
         groups = self.parameter_groups()
 
-        self.optimizer = self._create_optimizer(groups, warm_start)
+        self.optimizer = self._create_optimizer(hp, groups, warm_start)
         self.optimizer.register_step_pre_hook(self.step_pre_hook)
         self.optimizer.register_step_post_hook(self.step_post_hook)
 
         self.schedule = self._create_scheduler(
-            self._choose_schedule_hessian(warm_start)
+            hp, self._choose_schedule_hessian(warm_start)
         )
 
         if checkpoint:
@@ -236,20 +238,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         A preconditioned model overrides this to set up its preconditioner
         and return the Hessian in the whitened coordinates.
 
-        Raises:
-            ValueError: If the warm start runs under the fisher scheduler
-                without ``warm_start_hessian``.
         """
         if not warm_start:
             return None
-        if (
-            self.warm_start_hessian is None
-            and self._get_scheduler_type() is constants.SchedulerType.FISHER
-        ):
-            raise ValueError(
-                f"{self} warm-starts under the fisher scheduler but has no "
-                "warm_start_hessian; its hessian belongs to the main criterion."
-            )
         return self.warm_start_hessian
 
     @classmethod
@@ -289,14 +280,14 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         return None
 
     def _create_optimizer(
-        self, params: list[dict], warm_start: bool = False
+        self, hp: base.DelphiConfig, params: list[dict], warm_start: bool = False
     ) -> torch.optim.Optimizer:
         """Create and return the configured optimizer.
 
         A factory registered via ``register_optimizer`` takes precedence, so a
         built-in name can be replaced; otherwise the optimizer is built from
         its entry in ``OPTIMIZER_SECTIONS``, or for ``newton`` from the
-        model's curvature: ``hessian(theta)`` and ``decrement_tolerance()``.
+        model's curvature, ``hessian(theta)``.
 
         Args:
             params: Parameter groups to optimize.
@@ -310,7 +301,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             ValueError: If the configured name is neither registered nor
                 built in.
         """
-        optimizer_type = self._get_optimizer_type()
+        optimizer_type = hp.optimizer.lower()
 
         factory = self._registered_factory(optimizer_type)
         if factory is not None:
@@ -320,15 +311,14 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             hessian = self._model_method(
                 "warm_start_hessian" if warm_start else "hessian"
             )
-            kwargs = self._kwargs_for(optimizers_configs.NewtonConfig)
-            if "tolerance" not in kwargs:
-                kwargs["tolerance"] = self._model_method("decrement_tolerance")
-            return newton.Newton(params, hessian, **kwargs)
+            return newton.Newton(
+                params, hessian, **self._kwargs_for(hp, optimizers_configs.NewtonConfig)
+            )
 
         if optimizer_type in OPTIMIZER_SECTIONS:
             target, section = OPTIMIZER_SECTIONS[optimizer_type]
-            kwargs = self._shared_optimizer_kwargs(target)
-            kwargs.update(self._kwargs_for(section))
+            kwargs = self._shared_optimizer_kwargs(hp, target)
+            kwargs.update(self._kwargs_for(hp, section))
             return target(params, **kwargs)
 
         raise ValueError(f"Unsupported optimizer: {optimizer_type}")
@@ -386,7 +376,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             )
         return self.optimizer
 
-    def _kwargs_for(self, section: type[pydantic.BaseModel]) -> dict:
+    def _kwargs_for(
+        self, hp: base.DelphiConfig, section: type[pydantic.BaseModel]
+    ) -> dict:
         """Return the torch keyword arguments a config section declares.
 
         Each section's fields carry ``serialization_alias`` set to torch's own
@@ -400,7 +392,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         Returns:
             Keyword arguments for the torch class that section describes.
         """
-        return self.hyperparameters.model_dump(
+        return hp.model_dump(
             by_alias=True,
             include={
                 name
@@ -410,7 +402,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             exclude_none=True,
         )
 
-    def _shared_optimizer_kwargs(self, target: type) -> dict:
+    def _shared_optimizer_kwargs(self, hp: base.DelphiConfig, target: type) -> dict:
         """Return the unprefixed optimizer arguments ``target`` accepts.
 
         ``lr`` and friends are declared on OptimizerConfig rather than on a
@@ -424,39 +416,40 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             The subset of shared arguments in the target's signature.
         """
         shared = {
-            "lr": self.hyperparameters.lr,
-            "weight_decay": self.hyperparameters.weight_decay,
-            "maximize": self.hyperparameters.maximize,
-            "foreach": self.hyperparameters.foreach,
-            "differentiable": self.hyperparameters.differentiable,
-            "fused": self.hyperparameters.fused,
+            "lr": hp.lr,
+            "weight_decay": hp.weight_decay,
+            "maximize": hp.maximize,
+            "foreach": hp.foreach,
+            "differentiable": hp.differentiable,
+            "fused": hp.fused,
         }
         accepted = inspect.signature(target).parameters
         return {k: v for k, v in shared.items() if k in accepted and v is not None}
 
     def _create_scheduler(
-        self, hessian: Optional[Callable[..., ch.Tensor]] = None
+        self, hp: base.DelphiConfig, hessian: Optional[Callable[..., ch.Tensor]] = None
     ) -> Optional[torch.optim.lr_scheduler.LRScheduler]:
         """Create and return the configured learning-rate scheduler, or None.
 
         Args:
             hessian: The Hessian to read; ``self.hessian`` when None.
         """
-        if self.hyperparameters.constant:
+        if hp.constant:
             return None
 
-        scheduler_type = self._get_scheduler_type()
+        scheduler_type = self._get_scheduler_type(hp)
         if not scheduler_type:
             return None
 
         if scheduler_type not in SCHEDULER_SECTIONS:
             raise ValueError(f"Unsupported scheduler: {scheduler_type}")
 
-        base_schedule = self._build_scheduler(scheduler_type, hessian)
-        return self._with_warmup(base_schedule)
+        base_schedule = self._build_scheduler(hp, scheduler_type, hessian)
+        return self._with_warmup(hp, base_schedule)
 
     def _build_scheduler(
         self,
+        hp: base.DelphiConfig,
         scheduler_type: constants.SchedulerType,
         hessian: Optional[Callable[..., ch.Tensor]] = None,
     ):
@@ -470,14 +463,14 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             The constructed scheduler.
         """
         target, section = SCHEDULER_SECTIONS[scheduler_type]
-        kwargs = self._kwargs_for(section)
+        kwargs = self._kwargs_for(hp, section)
 
         # These cannot come from a section: the horizon is the trainer's, and
         # CyclicLR's max_lr is only known once the optimizer exists.
         if scheduler_type is constants.SchedulerType.COSINE:
-            kwargs["T_max"] = self._schedule_horizon()
+            kwargs["T_max"] = self._schedule_horizon(hp)
         elif scheduler_type is constants.SchedulerType.LINEAR:
-            kwargs["total_iters"] = self._schedule_horizon()
+            kwargs["total_iters"] = self._schedule_horizon(hp)
         elif scheduler_type is constants.SchedulerType.CYCLIC:
             kwargs.setdefault("max_lr", self.required_optimizer.param_groups[0]["lr"])
             kwargs["cycle_momentum"] = False
@@ -496,7 +489,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
         return target(self.required_optimizer, **kwargs)
 
-    def _schedule_horizon(self) -> int:
+    def _schedule_horizon(self, hp: base.DelphiConfig) -> int:
         """Return the step budget the cosine and linear schedules decay over.
 
         Returns:
@@ -508,10 +501,10 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """
         # Prefer iterations: _schedule_step runs per optimizer step, not per
         # epoch. Either cap may be None, and torch rejects None here.
-        horizon = self.hyperparameters.iterations or self.hyperparameters.epochs
+        horizon = hp.iterations or hp.epochs
         if horizon is None:
             raise ValueError(
-                f"{self.hyperparameters.scheduler} needs iterations or epochs "
+                f"{hp.scheduler} needs iterations or epochs "
                 "set; it decays over a fixed number of steps."
             )
         return horizon
@@ -550,7 +543,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         )
 
     def _with_warmup(
-        self, base_schedule: torch.optim.lr_scheduler.LRScheduler
+        self, hp: base.DelphiConfig, base_schedule: torch.optim.lr_scheduler.LRScheduler
     ) -> torch.optim.lr_scheduler.LRScheduler:
         """Prepend a linear warmup phase to a scheduler when configured.
 
@@ -560,7 +553,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         Returns:
             ``base_schedule`` unchanged, or a SequentialLR that warms up first.
         """
-        warmup_steps = self.hyperparameters.warmup_steps
+        warmup_steps = hp.warmup_steps
         is_plateau = isinstance(
             base_schedule, torch.optim.lr_scheduler.ReduceLROnPlateau
         )
@@ -579,7 +572,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             milestones=[warmup_steps],
         )
 
-    def _get_scheduler_type(self) -> Optional[constants.SchedulerType]:
+    def _get_scheduler_type(
+        self, hp: base.DelphiConfig
+    ) -> Optional[constants.SchedulerType]:
         """Return the configured scheduler type, or None when none is set.
 
         Returns:
@@ -588,7 +583,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         Raises:
             ValueError: If the configured name is not a known scheduler.
         """
-        scheduler = self.hyperparameters.scheduler
+        scheduler = hp.scheduler
         if not scheduler:
             return None
         try:
@@ -622,7 +617,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
     def validate_before_training(self) -> None:
         """Validate that the model is ready to train.
 
-        Called by the trainer after ``make_optimizer_and_schedule`` and before
+        Called by gradient descent after ``make_optimizer_and_schedule`` and before
         the training loop begins.  Override this method for models with more
         complex setups (e.g. multi-optimizer models that populate
         ``self.optimizers`` instead of ``self.optimizer``) to perform
@@ -657,13 +652,15 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
     ) -> None:  # pylint: disable=unused-argument
         """Hook called after each optimizer step."""
 
-    def post_epoch_hook(self, epoch: int, is_train: bool, loss: ch.Tensor) -> None:  # pylint: disable=unused-argument
+    def post_epoch_hook(
+        self, epoch: int, is_train: bool, loss: Optional[ch.Tensor]
+    ) -> None:  # pylint: disable=unused-argument
         """Hook called after each complete pass through the dataset."""
 
     def post_training_hook(self) -> None:
         """Hook called once, after the full training procedure completes."""
 
-    def post_warm_start_hook(self, result: "delphi.trainer.RunResult") -> None:  # pylint: disable=unused-argument
+    def post_warm_start_hook(self, result: delphi.training.RunResult) -> None:  # pylint: disable=unused-argument
         """Hook called with the warm start's record, to adopt its result.
 
         Args:
@@ -671,7 +668,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """
 
     def post_phase_hook(
-        self, result: "delphi.trainer.RunResult"
+        self, result: delphi.training.RunResult
     ) -> tuple[bool, Optional[str]]:  # pylint: disable=unused-argument
         """Decide whether the procedure stops after a phase, and prepare the next.
 
@@ -685,7 +682,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         Returns:
             Tuple of (stop, reason), as ``should_stop``.
         """
-        return True, "single phase"
+        return True, constants.ProcedureStop.SINGLE
 
     def run_metrics(self) -> dict:
         """Return algorithm-specific facts about the run that just finished.
@@ -700,11 +697,25 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """Return a human-readable tqdm progress string for the current step."""
         return f"[{stage}] Epoch {epoch} | Step {step} | Loss {loss_meter.avg:.4f}"
 
-    def regularize(self, batch) -> ch.Tensor:  # pylint: disable=unused-argument
+    def regularize(self, batch: Any) -> ch.Tensor:  # pylint: disable=unused-argument
         """Return the regularization term to add to the loss. Defaults to zero."""
         return ch.tensor(0.0)
 
-    def compute_loss(self, batch, criterion: Optional[Callable] = None) -> ch.Tensor:
+    def loss(self, batch: Any, criterion: Optional[Callable] = None) -> ch.Tensor:
+        """Evaluate the scalar objective for a training step.
+
+        Args:
+            batch: Observations for this step.
+            criterion: Bound warm-start loss. None selects the model objective.
+
+        Returns:
+            Reduced training loss including regularization.
+        """
+        return self.compute_loss(batch, criterion).sum() + self.regularize(batch)
+
+    def compute_loss(
+        self, batch: Any, criterion: Optional[Callable] = None
+    ) -> ch.Tensor:
         """Compute the loss for a single batch.
 
         Override to implement custom forward and loss logic. The default
@@ -717,7 +728,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 default ``self.criterion`` with ``self.criterion_params``.
 
         Returns:
-            Loss tensor (scalar or vector; the trainer handles reduction).
+            Loss tensor (scalar or vector, reduced by the model).
         """
         inp, targ = batch
         pred = self(inp)
@@ -739,32 +750,41 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             criterion: As ``compute_loss``.
 
         Returns:
-            Loss tensor (scalar or vector; the trainer handles reduction).
+            Loss tensor (scalar or vector, reduced by the model).
         """
         return self.compute_loss(batch, criterion)
 
-    def train_batch(self, batch) -> Optional[dict]:
-        """Run a full training update for one batch.
+    def decrement_tolerance(self) -> float:
+        """Return the problem's scale for a squared decrement test.
 
-        Return ``None`` (default) to let the trainer use the standard
-        ``make_closure`` → ``optimizer.step`` path. Return a metrics dict
-        to take full ownership of the update; grad-norm recording, EMA,
-        and param-history are then skipped by the trainer. The dict must
-        contain at least a ``"loss"`` key.
+        Raises:
+            InvalidArgumentValueError: If neither the config nor the model
+                provides a tolerance for this criterion.
+        """
+        raise errors.InvalidArgumentValueError(
+            "Set newton_tolerance or supply decrement_tolerance() on the model."
+        )
 
-        This hook is the right place for algorithms that require multiple
-        optimizer steps per batch (GANs, actor-critic RL) or that do not
-        use gradient-based optimizers (EM, HMC).
+    def prepare_batch(self, batch: Any) -> None:
+        """Prepare model state once before any closure evaluations.
 
         Args:
-            batch: A single batch from the DataLoader, or ``None`` when
-                training without a loader (e.g. environment-driven RL).
+            batch: Observations for the upcoming training step.
+        """
+
+    def train_batch(self, batch: object) -> delphi.training.StepResult:
+        """Execute a model-owned solver update.
+
+        Args:
+            batch: Current observations or None for a self-contained solver.
 
         Returns:
-            ``None`` to use the default training path, or a dict with at
-            least ``"loss"``.
+            The update record consumed by the trainer.
+
+        Raises:
+            NotImplementedError: If the solver supplies no update.
         """
-        return None
+        raise NotImplementedError("A model owning its updates must define train_batch.")
 
     def evaluate(self) -> dict:
         """Compute validation metrics without a DataLoader.
@@ -779,22 +799,11 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         return {}
 
     def should_stop(self) -> tuple[bool, Optional[ModelStopReason]]:
-        """Return whether training should stop and why.
-
-        Called by the trainer's stop-criterion check in addition to the
-        standard criteria (max_iterations, grad_tol, etc.). By default it
-        stops once the optimizer reports that it converged, as Newton's
-        ``convergence`` does. A model with its own condition overrides
-        this, calls ``super().should_stop()`` first, and adds its own.
+        """Return a problem-specific completion signal for the algorithm.
 
         Returns:
-            Tuple of (stop, reason): the optimizer's ``Convergence``, a
-            short string from an override, or None. The trainer records it
-            as the run's ``model_stop_reason``.
+            Whether the model's own criterion fired and its optional explanation.
         """
-        status = getattr(self.optimizer, "convergence", None)
-        if isinstance(status, convergence.Convergence) and status.converged:
-            return True, status
         return False, None
 
     def batch_metrics(self) -> dict:
@@ -809,28 +818,3 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             Dict mapping metric names to scalar or float values.
         """
         return {}
-
-
-def _with_optimizer_defaults(config: base.ConfigT) -> base.ConfigT:
-    """Return config with its optimizer's training defaults in unset fields.
-
-    An optimizer such as Newton needs training settings other than SGD's
-    (see ``OptimizerSection.training_defaults``); each applies only where
-    the model's config has the field and the caller left it unset.
-    """
-    entry = OPTIMIZER_SECTIONS.get(str(getattr(config, "optimizer", "")).lower())
-    if entry is None:
-        return config
-    defaults = {
-        name: value
-        for name, value in entry[1].training_defaults(config).items()
-        if name in type(config).model_fields and name not in config.model_fields_set
-    }
-    if not defaults:
-        return config
-    # A copy, since base.resolve may return the caller's own config.
-    config = config.model_copy()
-    for name, value in defaults.items():
-        # Assigned past validation so the field still counts as unset.
-        object.__setattr__(config, name, value)
-    return config

@@ -6,15 +6,16 @@ See https://en.wikipedia.org/wiki/Newton%27s_method_in_optimization.
 Usage::
 
     optimizer = newton.Newton(
-        model.parameters(), hessian=model.hessian, tolerance=1e-6
+        model.parameters(), hessian=model.hessian
     )
     optimizer.step(closure)
-    print(optimizer.convergence)
+    print(optimizer.diagnostics)
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 import math
-from typing import Optional, Union
+from typing import Optional
 
 import torch as ch
 import torch.nn.utils
@@ -22,7 +23,6 @@ import torch.optim
 from torch.optim.optimizer import ParamsT
 
 from delphi.base import errors
-from delphi.optim import convergence as convergence_lib
 
 
 def _factor(hessian: ch.Tensor, ridge: float) -> tuple[ch.Tensor, bool]:
@@ -61,33 +61,36 @@ def _factor(hessian: ch.Tensor, ridge: float) -> tuple[ch.Tensor, bool]:
     return factor, repaired
 
 
-def _tolerance(value: float) -> float:
-    """Validate the squared decrement tolerance before changing parameters."""
-    if not math.isfinite(value) or value < 0.0:
-        raise errors.InvalidArgumentValueError(
-            f"tolerance must be finite and nonnegative; got {value}."
-        )
-    return value
+@dataclass(frozen=True)
+class NewtonDiagnostics:
+    """Numerical measurements at the start of a completed Newton update.
+
+    Attributes:
+        squared_decrement: Inner product of the gradient and the solve.
+        steps: Number of successful updates for this optimizer.
+        repaired: Whether the solve needed a second diagonal shift.
+    """
+
+    squared_decrement: float
+    steps: int
+    repaired: bool
 
 
 class Newton(torch.optim.Optimizer):
     """Damped Newton with a single joint solve over all trainable parameters.
 
     A step with decrement above the damping threshold is scaled by
-    1 / (1 + decrement). The stopping test uses the squared decrement at
-    the start of the step. A fallback shift can change this measure enough
-    to mask a large gradient, so that step cannot certify convergence.
+    1 / (1 + decrement). The algorithm interprets the measured decrement.
 
     Attributes:
         hessian: Maps the current point to its square Hessian.
-        tolerance: Squared decrement threshold or a function returning it.
     """
 
     def __init__(
         self,
         params: ParamsT,
         hessian: Callable[[ch.Tensor], ch.Tensor],
-        tolerance: Union[float, Callable[[], float]],
+        *,
         damping_threshold: float = 0.25,
         ridge: float = 1e-8,
     ):
@@ -97,7 +100,6 @@ class Newton(torch.optim.Optimizer):
             params: Parameters, named parameters, or one parameter group.
             hessian: Takes one parameter in its own shape or several flattened
                 and concatenated in group order.
-            tolerance: Squared decrement threshold, read once per step.
             damping_threshold: Damp steps above this decrement. Infinity
                 disables damping.
             ridge: Fraction of the mean absolute diagonal added to each
@@ -135,16 +137,13 @@ class Newton(torch.optim.Optimizer):
             )
         if not callable(hessian):
             raise errors.InvalidArgumentTypeError("hessian must be callable.")
-        if not callable(tolerance):
-            _tolerance(tolerance)
         self.hessian = hessian
-        self.tolerance = tolerance
 
     @ch.no_grad()
     def step(  # type: ignore[override]  # pylint: disable=arguments-renamed
         self, closure: Optional[Callable[[], ch.Tensor]] = None
     ) -> ch.Tensor:
-        """Take one Newton step and test convergence.
+        """Take one Newton step and record its numerical diagnostics.
 
         Args:
             closure: Zero gradients, backpropagate and return the scalar loss.
@@ -185,15 +184,16 @@ class Newton(torch.optim.Optimizer):
             raise errors.EstimationError(
                 "Newton step would produce nonfinite parameters."
             )
-        tolerance = _tolerance(
-            self.tolerance() if callable(self.tolerance) else self.tolerance
-        )
         offset = 0
         for param in params:
             size = param.numel()
             param.copy_(candidate[offset : offset + size].view_as(param))
             offset += size
-        self._record(squared, tolerance, repaired)
+        previous = self.diagnostics
+        steps = 1 if previous is None else previous.steps + 1
+        self.state[params[0]]["diagnostics"] = NewtonDiagnostics(
+            squared, steps, repaired
+        )
         return loss
 
     def _direction(
@@ -218,25 +218,8 @@ class Newton(torch.optim.Optimizer):
             direction.div_(1.0 + decrement)
         return direction, squared, repaired
 
-    def _record(self, squared: float, tolerance: float, repaired: bool) -> None:
-        """Count the step and store the outcome of the stopping test."""
-        state = self._state
-        state["step"] = state.get("step", 0) + 1
-        state["convergence"] = convergence_lib.Convergence(
-            converged=not repaired and squared <= tolerance,
-            criterion=convergence_lib.StopCriterion.DECREMENT,
-            value=squared,
-            tolerance=tolerance,
-            steps=state["step"],
-            deferred_reason="curvature retry" if repaired else None,
-        )
-
     @property
-    def _state(self) -> dict:
-        """The state of the group's first parameter, which holds the record."""
-        return self.state[self.param_groups[0]["params"][0]]
-
-    @property
-    def convergence(self) -> Optional[convergence_lib.Convergence]:
-        """The last step's stopping test, or None before the first step."""
-        return self._state.get("convergence")
+    def diagnostics(self) -> Optional[NewtonDiagnostics]:
+        """Return the last successful solve, or None before the first update."""
+        first = self.param_groups[0]["params"][0]
+        return self.state.get(first, {}).get("diagnostics")

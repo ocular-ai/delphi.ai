@@ -52,7 +52,7 @@ class TruncatedClassification(
 
     references: ClassVar[tuple[papers.Paper, ...]] = (papers.IZD20,)
 
-    loss: type[ch.autograd.Function]
+    loss_function: type[ch.autograd.Function]
     # Built with num_samples when the caller passes no sampler.
     default_sampler: Callable[[int], object]
 
@@ -100,7 +100,7 @@ class TruncatedClassification(
         self.sampler = sampler or type(self).default_sampler(
             self.hyperparameters.num_samples
         )
-        self.criterion = self.loss.apply
+        self.criterion = self.loss_function.apply
         self._batch_accuracy: Optional[float] = None
 
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
@@ -245,6 +245,6 @@ class TruncatedClassification(
 
     def _hessian(self, X: ch.Tensor, weight: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
         """Return the NLL's Fisher information."""
-        return self.loss.hessian(  # type: ignore[attr-defined]
+        return self.loss_function.hessian(  # type: ignore[attr-defined]
             self._latent_mean(X @ weight), X, self.phi, self.sampler
         )

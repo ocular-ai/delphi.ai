@@ -25,11 +25,13 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.algorithms.plan import TrainingPlan
 from delphi.configs import base
 from delphi.configs.learning import l1_regression as l1_regression_configs
 import delphi.delphi
 from delphi.delphi import DelphiModel
 import delphi.trainer
+import delphi.training
 
 # The fraction of the distance to the boundary a step may cover.
 STEP_FRACTION = 0.99995
@@ -121,7 +123,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         self._X = features[kept] * w[kept, None]  # pylint: disable=invalid-name
         self._y = targets[kept] * w[kept]
         self._tau = tau[kept]
-        trainer = delphi.trainer.Trainer(self, self.hyperparameters)
+        trainer = delphi.trainer.Trainer(TrainingPlan(self))
         self.procedure = trainer.train_model(None, None)
         self.coef_ = self._c.to(X.dtype)
         return self
@@ -185,16 +187,15 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         dual = min(_step_length(self._z, dz), _step_length(self._v, dv))
         return primal, dual
 
-    def train_batch(self, batch: object) -> dict:
+    def train_batch(self, batch: object) -> delphi.training.StepResult:
         """Take one predictor-corrector Newton step.
 
         Args:
             batch: Unused; the solver holds its own data.
 
         Returns:
-            The objective after the step, as ``{"loss": ...}``.
+            The objective after the step, in the step result.
         """
-        del batch
         a, z, v = self._a, self._z, self._v
         s = 1.0 - a
         residuals = self._residuals()
@@ -221,7 +222,9 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
             v + dual * dv,
         )
         self._measure()
-        return {"loss": ch.tensor(self.objective_)}
+        return delphi.training.StepResult(
+            loss=ch.tensor(self.objective_), updates={"solver": 1}
+        )
 
     def should_stop(
         self,

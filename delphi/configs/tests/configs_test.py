@@ -258,6 +258,7 @@ def test_every_emitted_name_is_a_real_torch_parameter() -> None:
 
 # Newton's fields that the model reads rather than passes to the optimizer.
 _MODEL_READ_FIELDS = {
+    "newton_tolerance",
     "newton_max_iter",
     "newton_tolerance_scale",
     "newton_initial_draws",
@@ -372,15 +373,13 @@ def test_newton_declares_its_training_defaults() -> None:
     """Full batch, no schedule, its budget; an epoch budget stands alone."""
     config = exponential_family.WarmStartedExponentialFamilyDistributionConfig
     newton_config = config(optimizer="newton", newton_max_iter=12)
-    assert optimizers.NewtonConfig.training_defaults(newton_config) == {
-        "batch_size": -1,
-        "scheduler": None,
-        "iterations": 12,
-        "warm_start_iterations": 12,
-    }
-    by_epochs = optimizers.NewtonConfig.training_defaults(
-        config(optimizer="newton", epochs=3, newton_initial_draws=50)
-    )
-    assert "iterations" not in by_epochs
-    assert by_epochs["num_samples"] == 50
-    assert optimizers.SGDConfig.training_defaults(config()) == {}
+    resolved = newton_config.training_config()
+    assert resolved.batch_size == -1
+    assert resolved.scheduler is None
+    assert resolved.iterations == resolved.warm_start_iterations == 12
+    by_epochs = config(
+        optimizer="newton", epochs=3, newton_initial_draws=50
+    ).training_config()
+    assert by_epochs.epochs == 3 and by_epochs.iterations is None
+    assert by_epochs.num_samples == 50
+    assert config().training_config() == config()

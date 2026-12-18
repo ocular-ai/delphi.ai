@@ -1,94 +1,139 @@
 # Author: pstefanou12@
-"""One algorithm per training procedure, with one result per logical step."""
+"""Learning procedures and stopping decisions for a single stage."""
 
-import abc
-import dataclasses
-from typing import TYPE_CHECKING, Optional
+from collections.abc import Sequence
+from typing import Optional
 
-import torch as ch
-
-from delphi.base import errors
+import delphi.delphi
+import delphi.training
 from delphi.utils import constants
 
-if TYPE_CHECKING:
-    import delphi.delphi
-    import delphi.trainer
 
+class Algorithm:
+    """Execute a stage and interpret its observations.
 
-@dataclasses.dataclass(frozen=True)
-class StepResult:
-    """Detached observations and completed updates for one input batch."""
+    The default implementation runs a self-contained solver. Subclasses
+    implement other update rules. Each warm start and phase gets fresh
+    state. Only the previous completed phase crosses the stage boundary.
 
-    loss: Optional[ch.Tensor] = None
-    metrics: dict[str, float] = dataclasses.field(default_factory=dict)
-    updates: dict[str, int] = dataclasses.field(default_factory=dict)
-    stop_reason: Optional["delphi.delphi.ModelStopReason"] = None
+    Attributes:
+        stage: The current stage, including its previous result if present.
+        hp: Validated settings for this stage.
+        model: The mathematical problem and its parameters.
+    """
 
+    def __init__(self, stage: delphi.training.Stage, model: delphi.delphi.DelphiModel):
+        """Bind the stage and the model for the lifetime of this algorithm.
 
-class Algorithm(abc.ABC):
-    """Training decisions shared across the phases of a single fit."""
-
-    def __init__(self, model: "delphi.delphi.DelphiModel"):
+        Args:
+            stage: Validated settings and optional warm-start objective.
+            model: Model being trained.
+        """
+        self.stage = stage
+        self.hp = stage.config
         self.model = model
 
-    def setup(self, stage: "delphi.trainer.Stage", checkpoint: Optional[dict]) -> None:
-        """Initialize the update state for a warm start or phase."""
-        del stage, checkpoint
+    def step(self, batch: object) -> delphi.training.StepResult:
+        """Perform one logical update of a self-contained solver.
 
-    def pre_phase_hook(self) -> None:
-        """Prepare the model for a new phase."""
-        self.model.pre_phase_hook()
+        Args:
+            batch: Observations, or None for a solver with its own data.
 
-    @abc.abstractmethod
-    def step(self, batch) -> StepResult:
-        """Consume a batch, or None for a procedure with its own data."""
+        Returns:
+            The completed update, including any observations and stop reason.
+        """
+        return self.model.train_batch(batch)
 
-    def should_stop(
-        self, step: StepResult
-    ) -> tuple[bool, Optional["delphi.delphi.ModelStopReason"]]:
-        """Let a step supply its own stop reason or use the model criterion."""
+    def after_step(
+        self, step: delphi.training.StepResult, norms: Sequence[float]
+    ) -> Optional[delphi.training.ModelStopReason]:
+        """Check convergence only for an executed training update.
+
+        Args:
+            step: The current batch result.
+            norms: Gradient norms recorded during this stage.
+
+        Returns:
+            A completion reason, or None to continue.
+        """
         if step.stop_reason is not None:
-            return True, step.stop_reason
-        return self.model.should_stop()
+            return step.stop_reason
+        if not any(step.updates.values()):
+            return None
+        if self.hp.early_stopping and self.hp.grad_tol > 0:
+            window = self.hp.grad_tol_window
+            if (
+                len(norms) >= window
+                and sum(norms[-window:]) / window < self.hp.grad_tol
+            ):
+                return constants.StopReason.GRAD_TOL
+        stop, reason = self.model.should_stop()
+        return (reason or constants.StopReason.MODEL_STOP) if stop else None
+
+    def after_validation(self, loss: float) -> None:
+        """Observe the validation loss once at the end of an epoch.
+
+        Args:
+            loss: Mean loss across the validation batches.
+        """
+
+    def after_epoch(
+        self, training: Sequence[float], validation: Sequence[float]
+    ) -> Optional[constants.StopReason]:
+        """Check tolerances that require a completed epoch.
+
+        Args:
+            training: Mean training losses by epoch.
+            validation: Mean validation losses by epoch.
+
+        Returns:
+            The satisfied criterion, or None to continue.
+        """
+        if not self.hp.early_stopping:
+            return None
+        if (
+            self.hp.loss_tol is not None
+            and len(training) > 1
+            and abs(training[-1] - training[-2]) < self.hp.loss_tol
+        ):
+            return constants.StopReason.LOSS_TOL
+        if self.hp.patience is not None and len(validation) > self.hp.patience:
+            split = len(validation) - self.hp.patience
+            if min(validation[split:]) >= min(validation[:split]):
+                return constants.StopReason.EARLY_STOP
+        return None
 
     def post_phase_hook(
-        self, result: "delphi.trainer.RunResult"
+        self, result: delphi.training.RunResult
     ) -> tuple[bool, Optional[str]]:
-        """Decide whether to run another phase."""
+        """Decide whether another phase is needed.
+
+        Args:
+            result: Record of the completed phase.
+
+        Returns:
+            Whether to stop and the corresponding reason.
+        """
         return self.model.post_phase_hook(result)
 
     def converged(
-        self, result: "delphi.trainer.RunResult", reason: Optional[str]
+        self, result: delphi.training.RunResult, reason: Optional[str]
     ) -> bool:
-        """Distinguish meeting a criterion from exhausting the run budget."""
-        return reason != "max_phases" and result.stop_reason in (
+        """Distinguish a met criterion from a depleted budget.
+
+        Args:
+            result: Final phase of the procedure.
+            reason: Reason for ending the sequence of phases.
+
+        Returns:
+            Whether the procedure satisfied a convergence criterion.
+        """
+        return reason != constants.ProcedureStop.PHASE_LIMIT and result.stop_reason in (
             constants.StopReason.GRAD_TOL,
             constants.StopReason.LOSS_TOL,
             constants.StopReason.MODEL_STOP,
         )
 
     def run_metrics(self) -> dict:
-        """Return observations for the completed run."""
+        """Return the model's observations for the completed run."""
         return self.model.run_metrics()
-
-
-class ModelUpdates(Algorithm):
-    """Run existing solvers that implement their own parameter updates."""
-
-    def step(self, batch) -> StepResult:
-        result = self.model.train_batch(batch)
-        if result is None:
-            raise errors.InvalidArgumentValueError(
-                "A model owning its updates must return metrics from train_batch."
-            )
-        return model_step_result(result)
-
-
-def model_step_result(result: dict) -> StepResult:
-    """Convert a model-owned update without retaining its computation graph."""
-    loss = result.get("loss")
-    return StepResult(
-        loss=None if loss is None else ch.as_tensor(loss).detach(),
-        metrics={k: float(v) for k, v in result.items() if k != "loss"},
-        updates={"model": 1},
-    )

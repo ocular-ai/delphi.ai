@@ -15,7 +15,7 @@ class TruncatedProbitRegression(TruncatedBinaryRegression):
     """
 
     noise = sampling.GAUSSIAN_NOISE
-    loss = losses.TruncatedProbitNLL
+    loss_function = losses.TruncatedProbitNLL
 
     def __str__(self):
         """Return a human-readable name for this model."""

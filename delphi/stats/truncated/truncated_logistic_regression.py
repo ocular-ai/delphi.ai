@@ -15,7 +15,7 @@ class TruncatedLogisticRegression(TruncatedBinaryRegression):
     """
 
     noise = sampling.LOGISTIC_NOISE
-    loss = losses.TruncatedBCE
+    loss_function = losses.TruncatedBCE
 
     def __str__(self):
         """Return a human-readable name for this model."""
