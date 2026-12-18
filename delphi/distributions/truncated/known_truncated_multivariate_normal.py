@@ -115,6 +115,19 @@ class KnownTruncationMultivariateNormal(
             self.T.copy_(helpers.vech(mat_t))
         super().step_post_hook(optimizer, args, kwargs)
 
+    def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
+        """Keep the precision negative definite after a custom projection."""
+        super().project_parameters(project)
+        if self.hyperparameters.projection_set != "default":
+            matrix = helpers.unvech(self.T.detach(), self.dims)
+            self.T.copy_(
+                helpers.vech(
+                    self._project_to_neg_definite(
+                        matrix, eps=self.eigenvalue_lower_bound
+                    )
+                )
+            )
+
     def _write_theta(self, value: ch.Tensor) -> None:
         """Split the projected flat theta into T and v and copy to their Parameters."""
         size = helpers.vech_size(self.dims)

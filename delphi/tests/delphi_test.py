@@ -13,6 +13,7 @@ from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import regression
 import delphi.delphi
 from delphi.delphi import DelphiModel
+from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
@@ -45,6 +46,9 @@ class SiblingModel(DelphiModel[regression.TruncatedRegressionConfig]):
 def test_builtin_optimizers_build_from_their_sections() -> None:
     """Each built-in is constructed without needing a registered factory."""
     for name, (target, _) in delphi.delphi.OPTIMIZER_SECTIONS.items():
+        if name == constants.OptimizerType.NEWTON:
+            # Built from the model's curvature, which Model lacks; see below.
+            continue
         optimizer, _ = Model(
             {"optimizer": name, "lr": 0.05, "constant": True}
         ).make_optimizer_and_schedule()
@@ -103,9 +107,11 @@ def test_section_aliases_match_their_torch_signature() -> None:
         delphi.delphi.SCHEDULER_SECTIONS.values()
     ):
         accepted = set(inspect.signature(target).parameters)
+        # A field without an alias is read by the model, not passed on.
         emitted = {
-            field.serialization_alias or name
-            for name, field in section.model_fields.items()
+            field.serialization_alias
+            for field in section.model_fields.values()
+            if field.serialization_alias
         }
         assert emitted <= accepted, f"{sorted(emitted - accepted)} not on {target}"
 
@@ -223,3 +229,48 @@ def test_a_config_of_another_model_raises() -> None:
         errors.InvalidArgumentTypeError, match="TruncatedRegressionConfig"
     ):
         Model(linear.LassoConfig())
+
+
+def test_newton_refuses_a_model_without_a_hessian() -> None:
+    with pytest.raises(errors.InvalidArgumentValueError, match="hessian"):
+        Model({"optimizer": "newton", "constant": True}).make_optimizer_and_schedule()
+
+
+class CurvedModel(Model):
+    """Model whose Hessian is twice the identity, as Newton needs."""
+
+    def hessian(self, theta: torch.Tensor) -> torch.Tensor:
+        """Return twice the identity, sized to theta."""
+        return 2.0 * torch.eye(theta.numel())
+
+    def decrement_tolerance(self) -> float:
+        """Return a fixed tolerance."""
+        return 0.5
+
+
+def test_newton_reads_the_model_curvature() -> None:
+    optimizer, _ = CurvedModel(
+        {"optimizer": "newton", "constant": True}
+    ).make_optimizer_and_schedule()
+    assert isinstance(optimizer, newton.Newton)
+    assert optimizer.hessian(torch.zeros(3)).shape == (3, 3)
+
+
+def test_newton_training_defaults_fill_only_unset_fields() -> None:
+    given = {"optimizer": "newton", "iterations": 7, "newton_max_iter": 12}
+    hyperparameters = Model(given).hyperparameters
+    assert (hyperparameters.batch_size, hyperparameters.scheduler) == (-1, None)
+    assert hyperparameters.iterations == 7
+    assert "batch_size" not in hyperparameters.model_fields_set
+    assert Model({"optimizer": "newton"}).hyperparameters.iterations == 30
+
+
+def test_newton_training_defaults_leave_the_callers_config_alone() -> None:
+    given = regression.TruncatedRegressionConfig(optimizer="newton")
+    Model(given)
+    assert given.batch_size != -1
+
+
+def test_sgd_keeps_the_model_defaults() -> None:
+    default = regression.TruncatedRegressionConfig()
+    assert Model({}).hyperparameters.batch_size == default.batch_size

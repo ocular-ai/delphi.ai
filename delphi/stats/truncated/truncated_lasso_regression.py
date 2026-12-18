@@ -135,12 +135,15 @@ class TruncatedLassoRegression(
         Args:
             design: The design matrix in the descent's coordinates.
         """
-        hp = self.hyperparameters
-        steps = hp.iterations
+        steps = self.hyperparameters.iterations
         if steps is None:
             n = design.size(0)
-            batch = n if hp.batch_size == -1 else hp.batch_size
-            steps = cast(int, hp.epochs) * math.ceil(n / batch)
+            batch = (
+                n
+                if self.hyperparameters.batch_size == -1
+                else self.hyperparameters.batch_size
+            )
+            steps = cast(int, self.hyperparameters.epochs) * math.ceil(n / batch)
         energy = float(design.pow(2).sum(1).mean())
         return STEP_SCALE / (energy * math.sqrt(steps / design.size(1)))
 
@@ -169,8 +172,11 @@ class TruncatedLassoRegression(
         if not self._lr_given:
             self.hyperparameters.lr = self._default_step(X)
         if self.emp_weight is None:
-            hp = self.hyperparameters
-            radius = self.default_radius() if hp.radius is None else hp.radius
+            radius = (
+                self.default_radius()
+                if self.hyperparameters.radius is None
+                else self.hyperparameters.radius
+            )
             covariates = X[:, :-1] if self.fit_intercept else X
             start = lasso.Lasso(fit_intercept=self.fit_intercept).fit_constrained(
                 covariates, y[:, 0], radius * math.sqrt(X.size(0))

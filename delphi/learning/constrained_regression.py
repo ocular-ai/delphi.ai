@@ -36,14 +36,17 @@ from typing import ClassVar, NamedTuple, Optional, cast
 
 import torch as ch
 
+from delphi.algorithms.plan import TrainingPlan
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.learning import (
     constrained_regression as constrained_regression_configs,
 )
+import delphi.delphi
 from delphi.delphi import DelphiModel
 from delphi.learning import l1_regression
 import delphi.trainer
+import delphi.training
 
 logger = logging.getLogger(__name__)
 
@@ -145,9 +148,11 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         self._num_reference = m
         # The config's iterations cap each L1 solve's Newton steps.
         trainer = delphi.trainer.Trainer(
-            self,
-            self.hyperparameters.model_copy(
-                update={"iterations": self.hyperparameters.max_solves}
+            TrainingPlan(
+                self,
+                config=self.hyperparameters.model_copy(
+                    update={"iterations": self.hyperparameters.max_solves}
+                ),
             ),
         )
         self.procedure = trainer.train_model(None, None)
@@ -161,20 +166,21 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         self._high = self._solve(1.0 / self.hyperparameters.rho)
         self._met = False
 
-    def train_batch(self, batch: object) -> dict:
+    def train_batch(self, batch: object) -> delphi.training.StepResult:
         """Solve at the meeting point of the bracket's lines, and narrow it.
 
         Args:
             batch: Unused; the regression holds its own data.
 
         Returns:
-            The feasible fit's objective, as ``{"loss": ...}``.
+            The feasible fit's objective, in the step result.
         """
-        del batch
         low, high = self._low, self._high
         if high.shortfall >= low.shortfall:
             self._met = True
-            return self.evaluate()
+            return delphi.training.StepResult(
+                loss=ch.tensor(self._high.mass), updates={"solver": 1}
+            )
         multiplier = (high.mass - low.mass) / (low.shortfall - high.shortfall)
         meeting = low.mass + multiplier * low.shortfall
         fit = self._solve(multiplier)
@@ -185,10 +191,17 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             self._low = fit
         else:
             self._high = fit
-        return self.evaluate()
+        return delphi.training.StepResult(
+            loss=ch.tensor(self._high.mass), updates={"solver": 1}
+        )
 
-    def should_stop(self) -> tuple[bool, Optional[str]]:
+    def should_stop(
+        self,
+    ) -> tuple[bool, Optional[delphi.delphi.ModelStopReason]]:
         """Stop once a solve touches the meeting point of the lines."""
+        stop, reason = super().should_stop()
+        if stop:
+            return stop, reason
         return self._met, "multiplier" if self._met else None
 
     def evaluate(self) -> dict:

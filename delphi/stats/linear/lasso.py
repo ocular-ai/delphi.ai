@@ -20,10 +20,13 @@ from typing import Optional
 
 import torch as ch
 
+from delphi.algorithms.plan import TrainingPlan
 from delphi.configs import base
 from delphi.configs.stats import linear
+import delphi.delphi
 from delphi.delphi import DelphiModel
 import delphi.trainer
+import delphi.training
 
 # The constrained form's search starts this far below the smallest penalty
 # that zeroes every coefficient.
@@ -114,7 +117,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
     def _optimize(self, start: Optional[ch.Tensor], dtype: ch.dtype) -> "Lasso":
         """Run the steps on the data _set_data holds, from start."""
         self._start = None if start is None else start.to(self._X)
-        trainer = delphi.trainer.Trainer(self, self.hyperparameters)
+        trainer = delphi.trainer.Trainer(TrainingPlan(self))
         self.procedure = trainer.train_model(None, None)
         self.coef_ = self._c.to(dtype)
         self.intercept_ = None
@@ -228,16 +231,15 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         dual = float(self._y @ dual_point - dual_point.pow(2).sum() / 2) / n
         self.gap_ = max(self.objective_ - dual, 0.0)
 
-    def train_batch(self, batch: object) -> dict:
+    def train_batch(self, batch: object) -> delphi.training.StepResult:
         """Take one FISTA step, restarting its extrapolation when it goes uphill.
 
         Args:
             batch: Unused; the solver holds its own data.
 
         Returns:
-            The objective after the step, as ``{"loss": ...}``.
+            The objective after the step, in the step result.
         """
-        del batch
         previous = self._c
         self._c = self._shrink(self._z)
         if float((self._z - self._c) @ (self._c - previous)) > 0.0:
@@ -249,10 +251,17 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             self._z = self._c + push * (self._c - previous)
             self._fista_t = t_next
         self._measure()
-        return {"loss": ch.tensor(self.objective_)}
+        return delphi.training.StepResult(
+            loss=ch.tensor(self.objective_), updates={"solver": 1}
+        )
 
-    def should_stop(self) -> tuple[bool, Optional[str]]:
+    def should_stop(
+        self,
+    ) -> tuple[bool, Optional[delphi.delphi.ModelStopReason]]:
         """Stop once the gap is below tolerance times the objective at zero."""
+        stop, reason = super().should_stop()
+        if stop:
+            return stop, reason
         scale = float(self._y.pow(2).sum()) / (2 * self._X.size(0))
         done = self.gap_ <= self.hyperparameters.tolerance * max(scale, 1e-12)
         return done, "duality_gap" if done else None

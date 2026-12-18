@@ -6,6 +6,7 @@ standard errors or p-values, since neither analysis the library follows gives
 an asymptotic distribution for the estimate.
 """
 
+from delphi.algorithms import summary as algorithm_summary
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
@@ -34,7 +35,7 @@ def render(model) -> str:
         str(model),
         [
             ("Model and data", _data(model)),
-            ("Optimization", optimization(model.procedure)),
+            ("Optimization", algorithm_summary.optimization(model.procedure)),
             ("Estimates", _estimates(model)),
             (
                 "Truncation and curvature at the averaged estimate",
@@ -63,6 +64,7 @@ def frame(title: str, sections: list[tuple[str, list[tuple[str, str]]]]) -> str:
 
 
 def _data(model) -> list[tuple[str, str]]:
+    radius = model.procedure.final.metrics["radius"]
     alpha = (
         "not given; radius from min_radius"
         if model.alpha is None
@@ -72,45 +74,8 @@ def _data(model) -> list[tuple[str, str]]:
         ("dimensions", str(model.dims)),
         ("observed samples", str(model.n_samples_)),
         ("survival mass (alpha)", alpha),
-        ("final radius", f"{model.procedure.final.metrics['radius']:.4f}"),
+        ("final radius", "none" if radius is None else f"{radius:.4f}"),
     ]
-
-
-def optimization(procedure) -> list[tuple[str, str]]:
-    """Return the rows describing how a procedure's descent went.
-
-    Args:
-        procedure: A ``ProcedureResult`` whose phases report ``projections``
-            and ``projection_distance`` in their metrics.
-    """
-    final = procedure.final
-    config = final.config
-    rows = [
-        ("optimizer", f"{config.optimizer}, lr {config.lr:g}"),
-        ("scheduler", config.scheduler or "constant"),
-        ("steps", f"{procedure.iterations} over {len(procedure.phases)} phase(s)"),
-        ("stop reason", f"{procedure.stop_reason}; last phase {final.stop_reason}"),
-        ("wall time", f"{procedure.seconds:.2f}s"),
-        ("final train loss", scalar(final.train_losses[-1])),
-        ("final validation loss", scalar(final.final_loss)),
-    ]
-    warm = procedure.warm_start
-    if warm is not None:
-        rows.insert(
-            3, ("warm start", f"{warm.iterations} steps, stopped on {warm.stop_reason}")
-        )
-    if len(final.grad_norms):
-        rows.append(("final gradient norm", f"{float(final.grad_norms[-1]):.4e}"))
-    if config.project:
-        count = sum(procedure.series("projections"))
-        mean = sum(procedure.series("projection_distance")) / max(count, 1)
-        share = 100.0 * count / max(procedure.iterations, 1)
-        rows.append(
-            ("projections", f"{count} ({share:.1f}% of steps), mean move {mean:.4f}")
-        )
-    else:
-        rows.append(("projections", "disabled"))
-    return rows
 
 
 def _estimates(model) -> list[tuple[str, str]]:
@@ -140,11 +105,6 @@ def _curvature(model, mass: float) -> list[tuple[str, str]]:
         ("condition number (L / mu)", f"{smoothness / mu:.3e}" if mu > 0 else "inf"),
     ]
     return rows
-
-
-def scalar(value) -> str:
-    """Format a scalar tensor or float, or n/a for None."""
-    return "n/a" if value is None else f"{float(value):.6f}"
 
 
 def tensor(value) -> str:

@@ -1,11 +1,14 @@
 # Author: pstefanou12@
 """Tests for the step rule shared by the truncated exponential families."""
 
+import pytest
 import torch as ch
 import torch.distributions
 import torch.nn
 
-from delphi.distributions.truncated import truncated_exponential
+from delphi.distributions.truncated import (
+    truncated_exponential,
+)
 
 
 def test_the_domain_set_takes_its_bisections_from_the_config():
@@ -21,12 +24,10 @@ def test_the_domain_set_takes_its_bisections_from_the_config():
     assert model.theta.item() == -0.625
 
 
-def test_the_sublevel_set_takes_its_bisections_from_the_config():
-    model = truncated_exponential.TruncatedExponential(
-        lambda z: z[:, 0] > 0.0,
-        hyperparameters={"projection_bisections": 7, "iterations": 1},
-        generator=ch.Generator().manual_seed(0),
-    )
-    model.fit(torch.distributions.Exponential(1.0).sample([200, 1]))
-    assert model.projection_set is not None
-    assert model.projection_set.bisection_steps == 7
+def test_noise_floor_uses_the_current_dimension_and_draw_count():
+    model = truncated_exponential.TruncatedExponential(lambda z: z[:, 0] > 0)
+    model.theta = torch.nn.Parameter(ch.tensor([-1.0, -2.0]))
+    model._draws = 100
+    assert model._noise_floor == pytest.approx(0.04)
+    model._draws = 200
+    assert model._noise_floor == pytest.approx(0.02)

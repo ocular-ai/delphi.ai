@@ -25,6 +25,7 @@ from delphi.configs.distributions.truncated import exponential_family
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import lqr
 from delphi.configs.stats.truncated import regression as regression_configs
+from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
 
 # Taken from the getattr fallbacks delphi.delphi used, not from the
@@ -205,6 +206,7 @@ _SECTIONS: dict[str, tuple[type, type[pydantic.BaseModel]]] = {
     "sgd_": (torch.optim.SGD, optimizers.SGDConfig),
     "adam_": (torch.optim.Adam, optimizers.AdamConfig),
     "lbfgs_": (torch.optim.LBFGS, optimizers.LBFGSConfig),
+    "newton_": (newton.Newton, optimizers.NewtonConfig),
     "step_lr_": (torch.optim.lr_scheduler.StepLR, schedulers.StepLRConfig),
     "multi_step_": (torch.optim.lr_scheduler.MultiStepLR, schedulers.MultiStepLRConfig),
     "exponential_": (
@@ -246,19 +248,32 @@ def test_every_emitted_name_is_a_real_torch_parameter() -> None:
     for prefix, (target, section) in _SECTIONS.items():
         accepted = set(inspect.signature(target).parameters)
         emitted = {
-            field.serialization_alias or name
-            for name, field in section.model_fields.items()
+            field.serialization_alias
+            for field in section.model_fields.values()
+            if field.serialization_alias
         }
         unknown = emitted - accepted
         assert not unknown, f"{prefix}: {sorted(unknown)} not parameters of {target}"
 
 
+# Newton's fields that the model reads rather than passes to the optimizer.
+_MODEL_READ_FIELDS = {
+    "newton_tolerance",
+    "newton_max_iter",
+    "newton_tolerance_scale",
+    "newton_initial_draws",
+    "newton_max_draws",
+}
+
+
 def test_every_section_field_is_prefixed_and_aliased() -> None:
-    """One naming rule, no exceptions within a section."""
+    """One naming rule; only fields the model reads go unaliased."""
     for prefix, (_, section) in _SECTIONS.items():
         for name, field in section.model_fields.items():
             assert name.startswith(prefix), f"{name} lacks the {prefix} prefix"
-            assert field.serialization_alias, f"{name} declares no serialization_alias"
+            assert field.serialization_alias or name in _MODEL_READ_FIELDS, (
+                f"{name} declares no serialization_alias"
+            )
 
 
 def test_only_optimizer_config_fields_are_unprefixed() -> None:
@@ -352,3 +367,19 @@ def test_resolve_rejects_other_types(hyperparameters) -> None:
         errors.InvalidArgumentTypeError, match="TruncatedRegressionConfig"
     ):
         base.resolve(regression_configs.TruncatedRegressionConfig, hyperparameters)
+
+
+def test_newton_declares_its_training_defaults() -> None:
+    """Full batch, no schedule, its budget; an epoch budget stands alone."""
+    config = exponential_family.WarmStartedExponentialFamilyDistributionConfig
+    newton_config = config(optimizer="newton", newton_max_iter=12)
+    resolved = newton_config.training_config()
+    assert resolved.batch_size == -1
+    assert resolved.scheduler is None
+    assert resolved.iterations == resolved.warm_start_iterations == 12
+    by_epochs = config(
+        optimizer="newton", epochs=3, newton_initial_draws=50
+    ).training_config()
+    assert by_epochs.epochs == 3 and by_epochs.iterations is None
+    assert by_epochs.num_samples == 50
+    assert config().training_config() == config()

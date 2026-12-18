@@ -6,8 +6,10 @@ concerns, and is what every config the delphi model and trainer consume
 derives from.
 """
 
+from __future__ import annotations
+
 from collections.abc import Mapping
-from typing import Any, Literal, Optional, TypeVar, Union
+from typing import Any, ClassVar, Literal, Optional, TypeVar, Union
 import warnings
 
 import pydantic
@@ -15,6 +17,7 @@ import pydantic
 from delphi.base import errors
 from delphi.configs.dataset import DatasetConfig
 from delphi.configs.optimizers import OptimizerConfig
+from delphi.utils import constants
 
 
 class WarmStartConfig(pydantic.BaseModel):
@@ -130,7 +133,7 @@ class TrainerConfig(WarmStartConfig):
     checkpoint_every: int = pydantic.Field(default=0, ge=0)
     max_phases: Optional[int] = pydantic.Field(default=None, ge=1)
 
-    def warm_start_overlay(self) -> "TrainerConfig":
+    def warm_start_overlay(self) -> TrainerConfig:
         """Return this config with the warm-start section applied.
 
         Returns:
@@ -155,6 +158,62 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
     to TrainerConfig alone, those fields were untypeable from the base class
     and every read had to go through ``getattr(..., default)``.
     """
+
+    algorithm: constants.AlgorithmType = constants.AlgorithmType.GRADIENT
+
+    @pydantic.model_validator(mode="after")
+    def validate_training(self) -> DelphiConfig:
+        """Reject incompatible choices before constructing a model or optimizer."""
+        if self.algorithm not in self.supported_algorithms:
+            raise ValueError(
+                f"{self.algorithm} is unsupported for {type(self).__name__}."
+            )
+        if self.optimizer.lower() in (
+            constants.OptimizerType.NEWTON,
+            constants.OptimizerType.LBFGS,
+        ) and (self.use_amp or self.accumulate_grad_batches != 1):
+            raise ValueError(
+                "Newton and LBFGS need closures. Disable AMP and set accumulate_grad_batches=1."
+            )
+        return self
+
+    supported_algorithms: ClassVar[tuple[constants.AlgorithmType, ...]] = (
+        constants.AlgorithmType.GRADIENT,
+    )
+
+    def training_config(self: ConfigT) -> ConfigT:
+        """Fill only omitted training fields, preserving explicit choices and their provenance.
+
+        Returns:
+            The resolved configuration for this procedure. A Newton solve uses
+            full batches and a unit step unless explicitly configured otherwise.
+        """
+        defaults: dict[str, Any] = {}
+        if "iterations" in self.model_fields_set and self.iterations is not None:
+            defaults["epochs"] = None
+        if "epochs" in self.model_fields_set and self.epochs is not None:
+            defaults["iterations"] = None
+        if self.optimizer.lower() == constants.OptimizerType.NEWTON:
+            defaults.update(self._newton_defaults())
+        resolved = self.model_copy()
+        for name in (
+            defaults.keys() & type(self).model_fields.keys()
+        ) - self.model_fields_set:
+            object.__setattr__(resolved, name, defaults[name])
+        return resolved
+
+    def _newton_defaults(self) -> dict[str, Any]:
+        """Supply full batches, constant steps and optional sampling defaults."""
+        defaults: dict[str, Any] = {"batch_size": -1, "scheduler": None}
+        if "epochs" not in self.model_fields_set:
+            defaults["iterations"] = self.newton_max_iter
+            if "iterations" not in self.model_fields_set:
+                defaults["epochs"] = None
+        if self.warm_start_iterations is not None:
+            defaults["warm_start_iterations"] = self.newton_max_iter
+        if self.newton_initial_draws is not None:
+            defaults["num_samples"] = self.newton_initial_draws
+        return defaults
 
     @pydantic.model_validator(mode="before")
     @classmethod

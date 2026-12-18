@@ -1,11 +1,12 @@
 # Author: pstefanou12@
 """Configuration models for truncated distribution algorithms."""
 
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 import pydantic
 
 from delphi.configs.models.psgd import PSGDModelConfig
+from delphi.utils import constants
 
 
 class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
@@ -16,8 +17,8 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         min_radius: Initial NLL budget above the empirical initialization
             for the sublevel-set projection (phase 1).
         max_radius: Maximum NLL budget; the procedure stops when reached.
-        rate: Multiplicative budget expansion factor per phase, applied
-            only when alpha is unknown.
+        rate: Multiplicative expansion factor for geometric phases.
+            The automatic schedule expands only when alpha is unknown.
         batch_size: Mini-batch size for training.
         num_samples: Monte Carlo samples drawn per NLL evaluation.
         project: Enable per-step sublevel-set projection.
@@ -53,11 +54,18 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
 
     The training defaults are the values the test suite settled on across
     families: 2500 iterations at a learning rate of 1e-2 under the Fisher
-    schedule, with 1000 rejection samples per gradient step.
+    schedule, with 1000 rejection samples per gradient step. Another
+    optimizer replaces the unset ones with its own (see
+    ``delphi.configs.optimizers``).
     """
 
     model_config = pydantic.ConfigDict(extra="ignore")
 
+    supported_algorithms: ClassVar[tuple[constants.AlgorithmType, ...]] = (
+        constants.AlgorithmType.PROJECTED,
+        constants.AlgorithmType.SUBLEVEL,
+    )
+    algorithm: constants.AlgorithmType = constants.AlgorithmType.SUBLEVEL
     batch_size: int = 10
     tol: float = pydantic.Field(default=1e-1, ge=0.0)
     record_params_every: int = pydantic.Field(default=1, ge=1)
@@ -71,12 +79,8 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
     max_radius: float = pydantic.Field(default=10.0, ge=0.0)
     rate: float = pydantic.Field(default=1.1, gt=1.0)
     num_samples: int = pydantic.Field(default=1000, ge=1)
-    project: bool = True
     boundary_bisections: int = pydantic.Field(default=30, ge=1)
     projection_bisections: int = pydantic.Field(default=50, ge=1)
-    phase_loss_tol: Optional[float] = pydantic.Field(default=1e-3, ge=0.0)
-    phase_relative_loss_tol: Optional[float] = pydantic.Field(default=None, ge=0.0)
-    phase_loss_increase_tol: Optional[float] = pydantic.Field(default=None, ge=0.0)
     precondition: bool = False
     truncation_set_degree: Optional[int] = pydantic.Field(default=None, ge=1)
     truncation_set_learner: Literal["pu", "constrained"] = "pu"
@@ -88,9 +92,21 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
     )
     truncation_set_num_samples: Optional[int] = pydantic.Field(default=None, ge=1)
 
+    @pydantic.field_validator("projection_set", mode="before")
+    @classmethod
+    def sublevel_projection(cls, value):
+        """The built-in projection for these families is the NLL sublevel set."""
+        return "default" if isinstance(value, str) and value == "sublevel" else value
+
     @pydantic.model_validator(mode="after")
     def check_radius(self) -> "TruncatedExponentialFamilyDistributionConfig":
         """Validate that min_radius does not exceed max_radius."""
+        if self.algorithm == constants.AlgorithmType.PROJECTED:
+            if self.projection_schedule not in ("fixed", "auto"):
+                raise ValueError(
+                    "Use progressive_sublevel for an expanding distribution fit."
+                )
+            object.__setattr__(self, "projection_schedule", "fixed")
         if self.min_radius > self.max_radius:
             raise ValueError(
                 f"min_radius ({self.min_radius}) must be <= "

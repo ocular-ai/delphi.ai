@@ -35,7 +35,11 @@ orthogonal polynomials and fitted coordinate changes, each usable on its own.
   - [Sparse regression](#sparse-regression)
   - [Classification](#classification)
 - [Architecture](#architecture)
+  - [Training contract](#training-contract)
+  - [Configuration and records](#configuration-and-records)
   - [The trainer](#the-trainer)
+  - [Stopping rules](#stopping-rules)
+  - [Algorithms and projection](#algorithms-and-projection)
   - [Models](#models)
   - [Polynomials](#polynomials)
   - [Adding a distribution](#adding-a-distribution)
@@ -652,60 +656,166 @@ decisions rely on.
 
 ## Architecture
 
-delphi separates *how a model is fit*, which the trainer owns, from *what is
-fit*, which each model describes.
+### Training contract
+
+One configuration describes a **fit**. The model defines the problem, the
+algorithm defines how to learn, the optimizer applies a numerical update,
+and the trainer executes the procedure and records what happened.
+
+| Component | Inputs | Responsibility and output |
+| --- | --- | --- |
+| `DelphiModel` | Data and estimator settings | Parameters, objective, domain, optional curvature and problem-specific measurements |
+| `TrainingPlan` | Model and validated settings | Select the algorithm class and prepare the main and optional warm-start configurations |
+| `Trainer` | A plan, loaders and optional experiment store or checkpoint | Execute stages, epochs and batches, enforce hard limits, validate and return a `ProcedureResult` |
+| `Algorithm` | One `Stage` and the model | Run a logical step, report a `StepResult` and decide whether observed progress warrants stopping |
+| Optimizer | Parameters, optimizer options and gradients or a closure | Apply an update and expose numerical measurements |
+
+```text
+fit
+  TrainingPlan(model)
+  Trainer(plan).train_model(train_loader, val_loader)
+    optional warm start, then one or more main phases
+      fresh Algorithm(stage, model) for each stage
+        each training batch -> step(batch) -> StepResult -> after_step
+        each epoch -> validation -> after_epoch
+      RunResult -> post_phase_hook for main phases
+    ProcedureResult
+```
+
+### Configuration and records
+
+Pass one dictionary or a typed config as `hyperparameters=` to the
+estimator. It covers data, model, algorithm, optimizer and execution.
+Explicit settings take priority over defaults. For example, selecting
+Newton supplies full batches, a constant schedule and a step budget for
+omitted fields. Unknown keys produce a warning and are ignored.
+
+- `model.hyperparameters` holds the resolved estimator config. The model
+  never swaps it out to run a warm start or refinement.
+- `TrainingPlan.main` is a shallow copy. A warm-start budget enables a
+  separate stage with the bound `warm_start_criterion` and overrides such
+  as `warm_start_grad_tol`. Objects such as custom projectors are shared.
+- `Trainer(plan)` accepts no free-form hyperparameter dictionary. It reads
+  a frozen `RunSettings` for budgets, device, progress, validation frequency,
+  parameter recording, averaging and checkpoints. The algorithm reads the
+  active `stage.config` and passes stage settings to the optimizer builder.
+- Each `RunResult` stores the algorithm class name, config and histories in memory.
+  `ProcedureResult.warm_start` is separate from `phases`. An optional
+  experiment store receives main configuration metadata and epoch logs.
+  A checkpoint saves the state needed to resume a run.
+
+For a fitted estimator, inspect the full resolved settings and the actual
+work performed with the following code.
+
+```python
+procedure = model.procedure
+run = procedure.final
+print(run.config.model_dump())
+print(run.algorithm, run.iterations, run.updates)
+print(run.stop_reason, run.model_stop_reason)
+print(procedure.stop_reason, procedure.converged)
+```
 
 ### The trainer
 
-`delphi/trainer.py` fits any model built on the `DelphiModel` base class
-(`delphi/delphi.py`). Its one entry point, `Trainer.train_model`, runs a
-**procedure**:
+Only the trainer loops over epochs and batches. It invokes
+`algorithm.step(batch)` once per training batch, or once per epoch with
+`None` for a self-contained solver. One iteration is one call. A
+`StepResult` contains an optional detached scalar loss, scalar metrics,
+nonnegative update counts by name and an optional stop reason.
 
-1. **An optional warm start.** If the config sets a budget,
-   `warm_start_iterations` or `warm_start_epochs`, the trainer first trains
-   the model's `warm_start_criterion`. `warm_start_`-prefixed settings
-   override the main run's stop criteria for this stage only. Its result is
-   handed to the model's `post_warm_start_hook`.
-2. **Phases.** Each phase trains the model's own `criterion` from the current
-   parameters, with a fresh optimizer and scheduler. After each one, the
-   model's `post_phase_hook` either stops the procedure, giving a reason, or
-   changes the problem for the next phase, such as widening a projection
-   budget. `max_phases` caps the number. A model that never changes its
-   problem keeps the default hook and trains once.
-Each run, warm start or phase, is one **stage**: a config, a criterion and
-that criterion's Hessian, which the Fisher learning-rate schedule sizes its
-steps from. `train_model` returns a `ProcedureResult` with the warm start,
-the phases in order and why the procedure stopped. Each run is a `RunResult`
-holding the config it ran under, its loss, gradient and iterate histories,
-its stop reason and wall time, and any `metrics` the model reports through
-`run_metrics`. The best, final, moving-average and averaged estimates are
-computed from the iterates.
+For example, four batches with `accumulate_grad_batches=2` give four
+iterations and two optimizer updates. Only completed optimizer updates
+advance per-update schedules, projection and parameter recording. A
+partial accumulation at stage end produces no update. A loss-free step
+does not add a zero to the loss history.
 
-Within a run the trainer steps the optimizer and records every iterate. It
-stops on the first of the iteration or epoch budget, the gradient or loss
-tolerances, patience, or the model's own `should_stop`.
+### Stopping rules
+
+| Boundary | Owner | Rule |
+| --- | --- | --- |
+| Batch | Trainer | Stop at `iterations` before checking other step criteria. An epoch budget is the alternative. |
+| Update | Algorithm | Honor an explicit step reason. With early stopping enabled, compare the mean of the last `grad_tol_window` gradient norms with `grad_tol`. Then check the model's completion signal. |
+| Newton update | GradientDescent | Compare the squared decrement with `newton_tolerance` or the model's threshold captured before the update. A repaired curvature solve cannot certify convergence. This test is independent of `early_stopping`. |
+| Epoch | Algorithm | With `early_stopping=True`, compare consecutive training loss means with `loss_tol` and count validation epochs without a new best against `patience`. |
+| Epoch | Trainer | Keep the first recorded stop reason, otherwise stop at `epochs` when configured. Validation passes consume no training budget. |
+| Phase | Trainer and algorithm | The trainer enforces `max_phases` first. Otherwise the algorithm decides whether to finish or change the problem and run another phase. |
+
+Set one positive budget per stage. Explicitly choosing one replaces the
+other's default. Setting both to positive values is an error. A validation
+pass records one mean over its batches. Only end-of-epoch validation
+advances patience and the plateau scheduler.
+
+`run.stop_reason` explains why a stage ended. `run.model_stop_reason`
+holds a detailed decision such as the measured Newton decrement and
+threshold. `procedure.stop_reason` explains why no further phase ran.
+Budget exhaustion alone never certifies convergence. For example, two
+phases may each reach their iteration limit and still satisfy a tolerance
+on the change between their best validation losses. Check
+`procedure.converged` or `model.converged_` for the overall result.
+
+### Algorithms and projection
+
+```text
+Algorithm                 self-contained solver via model.train_batch
+  GradientDescent         model.loss, backward, clipping, optimizer and schedule
+    PSGD                  optional projection after each optimizer update
+      ProgressiveSublevel compare best validation losses across phases
+```
+
+`algorithm` selects the procedure supported by the estimator. `optimizer`
+selects the numerical rule within a gradient procedure. Newton and LBFGS
+require closures, so the config rejects AMP and accumulation for either.
+The standalone `Newton` optimizer exposes `diagnostics` after a committed
+step. Tolerance belongs to the learning procedure.
+
+For a truncated exponential family, choose `algorithm="psgd"` for a fixed
+set. The default `"progressive_sublevel"` permits expansion. For example,
+the following fit can take up to four phases of 500 batches each.
+
+```python
+hyperparameters = {
+    "algorithm": "progressive_sublevel",
+    "optimizer": "sgd",
+    "iterations": 500,
+    "max_phases": 4,
+    "project": True,
+    "projection_schedule": "additive",
+    "min_radius": 1.0,
+    "max_radius": 8.0,
+    "phase_loss_tol": 1e-3,
+}
+```
+
+- `project=False` disables optional projection. The model still enforces
+  its mathematical domain.
+- `projection_set="default"` selects the model's set. For truncated
+  exponential families, `"sublevel"` is an alias. Supply a `ProjectionSet`
+  instance or a function such as `lambda w: w.clamp(-5, 5)` for a fixed
+  alternative. The function receives joint natural parameters for a
+  distribution or a weight matrix for regression. Return a finite tensor
+  with identical shape, dtype and device.
+- For the built-in set, `"auto"` keeps a known radius fixed and expands
+  an unknown radius while the bound is active. Explicit schedules are
+  `"fixed"`, `"additive"` (+1) and `"geometric"` (multiply by `rate`).
+  Progressive phases may stop on an absolute or relative loss tolerance,
+  a loss increase or the maximum radius.
 
 ### Models
 
-A model subclasses `DelphiModel` and supplies:
+A gradient model supplies its typed `defaults`, parameters, and a scalar
+`loss` or the default implementation's `criterion`. Use `prepare_batch`
+for work that runs once per batch even if a closure is evaluated several
+times. Supply `hessian` for Newton or the Fisher schedule. A projected
+model supplies `default_projection_set` and `project_parameters`.
 
-| piece | role |
-|---|---|
-| `defaults` | its pydantic config class |
-| `criterion`, `criterion_params` | the loss the phases train |
-| `hessian()` | the criterion's curvature, needed by the Fisher schedule |
-| `warm_start_criterion`, `warm_start_hessian` | the warm start's loss, its parameters bound, and its curvature |
-| `pre_phase_hook`, `post_phase_hook` | prepare each phase; decide after it whether another runs |
-| `post_warm_start_hook`, `post_training_hook` | adopt the warm start's result; finish after the whole procedure |
-| `step_post_hook`, `run_metrics` | act after each step (e.g. project); report facts about a run |
-
-`hyperparameters` may be a dict of overrides or an instance of the model's
-config class; the model keeps its own copy, so the instance can be reused:
-
-```python
-config = regression.TruncatedRegressionConfig(iterations=5000)
-model = truncated_linear_regression.TruncatedLinearRegression(phi, alpha, hyperparameters=config)
-```
+A self-contained solver sets `owns_updates=True` and implements
+`train_batch` returning a `StepResult`. A custom procedure can instead
+subclass `Algorithm` and pass its class to
+`TrainingPlan(model, algorithm=MyProcedure)`. Both paths use the same
+trainer and result types. The trainer calls `post_warm_start_hook` after
+a warm start, `pre_phase_hook` before each main phase and
+`post_training_hook` once after the procedure.
 
 The truncated distributions add two layers on top of this:
 
@@ -721,15 +831,10 @@ The truncated distributions add two layers on top of this:
   `avg_loc_`, ...). `avg_`, `ema_`, `final_` and `best_` return the fitted
   torch distribution itself.
 
-The truncated linear models follow the same pattern. `delphi/models/` holds
-the bases under them. `delphi/models/statistical.py`'s `StatisticalModel`:
-once the trainer has fit a model, `refine()` takes `newton_steps` Newton
-steps with its `hessian()`. `delphi/models/psgd.py`'s `PSGDModel` runs
-projected SGD for both the truncated linear models and the exponential
-families: it takes the model's `default_projection_set()` on the first
-phase, projects in `step_post_hook`, counts the projections, and widens the
-radius phase by phase unless the model sets `fixed_radius`, as the truncated
-models do when alpha is known.
+The truncated linear models also supply a `default_projection_set()` and
+a `project_parameters()` method. The algorithm handles when to project and
+how to adjust the radius. `StatisticalModel.refine()` can take optional
+Newton steps after fitting a model that supplies its Hessian.
 `delphi/stats/linear_model.py`'s `LinearModel` owns the prediction
 `h_W(x) = x W`, the design matrix and the `avg_`, `ema_`, `final_` and
 `best_` estimates of `coef_` and `intercept_`.

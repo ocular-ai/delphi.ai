@@ -43,7 +43,7 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
     """
 
     defaults = classification.TruncatedMultinomialLogisticRegressionConfig
-    loss = losses.TruncatedCE
+    loss_function = losses.TruncatedCE
     sampler: sampling.GumbelSampler
     default_sampler = sampling.StratifiedGumbelSampler
 

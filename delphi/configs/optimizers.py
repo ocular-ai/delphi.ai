@@ -1,20 +1,5 @@
 # Author: pstefanou12@
-"""Optimizer configuration.
-
-One section per optimizer, combined with the scheduler sections into
-``OptimizerConfig``, because the optimizer is selected at runtime from
-``optimizer`` and callers pass a single flat dict.
-
-Every field a section owns is named ``<section>_<torch name>`` and declares
-``serialization_alias`` carrying torch's own parameter name, so
-``delphi.delphi`` derives each optimizer's keyword arguments from the section.
-The fields declared on ``OptimizerConfig`` itself stay unprefixed: they mean
-the same thing to every optimizer and apply to whichever one ``optimizer``
-selects, so prefixing them would mean duplicating each per optimizer.
-
-Defaults are transcribed from the ``getattr`` call sites that previously lived
-in ``delphi.delphi``, which were the operative values.
-"""
+"""Options passed to torch optimizers and the shared training config."""
 
 from typing import Annotated, Literal, Optional
 
@@ -99,10 +84,53 @@ class LBFGSConfig(pydantic.BaseModel):
     )
 
 
+class NewtonConfig(pydantic.BaseModel):
+    """Configuration specific to delphi.optim.newton.Newton.
+
+    The aliased fields are Newton's own arguments; the rest are read by the
+    model that supplies Newton its curvature and tolerance.
+
+    Attributes:
+        newton_max_iter: The run's iteration budget when ``iterations`` is
+            unset; Newton converges in tens of steps rather than thousands.
+        newton_tolerance: The squared Newton decrement at or below which
+            the run has converged; None takes the model's
+            ``decrement_tolerance()``.
+        newton_tolerance_scale: The model's default tolerance as a multiple
+            of its statistical scale, ``k / n`` for k parameters and n
+            samples.
+        newton_initial_draws: Monte Carlo draws behind the first step's
+            moments, for a model that samples them; None keeps the model's
+            own ``num_samples``.
+        newton_max_draws: Limit on gradient draw growth per training row,
+            rounded up. Sampled Hessians use at least twice as many draws
+            as there are parameters, independently of this limit.
+        newton_damping_threshold: The Newton decrement above which steps are
+            damped by ``1 / (1 + decrement)``.
+        newton_ridge: Relative diagonal shift. Zero disables regularization
+            and the fallback for indefinite curvature.
+    """
+
+    newton_max_iter: int = pydantic.Field(default=30, ge=1)
+    newton_tolerance: Optional[float] = pydantic.Field(
+        default=None, ge=0.0, allow_inf_nan=False
+    )
+    newton_tolerance_scale: float = pydantic.Field(default=0.05, gt=0.0)
+    newton_initial_draws: Optional[int] = pydantic.Field(default=None, ge=1)
+    newton_max_draws: float = pydantic.Field(default=16.0, gt=0.0)
+    newton_damping_threshold: float = pydantic.Field(
+        default=0.25, ge=0.0, serialization_alias="damping_threshold"
+    )
+    newton_ridge: float = pydantic.Field(
+        default=1e-8, ge=0.0, serialization_alias="ridge"
+    )
+
+
 class OptimizerConfig(  # pylint: disable=too-many-ancestors
     SGDConfig,
     AdamConfig,
     LBFGSConfig,
+    NewtonConfig,
     schedulers.StepLRConfig,
     schedulers.MultiStepLRConfig,
     schedulers.ExponentialLRConfig,
@@ -121,7 +149,7 @@ class OptimizerConfig(  # pylint: disable=too-many-ancestors
     ``optimizer`` selects.
 
     Attributes:
-        optimizer: Optimizer type ('sgd', 'adam', 'adamw', 'lbfgs').
+        optimizer: Optimizer type ('sgd', 'adam', 'adamw', 'lbfgs', 'newton').
         lr: Learning rate.
         weight_decay: L2 regularization weight.
         maximize: Maximize the objective instead of minimizing.

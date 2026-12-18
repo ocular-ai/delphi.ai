@@ -11,6 +11,8 @@ from typing import Generic, Optional, TypeVar
 import torch as ch
 import torch.utils.data
 
+from delphi.algorithms.plan import TrainingPlan
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import statistical
 from delphi.delphi import DelphiModel
@@ -56,6 +58,15 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
             NotImplementedError: Unless a subclass supplies it.
         """
         raise NotImplementedError(f"{type(self).__name__} has no hessian().")
+
+    def _model_method(self, name: str) -> Callable:
+        """Refuse a model that inherits ``hessian`` without supplying one."""
+        if name == "hessian" and type(self).hessian is StatisticalModel.hessian:
+            raise errors.InvalidArgumentValueError(
+                f"{type(self).__name__} has no hessian(), which the "
+                f"{self._get_optimizer_type()} optimizer needs."
+            )
+        return super()._model_method(name)
 
     @property
     def final_run(self) -> delphi.trainer.RunResult:
@@ -118,11 +129,10 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         hook = param.register_hook(self._newton_direction(param))
         try:
             self.refinement = delphi.trainer.Trainer(
-                self, main.refinement_overlay()
+                TrainingPlan(self, config=main.refinement_overlay())
             ).train_model(full_batch, None)
         finally:
             hook.remove()
-            self.hyperparameters = main
         return self.refinement
 
     def _newton_direction(self, param: ch.Tensor) -> Callable[[ch.Tensor], ch.Tensor]:

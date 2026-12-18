@@ -10,12 +10,21 @@ class BaseError(Exception):
     """
 
 
-class SamplingBudgetExceeded(BaseError, ValueError):
-    """Raised when rejection sampling accepts too rarely to finish."""
-
-
 class InvalidArgumentTypeError(BaseError, TypeError):
-    """Raised when an argument is of a type delphi cannot use.
+    """Raised when an argument is of a type delphi cannot use."""
 
-    For a right-typed argument with a bad value, raise ValueError.
+
+class InvalidArgumentValueError(BaseError, ValueError):
+    """Raised when an argument has the right type but an unusable value."""
+
+
+class EstimationError(BaseError, ValueError):
+    """Raised when the data or problem admits no estimate.
+
+    For example, a singular Gram matrix, an infeasible program, or a
+    Hessian with non-positive curvature.
     """
+
+
+class SamplingBudgetExceeded(EstimationError):
+    """Raised when rejection sampling accepts too rarely to finish."""
