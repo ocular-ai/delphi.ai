@@ -20,7 +20,7 @@ import torch.distributions.constraints
 import torch.distributions.transforms
 import torch.utils.data
 
-from delphi.algorithms.plan import TrainingPlan
+from delphi import callbacks as callbacks_module
 from delphi.base import errors, papers
 from delphi.configs import base as base_configs
 from delphi.configs import optimizers
@@ -291,7 +291,12 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         loader = _required(self.train_loader_, "train_loader_")
         return cast(datasets.TruncatedExponentialDistributionDataset, loader.dataset)
 
-    def fit(self, S: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        S: ch.Tensor,  # pylint: disable=invalid-name
+        *,
+        callbacks: Optional[callbacks_module.Callbacks] = None,
+    ):
         """Fit the model to the observed (truncated) samples S.
 
         Without a truncation set, learns one first and fits only the samples
@@ -299,6 +304,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         Args:
             S: Observed samples of shape (num_samples, dims).
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Raises:
             TypeError: If S is not a tensor.
@@ -343,9 +349,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # The steps skip torch's checks, so the sample is checked here once.
         with ch.no_grad():
             self.dist(self.emp_theta.detach(), self.dims).log_prob(S)
-        self.trainer = delphi.trainer.Trainer(TrainingPlan(self))
-        self.procedure = self.trainer.train_model(self.train_loader_, self.val_loader_)
-        self._adopt_results(self.procedure)
+        self._run_trainer(self.train_loader_, self.val_loader_, callbacks=callbacks)
         return self
 
     @staticmethod
@@ -496,9 +500,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     project_initial = False
 
-    def _adopt_results(self, result: delphi.trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
         """Take the estimates from the last phase."""
-        final = result.final
+        super().adopt(procedure)
+        final = procedure.final
         self.best_params, self.best_loss = final.best_params, final.best_loss
         self.final_params, self.final_loss = final.final_params, final.final_loss
         self.ema_params, self.avg_params = self._estimates(final)

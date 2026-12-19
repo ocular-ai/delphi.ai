@@ -78,6 +78,10 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
     model_stop_reason: Optional[ModelStopReason] = None
 
     updates: dict[str, int] = dataclasses.field(default_factory=dict)
+    # Seconds per committed update when the config sets record_times.
+    update_times: ch.Tensor = dataclasses.field(
+        default_factory=lambda: ch.empty(0, dtype=ch.float64)
+    )
 
     @property
     def best_params(self) -> Optional[ch.Tensor]:
@@ -170,6 +174,8 @@ class RunSettings:
     checkpoint_dir: Optional[str]
     checkpoint_every: int
     tqdm: bool
+    record_times: bool
+    validation_pass: str
 
     @classmethod
     def from_config(cls, hp: base.TrainerConfig) -> RunSettings:
@@ -192,6 +198,8 @@ class RunSettings:
             checkpoint_dir=hp.checkpoint_dir,
             checkpoint_every=hp.checkpoint_every,
             tqdm=hp.tqdm,
+            record_times=hp.record_times,
+            validation_pass=hp.validation_pass,
         )
 
 

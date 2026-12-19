@@ -111,7 +111,13 @@ class TruncatedLassoRegression(
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
         return [self.latent_phi, 1.0, self.sampler, self.hyperparameters.eps]
 
-    def fit(self, X: ch.Tensor, y: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        X: ch.Tensor,  # pylint: disable=invalid-name
+        y: ch.Tensor,
+        *,
+        callbacks=None,
+    ):
         """Fit the model to y divided by the noise's standard deviation.
 
         Args:
@@ -127,7 +133,7 @@ class TruncatedLassoRegression(
             self.l1 = math.sqrt(math.log(d) / n)
         self.response_scale = math.sqrt(self.noise_var)
         self.intercept_column = float(X.pow(2).sum(1).mean().sqrt())
-        return super().fit(X, y / self.response_scale)
+        return super().fit(X, y / self.response_scale, callbacks=callbacks)
 
     def _default_step(self, design: ch.Tensor) -> float:
         """Return ``STEP_SCALE / (mean_i ||x_i||^2 sqrt(N / p))``.

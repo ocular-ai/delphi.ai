@@ -59,7 +59,8 @@ class PhasedMean(Mean):
     def run_metrics(self):
         return {"phase": len(self.phase_results) + 1}
 
-    def post_training_hook(self):
+    def adopt(self, procedure):
+        super().adopt(procedure)
         self.trainings_finished += 1
 
 
@@ -73,7 +74,7 @@ def _loader() -> torch.utils.data.DataLoader:
 
 def _fit(model: Mean) -> delphi.trainer.ProcedureResult:
     loader = _loader()
-    return delphi.trainer.Trainer(TrainingPlan(model)).train_model(loader, loader)
+    return delphi.trainer.Trainer.fit(model, loader, loader)
 
 
 _SETTINGS: dict = {"iterations": 100, "lr": 0.1, "record_params_every": 1}
@@ -161,7 +162,7 @@ def test_the_trainer_reads_its_estimates_from_the_last_run():
     model = _phased(phases=2)
     loader = _loader()
     procedure = delphi.trainer.Trainer(TrainingPlan(model))
-    result = procedure.train_model(loader, loader)
+    result = procedure.run(loader, loader)
     assert ch.equal(procedure.avg_params, result.final.avg_params)
     assert ch.equal(procedure.best_params, result.final.best_params)
 
@@ -235,7 +236,7 @@ class NewtonSquareRoot(delphi.delphi.DelphiModel[base.DelphiConfig]):
 
 def test_a_model_owning_its_updates_trains_without_an_optimizer():
     model = NewtonSquareRoot({"iterations": 50})
-    procedure = delphi.trainer.Trainer(TrainingPlan(model)).train_model(None, None)
+    procedure = delphi.trainer.Trainer.fit(model, None, None)
     assert model.optimizer is None and model.schedule is None
     assert procedure.final.stop_reason == constants.StopReason.MODEL_STOP
     assert procedure.iterations < 10
@@ -286,9 +287,7 @@ def test_a_checkpoint_carries_the_generator_state(tmp_path):
 def test_converged_reads_how_the_last_fit_stopped(iterations, converged):
     model = NewtonSquareRoot({"iterations": iterations})
     assert not model.converged_
-    model.procedure = delphi.trainer.Trainer(TrainingPlan(model)).train_model(
-        None, None
-    )
+    delphi.trainer.Trainer.fit(model, None, None)
     assert model.converged_ is converged
 
 
@@ -303,9 +302,7 @@ def test_custom_algorithm_controls_a_loader_free_step_without_an_optimizer():
             )
 
     model = Mean(_SETTINGS)
-    result = delphi.trainer.Trainer(
-        TrainingPlan(model, algorithm=Alternating)
-    ).train_model(None, None)
+    result = delphi.trainer.Trainer.fit(model, None, None, algorithm=Alternating)
     assert model.optimizer is None
     assert result.iterations == 1
     assert result.final.algorithm == "Alternating"
@@ -330,7 +327,7 @@ def test_validation_records_the_pass_average_even_when_training_stops_early():
         torch.utils.data.TensorDataset(ch.zeros(2, 1), ch.tensor([0.0, 5.0])),
         batch_size=1,
     )
-    run = delphi.trainer.Trainer(TrainingPlan(model)).train_model(loader, loader).final
+    run = delphi.trainer.Trainer.fit(model, loader, loader).final
     assert run.val_losses.tolist() == [12.5]
     assert run.best_loss.item() == 12.5
     assert run.stop_reason == constants.StopReason.MAX_ITERATIONS
@@ -343,7 +340,7 @@ def test_loss_free_updates_cannot_trigger_loss_convergence():
 
     model = Mean({"iterations": 3, "early_stopping": True, "loss_tol": 1})
     trainer = delphi.trainer.Trainer(TrainingPlan(model, algorithm=Counter))
-    run = trainer.train_model(None, None).final
+    run = trainer.run(None, None).final
     assert run.stop_reason == constants.StopReason.MAX_ITERATIONS
     assert trainer.epoch_train_losses == []
     assert run.train_losses.numel() == 0
@@ -354,4 +351,4 @@ def test_empty_batch_sampler_cannot_spin_forever():
         _loader().dataset, batch_size=201, drop_last=True
     )
     with pytest.raises(ValueError, match="no batches"):
-        delphi.trainer.Trainer(TrainingPlan(_phased())).train_model(loader, None)
+        delphi.trainer.Trainer.fit(_phased(), loader, None)

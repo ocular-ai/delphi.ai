@@ -145,11 +145,17 @@ class TruncatedMultivariateNormal:
             alpha, hyperparameters=hyperparameters, generator=generator
         )
 
-    def fit(self, S: ch.Tensor) -> "TruncatedMultivariateNormal":  # pylint: disable=invalid-name
+    def fit(
+        self,
+        S: ch.Tensor,  # pylint: disable=invalid-name
+        *,
+        callbacks=None,
+    ) -> "TruncatedMultivariateNormal":
         """Fit the selected estimator to the truncated sample.
 
         Args:
             S: Samples from the truncated distribution, shaped (n, dims).
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             The fitted model.
@@ -168,7 +174,7 @@ class TruncatedMultivariateNormal:
                 f"covariance_matrix is {covariance.size(0)} by "
                 f"{covariance.size(0)}, but the samples have {S.size(1)} columns."
             )
-        self.estimator_.fit(S)
+        self.estimator_.fit(S, callbacks=callbacks)
         return self
 
     def truncation_set(self) -> Callable:

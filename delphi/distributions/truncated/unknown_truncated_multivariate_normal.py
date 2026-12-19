@@ -39,7 +39,7 @@ import torch.distributions
 import torch.nn
 import torch.utils.data
 
-from delphi.algorithms.plan import TrainingPlan
+from delphi import callbacks as callbacks_module
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
@@ -163,11 +163,17 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         """Return the largest eigenvalue B may take, which bounds u."""
         return self._max_precision
 
-    def fit(self, S: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        S: ch.Tensor,  # pylint: disable=invalid-name
+        *,
+        callbacks: Optional[callbacks_module.Callbacks] = None,
+    ):
         """Fit the estimator to samples from the truncated distribution.
 
         Args:
             S: Observed samples of shape (num_samples, dims).
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             self.
@@ -210,12 +216,15 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         emp_theta = self._initial_theta().to(S.dtype)
         self.emp_theta = emp_theta
         self.theta = torch.nn.Parameter(emp_theta.clone())
-        self.trainer = delphi.trainer.Trainer(TrainingPlan(self))
-        self.procedure = self.trainer.train_model(self.train_loader_, self.val_loader_)
-        final = self.procedure.final
+        self._run_trainer(self.train_loader_, self.val_loader_, callbacks=callbacks)
+        return self
+
+    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+        """Take the estimates from the last phase."""
+        super().adopt(procedure)
+        final = procedure.final
         self.best_params, self.final_params = final.best_params, final.final_params
         self.ema_params, self.avg_params = final.ema_params, final.avg_params
-        return self
 
     def _degree(self, num_samples: int) -> int:
         """Return the expansion's degree for a coefficient sample of this size.

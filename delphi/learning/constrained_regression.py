@@ -36,7 +36,7 @@ from typing import ClassVar, NamedTuple, Optional, cast
 
 import torch as ch
 
-from delphi.algorithms.plan import TrainingPlan
+from delphi import callbacks as callbacks_module
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.learning import (
@@ -91,10 +91,17 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         self._features = self._to_orthonormal = ch.zeros(0)
         self._targets = self._quantiles = ch.zeros(0)
         self._num_reference = 0
+        self._dtype = ch.float32
         self._low = self._high = _Fit(ch.zeros(0), 0.0, 1.0)
         self._met = False
 
-    def fit(self, positive: ch.Tensor, reference: ch.Tensor) -> "ConstrainedRegression":
+    def fit(
+        self,
+        positive: ch.Tensor,
+        reference: ch.Tensor,
+        *,
+        callbacks: Optional[callbacks_module.Callbacks] = None,
+    ) -> "ConstrainedRegression":
         """Solve the constrained regression.
 
         The rows are solved in the config's dtype, float64, with the
@@ -105,6 +112,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             positive: The rows P, shaped (n, k).
             reference: The rows U, shaped (m, k). Their span must hold the
                 constant 1, or the constraint may be infeasible.
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             self.
@@ -123,7 +131,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
                 f"positive has {positive.size(1)} columns and reference "
                 f"{reference.size(1)}."
             )
-        dtype = positive.dtype
+        self._dtype = positive.dtype
         if positive.dtype != self.dtype:
             logger.debug(f"solving in {self.dtype}; the rows are {positive.dtype}.")
         positive, reference = positive.to(self.dtype), reference.to(self.dtype)
@@ -147,18 +155,21 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         )
         self._num_reference = m
         # The config's iterations cap each L1 solve's Newton steps.
-        trainer = delphi.trainer.Trainer(
-            TrainingPlan(
-                self,
-                config=self.hyperparameters.model_copy(
-                    update={"iterations": self.hyperparameters.max_solves}
-                ),
+        self._run_trainer(
+            None,
+            None,
+            callbacks=callbacks,
+            config=self.hyperparameters.model_copy(
+                update={"iterations": self.hyperparameters.max_solves}
             ),
         )
-        self.procedure = trainer.train_model(None, None)
-        self._finish()
-        self.coef_ = cast(ch.Tensor, self.coef_).to(dtype)
         return self
+
+    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+        """Combine the final bracket, in the dtype of the rows."""
+        super().adopt(procedure)
+        self._finish()
+        self.coef_ = cast(ch.Tensor, self.coef_).to(self._dtype)
 
     def pre_phase_hook(self) -> None:
         """Bracket the multiplier: c = 0 at 0, and a feasible fit at 1/rho."""
@@ -225,9 +236,14 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             ]
         )
         regression = l1_regression.L1Regression(
-            hyperparameters=self.hyperparameters.model_dump(
-                include=set(l1_regression.L1Regression.defaults.model_fields)
-            )
+            hyperparameters={
+                **self.hyperparameters.model_dump(
+                    include=set(l1_regression.L1Regression.defaults.model_fields)
+                ),
+                # The outer fit's observers do not watch the inner solves.
+                "callbacks": [],
+                "tqdm": False,
+            }
         ).fit(self._features, self._targets, weights, self._quantiles)
         coefficients = cast(ch.Tensor, regression.coef_)
         values = self._features @ coefficients
