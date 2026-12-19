@@ -12,12 +12,21 @@ A section validates only its own method's options, so Adam options on SGD
 fail. A single optimizer has the role ``"main"``. ``OptimizerConfig`` also
 translates the flat spellings that predate sections (``lr``, ``sgd_momentum``,
 ``newton_ridge``, ``scheduler``, ``fisher_mu``) into the section, with a
-``DeprecationWarning``. After validation only sections exist: read
-``hp.optimizer.<field>``.
+``DeprecationWarning``. After validation only sections exist: read them with
+``optimizer_sections`` or ``options_as(SGDOptions)``, which are typed.
 """
 
 from collections.abc import Mapping
-from typing import Annotated, Any, ClassVar, Literal, Optional, Union
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    ClassVar,
+    Literal,
+    Optional,
+    TypeVar,
+    Union,
+)
 import warnings
 
 import pydantic
@@ -63,7 +72,17 @@ class OptimizerOptions(pydantic.BaseModel):
         return self.model_dump(exclude=set(self.model_only), exclude_none=True)
 
 
-class SGDOptions(OptimizerOptions):
+class LearningRateOptions(OptimizerOptions):
+    """Fields of the sections that take a learning rate.
+
+    Attributes:
+        lr: Learning rate.
+    """
+
+    lr: float = pydantic.Field(default=0.1, gt=0.0)
+
+
+class SGDOptions(LearningRateOptions):
     """Options of torch.optim.SGD.
 
     Attributes:
@@ -79,7 +98,6 @@ class SGDOptions(OptimizerOptions):
     """
 
     name: Literal["sgd"] = "sgd"
-    lr: float = pydantic.Field(default=0.1, gt=0.0)
     momentum: float = pydantic.Field(default=0.0, ge=0.0)
     dampening: float = pydantic.Field(default=0.0, ge=0.0)
     weight_decay: float = pydantic.Field(default=0.0, ge=0.0)
@@ -90,7 +108,7 @@ class SGDOptions(OptimizerOptions):
     fused: Optional[bool] = None
 
 
-class AdamOptions(OptimizerOptions):
+class AdamOptions(LearningRateOptions):
     """Options of torch.optim.Adam.
 
     Attributes:
@@ -108,7 +126,6 @@ class AdamOptions(OptimizerOptions):
     """
 
     name: Literal["adam"] = "adam"
-    lr: float = pydantic.Field(default=0.1, gt=0.0)
     betas: tuple[_Beta, _Beta] = (0.9, 0.999)
     eps: float = pydantic.Field(default=1e-8, ge=0.0)
     weight_decay: float = pydantic.Field(default=0.0, ge=0.0)
@@ -126,7 +143,7 @@ class AdamWOptions(AdamOptions):
     name: Literal["adamw"] = "adamw"  # type: ignore[assignment]
 
 
-class LBFGSOptions(OptimizerOptions):
+class LBFGSOptions(LearningRateOptions):
     """Options of torch.optim.LBFGS.
 
     Attributes:
@@ -140,7 +157,6 @@ class LBFGSOptions(OptimizerOptions):
     """
 
     name: Literal["lbfgs"] = "lbfgs"
-    lr: float = pydantic.Field(default=0.1, gt=0.0)
     max_iter: int = pydantic.Field(default=20, ge=1)
     max_eval: Optional[int] = pydantic.Field(default=None, ge=1)
     tolerance_grad: float = pydantic.Field(default=1e-7, ge=0.0)
@@ -194,7 +210,7 @@ class NewtonOptions(OptimizerOptions):
     ridge: float = pydantic.Field(default=1e-8, ge=0.0)
 
 
-class CustomOptions(OptimizerOptions):
+class CustomOptions(LearningRateOptions):
     """Options of a method registered with ``DelphiModel.register_optimizer``.
 
     Any further key is kept for the factory; a registered schema replaces
@@ -207,7 +223,6 @@ class CustomOptions(OptimizerOptions):
 
     model_config = pydantic.ConfigDict(extra="allow")
 
-    lr: float = pydantic.Field(default=0.1, gt=0.0)
     weight_decay: float = pydantic.Field(default=0.0, ge=0.0)
 
 
@@ -226,7 +241,7 @@ def _tag(value: Any) -> str:
     return name if name in SCHEMAS else "custom"
 
 
-Optimizer = Annotated[
+_Section = Annotated[
     Union[
         Annotated[SGDOptions, pydantic.Tag("sgd")],
         Annotated[AdamOptions, pydantic.Tag("adam")],
@@ -237,6 +252,22 @@ Optimizer = Annotated[
     ],
     pydantic.Discriminator(_tag),
 ]
+
+if TYPE_CHECKING:
+    # The accepted input spellings; validation resolves them to a section.
+    Optimizer = Union[_Section, str, Mapping[str, Any]]
+else:
+    Optimizer = _Section
+
+_Options = TypeVar("_Options", bound=OptimizerOptions)
+
+
+def _resolved(value: Any) -> OptimizerOptions:
+    """Return a validated section, which is never a raw input spelling."""
+    if not isinstance(value, OptimizerOptions):
+        raise TypeError(f"the optimizer {value!r} is not validated.")
+    return value
+
 
 _SHARED_LEGACY = (
     "lr",
@@ -451,11 +482,12 @@ class OptimizerConfig(pydantic.BaseModel):
             if not self.optimizers:
                 raise ValueError("optimizers needs at least one role.")
             resolved = {
-                role: self._layer(section) for role, section in self.optimizers.items()
+                role: self._layer(_resolved(section))
+                for role, section in self.optimizers.items()
             }
             object.__setattr__(self, "optimizers", resolved)
             return
-        section: Optional[OptimizerOptions] = self.optimizer
+        section = None if self.optimizer is None else _resolved(self.optimizer)
         if section is None:
             section = SCHEMAS[self.default_optimizer]()  # type: ignore[call-arg]
             object.__setattr__(section, "__pydantic_fields_set__", set())
@@ -488,10 +520,32 @@ class OptimizerConfig(pydantic.BaseModel):
     def optimizer_sections(self) -> dict[str, OptimizerOptions]:
         """The sections by role: ``{"main": optimizer}`` or ``optimizers``."""
         if self.optimizers is not None:
-            return dict(self.optimizers)
+            return {r: _resolved(s) for r, s in self.optimizers.items()}
         if self.optimizer is None:
             raise RuntimeError("the optimizer sections are not resolved yet.")
-        return {MAIN_ROLE: self.optimizer}
+        return {MAIN_ROLE: _resolved(self.optimizer)}
+
+    def options_as(self, cls: type[_Options], role: str = MAIN_ROLE) -> _Options:
+        """Return a role's section as a given options class.
+
+        Args:
+            cls: The expected options class; subclasses match.
+            role: The optimizer's role.
+
+        Returns:
+            The section, typed as ``cls``.
+
+        Raises:
+            KeyError: If the config has no such role.
+            TypeError: If the section is not a ``cls``.
+        """
+        section = self.optimizer_sections[role]
+        if not isinstance(section, cls):
+            raise TypeError(
+                f"the {role!r} optimizer is {type(section).__name__}, "
+                f"not {cls.__name__}."
+            )
+        return section
 
     def model_copy(self, *, update=None, deep: bool = False):  # type: ignore[override]
         """Copy the config and its sections, which a caller may edit.
@@ -507,12 +561,15 @@ class OptimizerConfig(pydantic.BaseModel):
         if not deep:
             if copy.optimizer is not None:
                 object.__setattr__(
-                    copy, "optimizer", copy.optimizer.model_copy(deep=True)
+                    copy, "optimizer", _resolved(copy.optimizer).model_copy(deep=True)
                 )
             if copy.optimizers is not None:
                 object.__setattr__(
                     copy,
                     "optimizers",
-                    {r: s.model_copy(deep=True) for r, s in copy.optimizers.items()},
+                    {
+                        r: _resolved(s).model_copy(deep=True)
+                        for r, s in copy.optimizers.items()
+                    },
                 )
         return copy

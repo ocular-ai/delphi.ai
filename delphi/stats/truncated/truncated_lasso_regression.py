@@ -19,7 +19,7 @@ from typing import ClassVar, Optional, Union, cast
 import torch as ch
 
 from delphi.base import papers
-from delphi.configs import base
+from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
 from delphi.stats.linear import lasso
@@ -102,7 +102,11 @@ class TruncatedLassoRegression(
         self.l1 = l1
         self._l1_given = l1 is not None
         self.intercept_column = 1.0
-        self._lr_given = "lr" in self.hyperparameters.optimizer.model_fields_set  # type: ignore[union-attr]
+        self._lr_given = "lr" in (
+            self.hyperparameters.optimizer_sections[
+                optimizers.MAIN_ROLE
+            ].model_fields_set
+        )
         self.sampler = sampler or sampling.GaussianRejectionSampler(
             self.hyperparameters.num_samples, self.hyperparameters.min_accepted
         )
@@ -170,7 +174,9 @@ class TruncatedLassoRegression(
             y: Targets, shaped (n, 1).
         """
         if not self._lr_given:
-            self.hyperparameters.optimizer.lr = self._default_step(X)  # type: ignore[union-attr]
+            self.hyperparameters.options_as(
+                optimizers.LearningRateOptions
+            ).lr = self._default_step(X)
         if self.emp_weight is None:
             radius = (
                 self.default_radius()

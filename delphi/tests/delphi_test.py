@@ -45,7 +45,7 @@ class SiblingModel(DelphiModel[regression.TruncatedRegressionConfig]):
 
 def test_builtin_optimizers_build_from_their_sections() -> None:
     """Each built-in is constructed without needing a registered factory."""
-    targets = {
+    targets: dict[str, type[torch.optim.Optimizer]] = {
         "sgd": torch.optim.SGD,
         "adam": torch.optim.Adam,
         "adamw": torch.optim.AdamW,
@@ -57,6 +57,7 @@ def test_builtin_optimizers_build_from_their_sections() -> None:
         ).make_optimizer_and_schedule()
         assert isinstance(optimizer, target)
         assert schedule is None
+        assert optimizer is not None
         assert optimizer.param_groups[0]["lr"] == pytest.approx(0.05)
 
 
@@ -182,8 +183,8 @@ def test_a_config_instance_configures_like_its_dict() -> None:
     model = Model(given)
     same = Model({"optimizer": {"name": "sgd", "lr": 0.5}, "epochs": 3})
     assert model.hyperparameters == same.hyperparameters
-    model.hyperparameters.optimizer.lr = 0.1
-    assert given.optimizer.lr == 0.5
+    model.hyperparameters.options_as(optimizers.SGDOptions).lr = 0.1
+    assert given.options_as(optimizers.SGDOptions).lr == 0.5
 
 
 def test_a_config_of_another_model_raises() -> None:
@@ -221,7 +222,7 @@ def test_newton_training_defaults_fill_only_unset_fields() -> None:
     given = {"optimizer": {"name": "newton", "max_iter": 12}, "iterations": 7}
     hyperparameters = Model(given).hyperparameters
     assert hyperparameters.batch_size == -1
-    assert hyperparameters.optimizer.scheduler is None
+    assert hyperparameters.optimizer_sections["main"].scheduler is None
     assert hyperparameters.iterations == 7
     assert "batch_size" not in hyperparameters.model_fields_set
     assert Model({"optimizer": "newton"}).hyperparameters.iterations == 30
@@ -359,6 +360,7 @@ def test_an_override_may_read_its_options_from_the_config() -> None:
 
     model = Tuned({"optimizer": {"name": "sgd", "lr": 0.25}})
     optimizer, _ = model.make_optimizer_and_schedule()
+    assert optimizer is not None
     assert optimizer.param_groups[0]["lr"] == 0.25
     with pytest.raises(errors.InvalidArgumentValueError, match="no 'other'"):
         model.optimizer_options("other")
@@ -411,9 +413,10 @@ def test_building_optimizers_leaves_the_config_and_later_fits_unchanged() -> Non
     before = {"optimizer": {"name": "sgd", "scheduler": "cosine"}, "epochs": 3}
     first = Scalars(given)
     first.make_optimizer_and_schedule()
-    first.hyperparameters.optimizer.lr = 9.0
+    first.hyperparameters.options_as(optimizers.SGDOptions).lr = 9.0
     second = Scalars(given)
     optimizer, _ = second.make_optimizer_and_schedule()
+    assert optimizer is not None
     assert given == before
     assert optimizer.param_groups[0]["lr"] == 0.1
     swapped = Scalars({"optimizer": "adam", "epochs": 3})
