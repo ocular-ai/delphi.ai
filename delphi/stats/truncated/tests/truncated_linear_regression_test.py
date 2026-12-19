@@ -705,7 +705,7 @@ def test_dependent_step_is_an_online_newton_step():
     start = model.emp_start
     x, y = design[warmup][:, None], targets[warmup][:, None]
     sigma = model._sigma_0() + x @ x.T  # pylint: disable=protected-access
-    eta = model.hyperparameters.lr
+    eta = model.hyperparameters.optimizer.lr
     expected = start - eta * ch.linalg.solve(sigma, x @ (x.T @ start - y.T))  # pylint: disable=not-callable
     assert ch.allclose(model.Sigma, sigma)
     assert ch.allclose(model.weight.detach(), expected, atol=1e-5)
@@ -733,7 +733,7 @@ def test_a_config_instance_configures_like_its_dict_and_stays_unchanged():
     assert isinstance(
         from_instance, regression_configs.TruncatedLinearDynamicalSystemConfig
     )
-    assert from_instance.lr != 0.5
+    assert from_instance.optimizer.lr != 0.5
     assert given == regression_configs.TruncatedRegressionConfig(lr=0.5, num_samples=50)
 
 
