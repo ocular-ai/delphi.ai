@@ -34,9 +34,11 @@ def optimization(procedure: delphi.training.ProcedureResult) -> list[tuple[str, 
         ("final validation loss", scalar(final.final_loss)),
     ]
     if "optimizer" in final.updates:
+        section = next(iter(config.optimizer_sections.values()))
+        lr = getattr(section, "lr", None)
         rows[1:1] = [
-            ("optimizer", f"{config.optimizer}, lr {config.lr:g}"),
-            ("scheduler", config.scheduler or "constant"),
+            ("optimizer", section.name if lr is None else f"{section.name}, lr {lr:g}"),
+            ("scheduler", section.scheduler.name if section.scheduler else "constant"),
         ]
     warm = procedure.warm_start
     if warm is not None:

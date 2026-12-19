@@ -1,7 +1,8 @@
 # Author: pstefanou12@
 """Configuration models for the truncated classification estimators."""
 
-from typing import Optional
+from collections.abc import Mapping
+from typing import Any, ClassVar, Optional
 
 import pydantic
 
@@ -27,24 +28,13 @@ class TruncatedClassificationConfig(TruncatedLinearModelConfig):
     batch_size: int = 10
     epochs: Optional[int] = pydantic.Field(default=1, ge=1)
     val: float = pydantic.Field(default=0.0, ge=0.0, le=1.0)
-    scheduler: Optional[str] = "fisher"
+    optimizer_defaults: ClassVar[Mapping[str, Mapping[str, Any]]] = {
+        "sgd": {"scheduler": {"name": "fisher"}}
+    }
     avg_burn_in: float = pydantic.Field(default=0.0, ge=0.0, lt=1.0)
     num_samples: int = pydantic.Field(default=200, ge=1)
     radius: Optional[float] = pydantic.Field(default=None, gt=0.0)
     newton_steps: int = pydantic.Field(default=10, ge=0)
-
-    @pydantic.model_validator(mode="after")
-    def drop_default_schedule_off_sgd(self) -> "TruncatedClassificationConfig":
-        """Leave a non-SGD optimizer unscheduled unless a schedule is set.
-
-        The 1 / (lambda i) schedule is SGD's; L-BFGS and Adam scale their
-        own steps, and decaying them as well stalls the descent.
-        """
-        if self.optimizer.lower() != "sgd" and "scheduler" not in (
-            self.model_fields_set
-        ):
-            object.__setattr__(self, "scheduler", None)
-        return self
 
 
 class TruncatedBinaryRegressionConfig(TruncatedClassificationConfig):

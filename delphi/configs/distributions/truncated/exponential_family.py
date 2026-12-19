@@ -1,7 +1,8 @@
 # Author: pstefanou12@
 """Configuration models for truncated distribution algorithms."""
 
-from typing import ClassVar, Literal, Optional
+from collections.abc import Mapping
+from typing import Any, ClassVar, Literal, Optional
 
 import pydantic
 
@@ -20,6 +21,10 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         rate: Multiplicative expansion factor for geometric phases.
             The automatic schedule expands only when alpha is unknown.
         batch_size: Mini-batch size for training.
+        max_draws: Limit on gradient draw growth per training row, rounded
+            up, for Newton's adaptive sampling. Sampled Hessians use at
+            least twice as many draws as there are parameters, independently
+            of this limit.
         num_samples: Monte Carlo samples drawn per NLL evaluation.
         project: Enable per-step sublevel-set projection.
         boundary_bisections: Halvings locating where a step leaves the
@@ -54,8 +59,8 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
 
     The training defaults are the values the test suite settled on across
     families: 2500 iterations at a learning rate of 1e-2 under the Fisher
-    schedule, with 1000 rejection samples per gradient step. Another
-    optimizer replaces the unset ones with its own (see
+    schedule, with 1000 rejection samples per gradient step. A method
+    without a learning rate or schedule, such as Newton, ignores them (see
     ``delphi.configs.optimizers``).
     """
 
@@ -71,8 +76,10 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
     record_params_every: int = pydantic.Field(default=1, ge=1)
     epochs: Optional[int] = pydantic.Field(default=None, ge=1)
     iterations: Optional[int] = pydantic.Field(default=2500, ge=1)
-    lr: float = pydantic.Field(default=1e-2, gt=0.0)
-    scheduler: Optional[str] = "fisher"
+    optimizer_defaults: ClassVar[Mapping[str, Mapping[str, Any]]] = {
+        "*": {"lr": 1e-2, "scheduler": {"name": "fisher"}}
+    }
+    max_draws: float = pydantic.Field(default=16.0, gt=0.0)
 
     eps: float = pydantic.Field(default=1e-5, gt=0.0)
     min_radius: float = pydantic.Field(default=3.0, ge=0.0)
