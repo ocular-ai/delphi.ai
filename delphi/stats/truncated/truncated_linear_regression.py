@@ -40,7 +40,7 @@ import torch as ch
 import torch.autograd.functional
 
 from delphi.base import errors, papers
-from delphi.configs import base
+from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
@@ -184,7 +184,9 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
             )
             known = cast(float, alpha)
-            self.hyperparameters.optimizer.lr = (2 / known) ** lds.c_eta  # type: ignore[union-attr]
+            self.hyperparameters.options_as(optimizers.LearningRateOptions).lr = (
+                2 / known
+            ) ** lds.c_eta
             self.survival_threshold = lds.c_s * (math.sqrt(math.log(1 / known)) + 1)
             self.criterion = losses.SwitchGrad.apply
         else:

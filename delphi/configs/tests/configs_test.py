@@ -18,7 +18,7 @@ import pytest
 
 import delphi
 from delphi.base import errors
-from delphi.configs import base, dataset
+from delphi.configs import base, dataset, optimizers, schedulers
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import lqr
@@ -82,7 +82,7 @@ def test_unknown_keys_are_ignored_but_warn() -> None:
     hyperparameters = {"not_a_field": 1, "lr": 0.5}
     with pytest.warns(UserWarning, match="ignores unknown hyperparameters"):
         config = regression_configs.TruncatedRegressionConfig(**hyperparameters)  # type: ignore[arg-type]
-    assert config.optimizer.lr == 0.5
+    assert config.options_as(optimizers.SGDOptions).lr == 0.5
 
 
 def test_known_keys_do_not_warn() -> None:
@@ -98,8 +98,11 @@ def test_dependent_variant_overrides_only_defaults() -> None:
     """The LDS config differs from the regression config by defaults alone."""
     regression = regression_configs.TruncatedRegressionConfig()
     dynamical = regression_configs.TruncatedLinearDynamicalSystemConfig()
-    assert (regression.shuffle, regression.optimizer.scheduler.name) == (True, "fisher")
-    assert (dynamical.shuffle, dynamical.optimizer.scheduler) == (False, None)
+    fisher_schedule = regression.options_as(optimizers.SGDOptions).scheduler
+    assert regression.shuffle is True
+    assert isinstance(fisher_schedule, schedulers.FisherLROptions)
+    assert dynamical.shuffle is False
+    assert dynamical.options_as(optimizers.SGDOptions).scheduler is None
     assert set(regression_configs.TruncatedRegressionConfig.model_fields) <= set(
         type(dynamical).model_fields
     )
@@ -150,8 +153,8 @@ def test_resolve_copies_an_instance() -> None:
     resolved = base.resolve(regression_configs.TruncatedRegressionConfig, given)
     assert resolved == given
     assert resolved is not given
-    resolved.optimizer.lr = 0.1
-    assert given.optimizer.lr == 0.5
+    resolved.options_as(optimizers.SGDOptions).lr = 0.1
+    assert given.options_as(optimizers.SGDOptions).lr == 0.5
 
 
 def test_resolve_keeps_a_subclass_instance() -> None:
@@ -193,7 +196,7 @@ def test_newton_declares_its_training_defaults() -> None:
     newton_config = config(optimizer={"name": "newton", "max_iter": 12})
     resolved = newton_config.training_config()
     assert resolved.batch_size == -1
-    assert resolved.optimizer.scheduler is None
+    assert resolved.optimizer_sections["main"].scheduler is None
     assert resolved.iterations == resolved.warm_start_iterations == 12
     by_epochs = config(
         optimizer={"name": "newton", "initial_draws": 50}, epochs=3
