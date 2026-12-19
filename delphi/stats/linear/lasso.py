@@ -20,7 +20,7 @@ from typing import Optional
 
 import torch as ch
 
-from delphi.algorithms.plan import TrainingPlan
+from delphi import callbacks as callbacks_module
 from delphi.configs import base
 from delphi.configs.stats import linear
 import delphi.delphi
@@ -91,12 +91,15 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         self._start: Optional[ch.Tensor] = None
         self._c = self._z = ch.zeros(0)
         self._fista_t = 1.0
+        self._dtype = ch.float32
 
     def fit(
         self,
         X: ch.Tensor,  # pylint: disable=invalid-name
         y: ch.Tensor,
         start: Optional[ch.Tensor] = None,
+        *,
+        callbacks: Optional[callbacks_module.Callbacks] = None,
     ) -> "Lasso":
         """Fit c and b to minimize the penalized squared residuals.
 
@@ -104,6 +107,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             X: Features, shaped (n, p).
             y: Targets, shaped (n,).
             start: The first iterate for c, shaped (p,); zeros if None.
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             self.
@@ -112,19 +116,29 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             ValueError: If the shapes disagree.
         """
         self._set_data(X, y)
-        return self._optimize(start, X.dtype)
+        return self._optimize(start, X.dtype, callbacks)
 
-    def _optimize(self, start: Optional[ch.Tensor], dtype: ch.dtype) -> "Lasso":
+    def _optimize(
+        self,
+        start: Optional[ch.Tensor],
+        dtype: ch.dtype,
+        callbacks: Optional[callbacks_module.Callbacks] = None,
+    ) -> "Lasso":
         """Run the steps on the data _set_data holds, from start."""
         self._start = None if start is None else start.to(self._X)
-        trainer = delphi.trainer.Trainer(TrainingPlan(self))
-        self.procedure = trainer.train_model(None, None)
+        self._dtype = dtype
+        self._run_trainer(None, None, callbacks=callbacks)
+        return self
+
+    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+        """Report the iterate and intercept in the dtype of the features."""
+        super().adopt(procedure)
+        dtype = self._dtype
         self.coef_ = self._c.to(dtype)
         self.intercept_ = None
         if self.fit_intercept:
             intercept = self._y_mean - self._x_mean @ self._c
             self.intercept_ = intercept.to(dtype)
-        return self
 
     def fit_constrained(
         self,

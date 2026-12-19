@@ -202,7 +202,13 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             return [self.latent_phi, gamma, test]
         return [self.latent_phi, self.noise_var, self.sampler, self.hyperparameters.eps]
 
-    def fit(self, X: ch.Tensor, y: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        X: ch.Tensor,  # pylint: disable=invalid-name
+        y: ch.Tensor,
+        *,
+        callbacks=None,
+    ):
         """Fit the model, with y divided by OLS's residual sd when learning it.
 
         That puts the noise variance near 1 whatever its units, so lambda
@@ -232,14 +238,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             whitened = ch.linalg.solve_triangular(  # pylint: disable=not-callable
                 self._noise_factor, y.T, upper=False
             ).T
-            return super().fit(X, whitened)
+            return super().fit(X, whitened, callbacks=callbacks)
         if self.noise_var is None:
             self._check_inputs(X, y)
             X, y = X.double(), y.double()  # pylint: disable=invalid-name
             design = ch.cat([X, ch.ones(X.size(0), 1)], dim=1)
             residual = y - design @ ch.linalg.lstsq(design, y).solution  # pylint: disable=not-callable
             self.response_scale = residual.pow(2).mean(0).sqrt()
-        return super().fit(X, y / self.response_scale)
+        return super().fit(X, y / self.response_scale, callbacks=callbacks)
 
     def _cholesky_noise(self, k: int) -> ch.Tensor:
         """Return L, shaped (k, k), with ``L L^T`` the noise covariance."""

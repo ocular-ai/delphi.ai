@@ -25,7 +25,7 @@ from typing import Optional
 
 import torch as ch
 
-from delphi.algorithms.plan import TrainingPlan
+from delphi import callbacks as callbacks_module
 from delphi.configs import base
 from delphi.configs.learning import l1_regression as l1_regression_configs
 import delphi.delphi
@@ -79,6 +79,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         self.coef_: Optional[ch.Tensor] = None
         self.objective_ = float("inf")
         self.gap_ = float("inf")
+        self._dtype = ch.float32
         # The rows with the weights folded in and their levels, the dual's
         # right-hand side, and the iterate (a, c, z, v): the rows set by fit,
         # the rest by pre_phase_hook.
@@ -91,6 +92,8 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         y: ch.Tensor,
         weights: Optional[ch.Tensor] = None,
         quantiles: Optional[ch.Tensor] = None,
+        *,
+        callbacks: Optional[callbacks_module.Callbacks] = None,
     ) -> "L1Regression":
         """Fit c to minimize the weighted check loss of the residuals.
 
@@ -100,6 +103,8 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
             weights: Nonnegative row weights, shaped (n,); ones if None.
             quantiles: Each row's level tau in [0, 1], shaped (n,); one half,
                 least absolute deviations, if None.
+
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             self.
@@ -123,10 +128,14 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         self._X = features[kept] * w[kept, None]  # pylint: disable=invalid-name
         self._y = targets[kept] * w[kept]
         self._tau = tau[kept]
-        trainer = delphi.trainer.Trainer(TrainingPlan(self))
-        self.procedure = trainer.train_model(None, None)
-        self.coef_ = self._c.to(X.dtype)
+        self._dtype = X.dtype
+        self._run_trainer(None, None, callbacks=callbacks)
         return self
+
+    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+        """Report the iterate in the dtype of the features."""
+        super().adopt(procedure)
+        self.coef_ = self._c.to(self._dtype)
 
     def pre_phase_hook(self) -> None:
         """Start the iterate: a = 1/2, c by least squares.

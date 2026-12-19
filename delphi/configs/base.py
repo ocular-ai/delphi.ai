@@ -104,6 +104,13 @@ class TrainerConfig(WarmStartConfig):
         checkpoint_every: Epoch frequency for periodic checkpoints; 0 disables.
         max_phases: Cap on training phases; None leaves the model's
             ``post_phase_hook`` to end them.
+        callbacks: Built-in callbacks, each a name or a mapping with a
+            ``name`` and options, e.g. ``["progress", {"name": "store",
+            "path": "runs/a"}]``. They run before any passed to ``fit``.
+        record_times: Record the wall time of each committed update.
+        validation_pass: Which validation passes advance patience and the
+            plateau scheduler: ``"epoch"`` for end-of-epoch passes or
+            ``"interval"`` for those every ``val_interval`` steps.
     """
 
     model_config = pydantic.ConfigDict(extra="ignore")
@@ -132,6 +139,28 @@ class TrainerConfig(WarmStartConfig):
     checkpoint_dir: Optional[str] = None
     checkpoint_every: int = pydantic.Field(default=0, ge=0)
     max_phases: Optional[int] = pydantic.Field(default=None, ge=1)
+    callbacks: list[Union[str, dict[str, Any]]] = pydantic.Field(default_factory=list)
+    record_times: bool = False
+    validation_pass: Literal["epoch", "interval"] = "epoch"
+
+    @pydantic.field_validator("callbacks")
+    @classmethod
+    def check_callback_names(
+        cls, value: list[Union[str, dict[str, Any]]]
+    ) -> list[Union[str, dict[str, Any]]]:
+        """Reject a callback name that is not a built-in."""
+        # Imported here because delphi.callbacks reaches the trainer's types.
+        from delphi import callbacks  # pylint: disable=import-outside-toplevel
+
+        callbacks.check_named(value)
+        return value
+
+    @pydantic.model_validator(mode="after")
+    def check_interval_passes_exist(self) -> TrainerConfig:
+        """Reject interval validation passes without an interval."""
+        if self.validation_pass == "interval" and self.val_interval is None:
+            raise ValueError("validation_pass='interval' needs val_interval.")
+        return self
 
     def warm_start_overlay(self) -> TrainerConfig:
         """Return this config with the warm-start section applied.

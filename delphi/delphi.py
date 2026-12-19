@@ -3,13 +3,14 @@
 
 from collections.abc import Callable
 import inspect
-from typing import Any, ClassVar, Generic, Optional, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Optional, cast
 import warnings
 
 import pydantic
 import torch as ch
 import torch.optim
 import torch.optim.lr_scheduler
+import torch.utils.data
 
 from delphi.base import errors
 from delphi.configs import base
@@ -19,6 +20,10 @@ from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
 import delphi.training
 from delphi.utils import constants, helpers
+
+if TYPE_CHECKING:
+    from delphi import callbacks as callbacks_module
+    import delphi.trainer
 
 ModelStopReason = delphi.training.ModelStopReason
 
@@ -152,6 +157,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         # Additional optimizer slots for multi-optimizer algorithms (GANs, etc.).
         self.optimizers: dict[str, torch.optim.Optimizer] = {}
         self.procedure: Optional[delphi.training.ProcedureResult] = None
+        self.trainer: Optional[delphi.trainer.Trainer] = None
 
     @property
     def dtype(self) -> ch.dtype:
@@ -658,7 +664,66 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """Hook called after each complete pass through the dataset."""
 
     def post_training_hook(self) -> None:
-        """Hook called once, after the full training procedure completes."""
+        """Deprecated: override ``adopt`` instead.
+
+        ``adopt`` calls it, after assigning ``procedure``, when a subclass
+        overrides it.
+        """
+
+    def adopt(self, procedure: delphi.training.ProcedureResult) -> None:
+        """Take the result of a finished fit, before ``on_fit_end`` fires.
+
+        The trainer calls this once after the last phase. The default stores
+        the record as ``procedure``; an estimator overrides it to pick the
+        reported estimate, calling ``super().adopt(procedure)`` first.
+        Parameters set here are those ``on_fit_end`` observes and ``fit``
+        returns.
+
+        Args:
+            procedure: The record of the whole procedure.
+        """
+        self.procedure = procedure
+        if type(self).post_training_hook is not DelphiModel.post_training_hook:
+            warnings.warn(
+                "post_training_hook is deprecated; override adopt.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            self.post_training_hook()
+
+    def _run_trainer(
+        self,
+        train_loader: Optional[torch.utils.data.DataLoader],
+        val_loader: Optional[torch.utils.data.DataLoader],
+        *,
+        callbacks: Optional[callbacks_module.Callbacks] = None,
+        config: Optional[base.DelphiConfig] = None,
+        algorithm: Optional[type] = None,
+    ) -> delphi.training.ProcedureResult:
+        """Build the trainer, run it and adopt the result.
+
+        Args:
+            train_loader: Training data, or None for a model with its own.
+            val_loader: Validation data, or None.
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
+            config: Settings replacing the model's for this fit.
+            algorithm: Update class replacing the configured one.
+
+        Returns:
+            The record of the procedure, also stored as ``self.procedure``.
+        """
+        # Imported here: the trainer and the plan import this module.
+        # pylint: disable=import-outside-toplevel,redefined-outer-name,reimported
+        import delphi.algorithms.plan
+        import delphi.trainer
+
+        self.trainer = delphi.trainer.Trainer(
+            delphi.algorithms.plan.TrainingPlan(
+                self, config=config, algorithm=algorithm
+            ),
+            callbacks=callbacks,
+        )
+        return self.trainer.run(train_loader, val_loader)
 
     def post_warm_start_hook(self, result: delphi.training.RunResult) -> None:  # pylint: disable=unused-argument
         """Hook called with the warm start's record, to adopt its result.

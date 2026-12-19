@@ -17,8 +17,8 @@ import torch as ch
 import torch.nn
 import torch.utils.data
 
+from delphi import callbacks as callbacks_module
 from delphi.algorithms import summary as algorithm_summary
-from delphi.algorithms.plan import TrainingPlan
 from delphi.configs import base
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
@@ -104,7 +104,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.projection_set: Optional[projection_set.ProjectionSet] = None
         # Seeds the draws that must repeat on every call, as evaluate's.
         self._fixed_seed = rng.draw_seed(self.generator)
-        self.trainer: Optional[delphi.trainer.Trainer] = None
+        self._train_loader: Optional[torch.utils.data.DataLoader] = None
         self._data: Optional[tuple[ch.Tensor, ch.Tensor]] = None
 
     @abc.abstractmethod
@@ -175,12 +175,19 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         """
         return 1.0 if self.alpha is None else 1.0 / self.alpha
 
-    def fit(self, X: ch.Tensor, y: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        X: ch.Tensor,  # pylint: disable=invalid-name
+        y: ch.Tensor,
+        *,
+        callbacks: Optional[callbacks_module.Callbacks] = None,
+    ):
         """Fit the model to the observed (truncated) samples.
 
         Args:
             X: Covariates, shaped (n, d).
             y: Responses, shaped (n, k).
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             The fitted model.
@@ -202,11 +209,16 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self._calc_emp_model(X, y)
         self.criterion_params = self.criterion_parameters(X, y)
         self.projection_set, self.radius = None, None
-        self.trainer = delphi.trainer.Trainer(TrainingPlan(self))
         train_loader, val_loader = self._loaders(X, y, self.hyperparameters)
-        self.procedure = self.trainer.train_model(train_loader, val_loader)
-        self.refine(train_loader)
+        self._train_loader = train_loader
+        self._run_trainer(train_loader, val_loader, callbacks=callbacks)
         return self
+
+    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+        """Take the record, then refine the fit with Newton steps."""
+        super().adopt(procedure)
+        if self._train_loader is not None:
+            self.refine(self._train_loader)
 
     @staticmethod
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name

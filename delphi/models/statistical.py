@@ -11,7 +11,6 @@ from typing import Generic, Optional, TypeVar
 import torch as ch
 import torch.utils.data
 
-from delphi.algorithms.plan import TrainingPlan
 from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import statistical
@@ -128,9 +127,14 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         # A tensor hook runs after backward, inside optimizer.step's closure.
         hook = param.register_hook(self._newton_direction(param))
         try:
-            self.refinement = delphi.trainer.Trainer(
-                TrainingPlan(self, config=main.refinement_overlay())
-            ).train_model(full_batch, None)
+            # The fit's observers do not watch the refinement.
+            self.refinement = delphi.trainer.Trainer.fit(
+                self,
+                full_batch,
+                None,
+                config=main.refinement_overlay().model_copy(update={"callbacks": []}),
+                adopt=False,
+            )
         finally:
             hook.remove()
         return self.refinement
