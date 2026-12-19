@@ -17,6 +17,45 @@ This file defines coding conventions for delphi.ai. All code must follow the
   abstraction.
 - Tests live alongside modules in `tests/`, named `<module>_test.py`.
 
+## Development order
+
+Once the requirements and expected behavior are clear, use this order for
+each change. Exploratory numerical work and timing spikes may start in a
+scratch directory outside the repo and are never committed; the code that
+lands still follows this order.
+
+1. **Specify the interface first.** Define the modules, classes, typed
+   function and method signatures, and Google-style docstrings before writing
+   implementation logic. Document inputs, outputs, state changes, errors, and
+   relevant constraints such as tensor shapes. Leave new bodies as stubs.
+   For existing code, update the contract without removing working behavior.
+2. **Write tests against that contract, then run them.** Cover every public
+   behavior in scope with one direct test, not one per function per input.
+   Test the core behavior with small inputs and independently derived
+   expectations. Include meaningful boundaries, invalid inputs, and failure
+   modes. For a log-sum-exp, check large inputs that overflow a naive
+   version, an empty input, and float32 against float64. A downstream
+   estimator's gradient cannot establish that contract.
+   Keep integration tests for interactions between components. For a bug
+   fix, reproduce the defect with a focused regression test. Run the new
+   tests before implementing. A bug fix or a change to existing behavior
+   must fail for the expected reason, not an import error or a stub's
+   `NotImplementedError`; a behavior-preserving refactor must pass. For new
+   code, check that each test fails against a deliberately wrong result.
+3. **Implement the behavior.** Fill in the stubs or change the existing
+   implementation, then rerun the tests from step 2.
+4. **Run the affected suites.** Use the targeted checks below. Investigate
+   failures, correct the implementation or an incorrect expectation, and
+   rerun the relevant tests. Time a change aimed at speed under a protocol
+   fixed before measuring: the same command and machine load, at least two
+   runs per side, the median, and the threshold that counts as a change.
+   Report the checks run and any remaining gaps.
+
+Keep the suite small enough to review. Each case should exercise a distinct
+behavior or catch a plausible failure. Combine equivalent cases, use short
+parameter tables where helpful, and drop redundant permutations. A test of
+a primitive must stand on its own without importing its downstream consumers.
+
 ## Linting and testing
 
 The pre-push hooks check the pushed files; CI runs every check and the whole

@@ -656,6 +656,11 @@ decisions rely on.
 
 ## Architecture
 
+> **Provisional.** [`docs/training_plan.md`](docs/training_plan.md)
+> proposes replacing the public `TrainingPlan` and `RunSettings` inputs,
+> the algorithm hierarchy and the hooks described below. This section
+> describes the code as merged.
+
 ### Training contract
 
 One configuration describes a **fit**. The model defines the problem, the
