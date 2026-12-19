@@ -184,7 +184,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
             )
             known = cast(float, alpha)
-            self.hyperparameters.lr = (2 / known) ** lds.c_eta
+            self.hyperparameters.optimizer.lr = (2 / known) ** lds.c_eta  # type: ignore[union-attr]
             self.survival_threshold = lds.c_s * (math.sqrt(math.log(1 / known)) + 1)
             self.criterion = losses.SwitchGrad.apply
         else:

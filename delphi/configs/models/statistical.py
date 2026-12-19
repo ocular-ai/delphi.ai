@@ -3,6 +3,7 @@
 
 import pydantic
 
+from delphi.configs import optimizers
 from delphi.configs.base import DelphiConfig
 
 
@@ -41,12 +42,8 @@ class StatisticalModelConfig(DelphiConfig, NewtonRefinementConfig):
         """
         return self.model_copy(
             update={
-                "optimizer": "sgd",
-                "lr": 1.0,
-                "sgd_momentum": 0.0,
-                "weight_decay": 0.0,
-                "scheduler": None,
-                "constant": True,
+                "optimizer": optimizers.SGDOptions(lr=1.0),
+                "optimizers": None,
                 "max_grad_norm": None,
                 "epochs": None,
                 "iterations": self.newton_steps,

@@ -1,7 +1,8 @@
 # Author: pstefanou12@
 """Configuration model for the normal under unknown truncation."""
 
-from typing import Literal, Optional
+from collections.abc import Mapping
+from typing import Any, ClassVar, Optional
 
 import pydantic
 
@@ -39,15 +40,11 @@ class UnknownTruncationMultivariateNormalConfig(DelphiConfig):
     val: float = pydantic.Field(default=0.1, ge=0.0, le=1.0)
     record_params_every: int = pydantic.Field(default=1, ge=1)
     iterations: Optional[int] = pydantic.Field(default=100, ge=1)
-    optimizer: str = "lbfgs"
-    lr: float = pydantic.Field(default=1.0, gt=0.0)
-    scheduler: Optional[str] = None
-    lbfgs_max_iter: int = pydantic.Field(
-        default=50, ge=1, serialization_alias="max_iter"
-    )
-    lbfgs_line_search_fn: Optional[Literal["strong_wolfe"]] = pydantic.Field(
-        default="strong_wolfe", serialization_alias="line_search_fn"
-    )
+    default_optimizer: ClassVar[str] = "lbfgs"
+    optimizer_defaults: ClassVar[Mapping[str, Mapping[str, Any]]] = {
+        "*": {"lr": 1.0},
+        "lbfgs": {"max_iter": 50, "line_search_fn": "strong_wolfe"},
+    }
 
     degree: Optional[int] = pydantic.Field(default=None, ge=1)
     max_terms: Optional[int] = pydantic.Field(default=None, ge=2)

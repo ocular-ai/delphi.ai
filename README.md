@@ -229,7 +229,8 @@ defaults; override any of them with `hyperparameters={"iterations": 5000}`.
 **The Fisher schedule is the default.** It sets the step size from the
 Hessian of the truncated likelihood, starting at `1 / L` and decaying as
 `1 / (L + mu t)`, and re-measures both as the fit moves, so neither needs
-tuning. Pass `hyperparameters={"scheduler": None}` for a constant rate.
+tuning. Pass `hyperparameters={"optimizer": {"name": "sgd", "scheduler": None}}`
+for a constant rate.
 
 **Standardize multivariate normals first.** Fit on `(S - mean) / std` with
 `phi` composed with the inverse transform, as above, and map the estimates
@@ -560,7 +561,7 @@ model.coef_.abs().topk(5).indices
   `radius` hyperparameter is given; `None` grows it by `rate` each phase
   until the projection stops binding.
 - **The step** is `3 / (mean_i ||x_i||^2 sqrt(N / p))` for `N` `iterations`
-  over `p` columns, unless `lr` is given.
+  over `p` columns, unless the optimizer section sets `lr`.
 - **`delphi.stats.linear.lasso.Lasso`** is the untruncated lasso the start
   comes from, and `fit_constrained` its constrained form.
 
@@ -741,7 +742,7 @@ does not add a zero to the loss history.
 | --- | --- | --- |
 | Batch | Trainer | Stop at `iterations` before checking other step criteria. An epoch budget is the alternative. |
 | Update | Algorithm | Honor an explicit step reason. With early stopping enabled, compare the mean of the last `grad_tol_window` gradient norms with `grad_tol`. Then check the model's completion signal. |
-| Newton update | GradientDescent | Compare the squared decrement with `newton_tolerance` or the model's threshold captured before the update. A repaired curvature solve cannot certify convergence. This test is independent of `early_stopping`. |
+| Newton update | GradientDescent | Compare the squared decrement with the Newton `tolerance` option or the model's threshold captured before the update. A repaired curvature solve cannot certify convergence. This test is independent of `early_stopping`. |
 | Epoch | Algorithm | With `early_stopping=True`, compare consecutive training loss means with `loss_tol` and count validation epochs without a new best against `patience`. |
 | Epoch | Trainer | Keep the first recorded stop reason, otherwise stop at `epochs` when configured. Validation passes consume no training budget. |
 | Phase | Trainer and algorithm | The trainer enforces `max_phases` first. Otherwise the algorithm decides whether to finish or change the problem and run another phase. |

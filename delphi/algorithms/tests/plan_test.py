@@ -22,7 +22,7 @@ def test_plan_selects_the_procedure_independently_of_optimizer(name, expected):
     model = Quadratic(algorithm=name, optimizer="adam")
     plan = TrainingPlan(model)
     assert plan.algorithm is expected
-    assert plan.main.optimizer == "adam"
+    assert plan.main.optimizer.name == "adam"
     assert plan.main is not model.hyperparameters
 
 

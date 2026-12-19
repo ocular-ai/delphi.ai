@@ -23,6 +23,7 @@ import torch.utils.data
 from delphi.algorithms.plan import TrainingPlan
 from delphi.base import errors, papers
 from delphi.configs import base as base_configs
+from delphi.configs import optimizers
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
 from delphi.models.statistical import StatisticalModel
@@ -510,7 +511,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         Use the final iterate for a full-batch curvature solve. Earlier
         iterates would bias this estimate toward its initialization.
         """
-        if run.config.optimizer.lower() == constants.OptimizerType.NEWTON:
+        main = run.config.optimizer_sections.get("main")
+        if main is not None and main.name == constants.OptimizerType.NEWTON:
             return run.final_params, run.final_params
         return run.ema_params, run.avg_params
 
@@ -587,13 +589,16 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         The squared decrement estimates twice the NLL above the optimum,
         whose statistical scale is ``k / n``, so the target is
-        ``newton_tolerance_scale * k / n``. The warm start's moments are
+        ``tolerance_scale * k / n``. The warm start's moments are
         exact; the fit's are drawn, and once the draws reach their cap the
         decrement cannot fall below their noise floor, so the tolerance
         rises to it.
         """
         k, n = self.theta.numel(), len(self._train_dataset)
-        tolerance = self.hyperparameters.newton_tolerance_scale * k / n
+        newton = self.hyperparameters.optimizer
+        if not isinstance(newton, optimizers.NewtonOptions):
+            newton = optimizers.NewtonOptions()
+        tolerance = newton.tolerance_scale * k / n
         if self._warm_starting or self._draws < self._max_draws:
             return tolerance
         return max(tolerance, self._noise_floor)
@@ -605,10 +610,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     @property
     def _max_draws(self) -> int:
-        """The cap on the draws, ``newton_max_draws`` per training sample."""
-        return math.ceil(
-            self.hyperparameters.newton_max_draws * len(self._train_dataset)
-        )
+        """The cap on the draws, ``max_draws`` per training sample."""
+        return math.ceil(self.hyperparameters.max_draws * len(self._train_dataset))
 
     def _double_draws_at_noise_floor(self, decrement_squared: float) -> None:
         """Double the draws, up to their cap, once the decrement reaches noise.

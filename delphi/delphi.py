@@ -1,12 +1,11 @@
 # Author: pstefanou12@
 """Parent class for models to train in the delphi trainer."""
 
-from collections.abc import Callable
-import inspect
-from typing import Any, ClassVar, Generic, Optional, cast
+from collections.abc import Callable, Mapping
+import dataclasses
+from typing import Any, ClassVar, Generic, Optional, Union, cast
 import warnings
 
-import pydantic
 import torch as ch
 import torch.optim
 import torch.optim.lr_scheduler
@@ -22,53 +21,103 @@ from delphi.utils import constants, helpers
 
 ModelStopReason = delphi.training.ModelStopReason
 
-# Each torch class paired with the config section whose aliases name its
-# keyword arguments.
-OPTIMIZER_SECTIONS: dict[str, tuple[type, type[pydantic.BaseModel]]] = {
-    constants.OptimizerType.SGD: (torch.optim.SGD, optimizers_configs.SGDConfig),
-    constants.OptimizerType.ADAM: (torch.optim.Adam, optimizers_configs.AdamConfig),
-    constants.OptimizerType.ADAMW: (torch.optim.AdamW, optimizers_configs.AdamConfig),
-    constants.OptimizerType.LBFGS: (torch.optim.LBFGS, optimizers_configs.LBFGSConfig),
-    constants.OptimizerType.NEWTON: (newton.Newton, optimizers_configs.NewtonConfig),
+
+@dataclasses.dataclass(frozen=True)
+class OptimizerEntry:
+    """A selectable optimizer: its factory, options schema and stopping tests.
+
+    Attributes:
+        factory: ``(model, params, options)`` when ``schema`` is set, else
+            ``(model, params)``; returns the optimizer.
+        schema: Options validated for the method; None for a factory that
+            takes none.
+        stop: Names of the default stopping criteria. Data only until the
+            algorithms read it.
+    """
+
+    factory: Callable
+    schema: Optional[type[optimizers_configs.OptimizerOptions]] = None
+    stop: tuple[str, ...] = ()
+
+
+def _torch_factory(target: type) -> Callable:
+    """Return the factory of a torch optimizer built from its section."""
+
+    def factory(model, params, options):  # pylint: disable=unused-argument
+        return target(params, **options.kwargs())
+
+    return factory
+
+
+def _newton_factory(model, params, options):
+    """Build Newton on the model's curvature."""
+    return newton.Newton(params, model.optimizer_hessian(), **options.kwargs())
+
+
+OPTIMIZERS: dict[str, OptimizerEntry] = {
+    constants.OptimizerType.SGD: OptimizerEntry(
+        _torch_factory(torch.optim.SGD),
+        optimizers_configs.SGDOptions,
+        ("gradient_norm",),
+    ),
+    constants.OptimizerType.ADAM: OptimizerEntry(
+        _torch_factory(torch.optim.Adam),
+        optimizers_configs.AdamOptions,
+        ("gradient_norm",),
+    ),
+    constants.OptimizerType.ADAMW: OptimizerEntry(
+        _torch_factory(torch.optim.AdamW),
+        optimizers_configs.AdamWOptions,
+        ("gradient_norm",),
+    ),
+    constants.OptimizerType.LBFGS: OptimizerEntry(
+        _torch_factory(torch.optim.LBFGS),
+        optimizers_configs.LBFGSOptions,
+        ("loss_change",),
+    ),
+    constants.OptimizerType.NEWTON: OptimizerEntry(
+        _newton_factory, optimizers_configs.NewtonOptions, ("decrement",)
+    ),
 }
+# Each torch class paired with the options of its section.
 SCHEDULER_SECTIONS: dict[
-    constants.SchedulerType, tuple[type, type[pydantic.BaseModel]]
+    constants.SchedulerType, tuple[type, type[schedulers_configs.SchedulerOptions]]
 ] = {
     constants.SchedulerType.STEP: (
         torch.optim.lr_scheduler.StepLR,
-        schedulers_configs.StepLRConfig,
+        schedulers_configs.StepLROptions,
     ),
     constants.SchedulerType.MULTI_STEP: (
         torch.optim.lr_scheduler.MultiStepLR,
-        schedulers_configs.MultiStepLRConfig,
+        schedulers_configs.MultiStepLROptions,
     ),
     constants.SchedulerType.EXPONENTIAL: (
         torch.optim.lr_scheduler.ExponentialLR,
-        schedulers_configs.ExponentialLRConfig,
+        schedulers_configs.ExponentialLROptions,
     ),
     constants.SchedulerType.COSINE: (
         torch.optim.lr_scheduler.CosineAnnealingLR,
-        schedulers_configs.CosineLRConfig,
+        schedulers_configs.CosineLROptions,
     ),
     constants.SchedulerType.LINEAR: (
         torch.optim.lr_scheduler.LinearLR,
-        schedulers_configs.LinearLRConfig,
+        schedulers_configs.LinearLROptions,
     ),
     constants.SchedulerType.CYCLIC: (
         torch.optim.lr_scheduler.CyclicLR,
-        schedulers_configs.CyclicLRConfig,
+        schedulers_configs.CyclicLROptions,
     ),
     constants.SchedulerType.REDUCE_ON_PLATEAU: (
         torch.optim.lr_scheduler.ReduceLROnPlateau,
-        schedulers_configs.PlateauLRConfig,
+        schedulers_configs.PlateauLROptions,
     ),
     constants.SchedulerType.INVERSE_TIME: (
         inverse_time.InverseTimeLR,
-        schedulers_configs.InverseTimeLRConfig,
+        schedulers_configs.InverseTimeLROptions,
     ),
     constants.SchedulerType.FISHER: (
         fisher.FisherLR,
-        schedulers_configs.FisherLRConfig,
+        schedulers_configs.FisherLROptions,
     ),
 }
 
@@ -84,16 +133,20 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     Subclasses may also register custom optimizers via the class-level registry::
 
-        DelphiModel.register_optimizer("adamw", lambda m, p: AdamW(p, lr=m.hyperparameters.lr))
+        DelphiModel.register_optimizer(
+            "rmsprop",
+            lambda model, params, options: RMSprop(params, lr=options.lr),
+            schema=RMSpropOptions,
+        )
 
     A factory registered on ``DelphiModel`` is available to every model; one
     registered on a subclass applies only to that subclass and its children.
-    Algorithms needing several optimizers at once, such as a GAN, should
-    instead override ``make_optimizer_and_schedule`` to populate
-    ``self.optimizers`` and drive the updates from ``train_batch``.
+    A model that builds its own optimizers, such as a GAN, overrides
+    ``configure_optimizers`` to return them by role and drives the updates
+    from ``train_batch``.
     """
 
-    _OPTIMIZER_REGISTRY: ClassVar[dict[str, Callable]] = {}
+    _OPTIMIZER_REGISTRY: ClassVar[dict[str, OptimizerEntry]] = {}
 
     defaults: type[base.ConfigT]
 
@@ -139,6 +192,11 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         self.generator = generator
         self.optimizer: Optional[torch.optim.Optimizer] = None
         self.schedule: Optional[torch.optim.lr_scheduler.LRScheduler] = None
+        self.schedules: dict[str, Optional[torch.optim.lr_scheduler.LRScheduler]] = {}
+        # Set while make_optimizer_and_schedule builds a stage.
+        self._stage: Optional[base.DelphiConfig] = None
+        self._warm_start = False
+        self._roles_read: set[str] = set()
 
         self.criterion: Optional[Callable] = None
         self.criterion_params: list = []
@@ -149,9 +207,10 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         # during the stage; ``hessian`` belongs to the main criterion.
         self.warm_start_hessian: Optional[Callable[..., ch.Tensor]] = None
         self.model: Optional[ch.nn.Module] = None
-        # Additional optimizer slots for multi-optimizer algorithms (GANs, etc.).
+        # Every optimizer by role; ``optimizer`` is the "main" one.
         self.optimizers: dict[str, torch.optim.Optimizer] = {}
         self.procedure: Optional[delphi.training.ProcedureResult] = None
+        self._adopt_registered_schemas()
 
     @property
     def dtype(self) -> ch.dtype:
@@ -182,18 +241,111 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """
         return [{"params": list(self.parameters())}]
 
+    def parameter_groups_for(self, role: str) -> list[dict]:
+        """Return the parameter groups of the optimizer with this role.
+
+        The default gives ``parameter_groups()`` to the ``"main"`` role. A
+        model whose config names several roles, and builds them from
+        ``configure_optimizers`` by default, overrides this to divide its
+        parameters among them.
+
+        Args:
+            role: The optimizer's role.
+
+        Returns:
+            Parameter groups accepted by ``torch.optim.Optimizer``.
+
+        Raises:
+            errors.InvalidArgumentValueError: If the role is not ``"main"``.
+        """
+        if role != optimizers_configs.MAIN_ROLE:
+            raise errors.InvalidArgumentValueError(
+                f"{type(self).__name__} does not say which parameters the "
+                f"{role!r} optimizer updates; override parameter_groups_for "
+                "or configure_optimizers."
+            )
+        return self.parameter_groups()
+
+    def optimizer_options(
+        self, role: str = optimizers_configs.MAIN_ROLE
+    ) -> optimizers_configs.OptimizerOptions:
+        """Return the active stage's options for one optimizer role.
+
+        A ``configure_optimizers`` override reads its options here. The
+        scheduler of a role is built only for roles read, and a config
+        section no override reads is rejected as unused.
+
+        Args:
+            role: The optimizer's role.
+
+        Returns:
+            The role's section of the stage's config.
+
+        Raises:
+            errors.InvalidArgumentValueError: If the config has no such role.
+        """
+        sections = self._stage_config().optimizer_sections
+        if role not in sections:
+            raise errors.InvalidArgumentValueError(
+                f"the config has no {role!r} optimizer; its roles are "
+                f"{sorted(sections)}."
+            )
+        self._roles_read.add(role)
+        return sections[role]
+
+    def optimizer_hessian(self) -> Callable:
+        """Return the curvature Newton reads for the active stage.
+
+        Returns:
+            ``warm_start_hessian`` in the warm start, else ``hessian``.
+
+        Raises:
+            errors.InvalidArgumentValueError: If the model lacks it.
+        """
+        return self._model_method(
+            "warm_start_hessian" if self._warm_start else "hessian"
+        )
+
+    def configure_optimizers(
+        self,
+    ) -> Optional[Union[torch.optim.Optimizer, Mapping[str, torch.optim.Optimizer]]]:
+        """Build the optimizers the stage's config selects.
+
+        Override to construct them in Python: return one optimizer, a mapping
+        from role to optimizer, or None for a solver that owns its updates.
+        The default builds each config section from ``parameter_groups_for``
+        through its registry entry.
+
+        Returns:
+            The optimizer of a single ``"main"`` role, else a mapping by role.
+        """
+        built = {}
+        for role in self._stage_config().optimizer_sections:
+            options = self.optimizer_options(role)
+            entry = self._optimizer_entry(options.name)
+            groups = self.parameter_groups_for(role)
+            if entry.schema is None:
+                built[role] = entry.factory(self, groups)
+            else:
+                built[role] = entry.factory(self, groups, options)
+        if list(built) == [optimizers_configs.MAIN_ROLE]:
+            return built[optimizers_configs.MAIN_ROLE]
+        return built
+
     def make_optimizer_and_schedule(
         self,
         checkpoint: Optional[dict] = None,
         warm_start: bool = False,
         *,
         hp: Optional[base.DelphiConfig] = None,
-    ) -> tuple[torch.optim.Optimizer, Optional[torch.optim.lr_scheduler.LRScheduler]]:
-        """Create and store the optimizer and learning-rate scheduler.
+    ) -> tuple[
+        Optional[torch.optim.Optimizer], Optional[torch.optim.lr_scheduler.LRScheduler]
+    ]:
+        """Create and store the optimizers and their learning-rate schedulers.
 
-        Parameter groups are sourced from ``parameter_groups()``.  Override
-        that method to assign different hyperparameters to different parameter
-        subsets.
+        Calls ``configure_optimizers``, stores the result in ``optimizers``
+        by role (``optimizer`` and ``schedule`` are the ``"main"`` ones) and
+        builds a scheduler for each role whose options were read.
 
         Args:
             checkpoint: Optional dict containing optimizer/scheduler state to restore.
@@ -202,33 +354,82 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 ``warm_start_criterion`` instead of the model's own.
 
         Returns:
-            Tuple of (optimizer, scheduler).
+            Tuple of the ``"main"`` optimizer and scheduler, None where the
+            model has none.
+
+        Raises:
+            ValueError: If an override of ``configure_optimizers`` leaves a
+                configured optimizer unused, or a scheduler cannot be built.
         """
         if hp is None:
             hp = self.hyperparameters
+        main = hp.optimizer_sections.get(optimizers_configs.MAIN_ROLE)
         if (
             warm_start
             and self.warm_start_hessian is None
-            and self._get_scheduler_type(hp) is constants.SchedulerType.FISHER
+            and main is not None
+            and main.scheduler is not None
+            and main.scheduler.name == constants.SchedulerType.FISHER
         ):
             raise ValueError(
                 f"{self} warm-starts under the fisher scheduler but has no "
                 "warm_start_hessian; its hessian belongs to the main criterion."
             )
-        groups = self.parameter_groups()
+        self._stage, self._warm_start, self._roles_read = hp, warm_start, set()
+        try:
+            built = self.configure_optimizers()
+            self._reject_unused_options(hp)
+        finally:
+            self._stage = None
 
-        self.optimizer = self._create_optimizer(hp, groups, warm_start)
-        self.optimizer.register_step_pre_hook(self.step_pre_hook)
-        self.optimizer.register_step_post_hook(self.step_post_hook)
+        if built is None:
+            built = {}
+        elif isinstance(built, torch.optim.Optimizer):
+            built = {optimizers_configs.MAIN_ROLE: built}
+        self.optimizers = dict(built)
+        for optimizer in self.optimizers.values():
+            optimizer.register_step_pre_hook(self.step_pre_hook)
+            optimizer.register_step_post_hook(self.step_post_hook)
 
-        self.schedule = self._create_scheduler(
-            hp, self._choose_schedule_hessian(warm_start)
-        )
+        self.optimizer = self.optimizers.get(optimizers_configs.MAIN_ROLE)
+        sections = hp.optimizer_sections
+        hessian = self._choose_schedule_hessian(warm_start)
+        self.schedules = {
+            role: self._create_scheduler(
+                hp, self.optimizers[role], sections[role].scheduler, hessian
+            )
+            for role in self._roles_read & self.optimizers.keys()
+        }
+        self.schedule = self.schedules.get(optimizers_configs.MAIN_ROLE)
 
         if checkpoint:
             self._load_checkpoint(checkpoint)
 
         return self.optimizer, self.schedule
+
+    def _stage_config(self) -> base.DelphiConfig:
+        """Return the config of the stage being built, else the model's."""
+        return self._stage if self._stage is not None else self.hyperparameters
+
+    def _reject_unused_options(self, hp: base.DelphiConfig) -> None:
+        """Reject explicit optimizer options that no optimizer was built from.
+
+        Only an override of ``configure_optimizers`` can leave options unused.
+
+        Raises:
+            ValueError: If the config sets optimizers an override ignored.
+        """
+        if type(self).configure_optimizers is DelphiModel.configure_optimizers:
+            return
+        if not {"optimizer", "optimizers"} & hp.model_fields_set:
+            return
+        unused = sorted(hp.optimizer_sections.keys() - self._roles_read)
+        if unused:
+            raise ValueError(
+                f"{type(self).__name__}.configure_optimizers ignores the "
+                f"configured optimizers {unused}; remove them from the "
+                "hyperparameters, or read them with optimizer_options()."
+            )
 
     def _choose_schedule_hessian(
         self, warm_start: bool
@@ -244,90 +445,78 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         return self.warm_start_hessian
 
     @classmethod
-    def register_optimizer(cls, name: str, factory: Callable) -> None:
-        """Register a custom optimizer factory under the given name.
+    def register_optimizer(
+        cls,
+        name: str,
+        factory: Callable,
+        schema: Optional[type[optimizers_configs.OptimizerOptions]] = None,
+        stop: tuple[str, ...] = (),
+    ) -> None:
+        """Register an optimizer selectable by name.
 
         Args:
             name: Lowercase optimizer name (e.g. ``"adamw"``).
-            factory: Callable with signature ``(model, params) -> Optimizer``
-                where ``model`` is the ``DelphiModel`` instance and ``params``
-                is the iterable of parameters to optimize.
+            factory: Callable ``(model, params) -> Optimizer`` where ``model``
+                is the ``DelphiModel`` instance and ``params`` the parameter
+                groups to optimize; with a ``schema``, ``(model, params,
+                options)`` where ``options`` is the validated section.
+            schema: Options of the method, validated when the model is built;
+                None accepts ``lr``, ``weight_decay`` and any further key.
+            stop: Names of the method's default stopping criteria.
         """
         # Write into this class's own registry, creating it on first use, so
         # the entry does not leak to sibling classes or up to the base.
         if "_OPTIMIZER_REGISTRY" not in cls.__dict__:
             cls._OPTIMIZER_REGISTRY = {}
-        cls._OPTIMIZER_REGISTRY[name.lower()] = factory
+        cls._OPTIMIZER_REGISTRY[name.lower()] = OptimizerEntry(factory, schema, stop)
 
-    def _registered_factory(self, name: str) -> Optional[Callable]:
-        """Return the factory registered for name, searching base classes.
+    def _optimizer_entry(self, name: str) -> "OptimizerEntry":
+        """Return the entry registered for name, searching base classes.
 
         Resolving along the MRO rather than copying at class-definition time
         means a factory registered on ``DelphiModel`` reaches models defined before
         the registration -- the usual case in a notebook -- while a factory
-        registered on one model stays with it.
+        registered on one model stays with it. Registrations win over the
+        built-ins, so a built-in name can be replaced.
 
         Args:
             name: Lowercase optimizer name.
 
         Returns:
-            The factory, or None if no class in the MRO registered one.
+            The entry.
+
+        Raises:
+            ValueError: If the name is neither registered nor built in.
         """
         for klass in type(self).__mro__:
             registry = klass.__dict__.get("_OPTIMIZER_REGISTRY")
             if registry and name in registry:
                 return registry[name]
-        return None
+        if name in OPTIMIZERS:
+            return OPTIMIZERS[name]
+        raise ValueError(f"Unsupported optimizer: {name}")
 
-    def _create_optimizer(
-        self, hp: base.DelphiConfig, params: list[dict], warm_start: bool = False
-    ) -> torch.optim.Optimizer:
-        """Create and return the configured optimizer.
-
-        A factory registered via ``register_optimizer`` takes precedence, so a
-        built-in name can be replaced; otherwise the optimizer is built from
-        its entry in ``OPTIMIZER_SECTIONS``, or for ``newton`` from the
-        model's curvature, ``hessian(theta)``.
-
-        Args:
-            params: Parameter groups to optimize.
-            warm_start: Whether the run is the warm start, whose Hessian is
-                ``warm_start_hessian``.
-
-        Returns:
-            The constructed optimizer.
-
-        Raises:
-            ValueError: If the configured name is neither registered nor
-                built in.
-        """
-        optimizer_type = hp.optimizer.lower()
-
-        factory = self._registered_factory(optimizer_type)
-        if factory is not None:
-            return factory(self, params)
-
-        if optimizer_type == constants.OptimizerType.NEWTON:
-            hessian = self._model_method(
-                "warm_start_hessian" if warm_start else "hessian"
-            )
-            return newton.Newton(
-                params, hessian, **self._kwargs_for(hp, optimizers_configs.NewtonConfig)
-            )
-
-        if optimizer_type in OPTIMIZER_SECTIONS:
-            target, section = OPTIMIZER_SECTIONS[optimizer_type]
-            kwargs = self._shared_optimizer_kwargs(hp, target)
-            kwargs.update(self._kwargs_for(hp, section))
-            return target(params, **kwargs)
-
-        raise ValueError(f"Unsupported optimizer: {optimizer_type}")
+    def _adopt_registered_schemas(self) -> None:
+        """Validate each section against the schema registered for its method."""
+        for role, section in self.hyperparameters.optimizer_sections.items():
+            try:
+                entry = self._optimizer_entry(section.name)
+            except ValueError:
+                continue
+            if entry.schema is not None and not isinstance(section, entry.schema):
+                section = entry.schema.model_validate(
+                    section.model_dump(exclude_unset=True)
+                )
+                if role == optimizers_configs.MAIN_ROLE:
+                    object.__setattr__(self.hyperparameters, "optimizer", section)
+                elif self.hyperparameters.optimizers is not None:
+                    self.hyperparameters.optimizers[role] = section  # type: ignore[assignment]
 
     def _model_method(self, name: str) -> Callable:
         """Return the model's method name, which an optimizer needs.
 
         Newton needs ``hessian`` (``warm_start_hessian`` in the warm start)
-        and, unless ``newton_tolerance`` is set, ``decrement_tolerance``.
+        and, unless its ``tolerance`` is set, ``decrement_tolerance``.
 
         Raises:
             errors.InvalidArgumentValueError: If the model lacks the method.
@@ -342,8 +531,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         return method
 
     def _get_optimizer_type(self) -> str:
-        """Return the lowercase optimizer type string from hyperparameters."""
-        return self.hyperparameters.optimizer.lower()
+        """Return the main optimizer's method name from hyperparameters."""
+        return next(iter(self.hyperparameters.optimizer_sections.values())).name
 
     @property
     def required_criterion(self) -> Callable:
@@ -376,105 +565,57 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             )
         return self.optimizer
 
-    def _kwargs_for(
-        self, hp: base.DelphiConfig, section: type[pydantic.BaseModel]
-    ) -> dict:
-        """Return the torch keyword arguments a config section declares.
-
-        Each section's fields carry ``serialization_alias`` set to torch's own
-        parameter name, so dumping by alias yields the keyword arguments
-        directly. Fields left as None are dropped so torch applies its own
-        default, and fields without an alias are read by the model instead.
-
-        Args:
-            section: The config section whose fields to collect.
-
-        Returns:
-            Keyword arguments for the torch class that section describes.
-        """
-        return hp.model_dump(
-            by_alias=True,
-            include={
-                name
-                for name, field in section.model_fields.items()
-                if field.serialization_alias
-            },
-            exclude_none=True,
-        )
-
-    def _shared_optimizer_kwargs(self, hp: base.DelphiConfig, target: type) -> dict:
-        """Return the unprefixed optimizer arguments ``target`` accepts.
-
-        ``lr`` and friends are declared on OptimizerConfig rather than on a
-        per-optimizer section because they apply to whichever optimizer is
-        selected, so they are filtered by what the target actually takes.
-
-        Args:
-            target: The torch optimizer class.
-
-        Returns:
-            The subset of shared arguments in the target's signature.
-        """
-        shared = {
-            "lr": hp.lr,
-            "weight_decay": hp.weight_decay,
-            "maximize": hp.maximize,
-            "foreach": hp.foreach,
-            "differentiable": hp.differentiable,
-            "fused": hp.fused,
-        }
-        accepted = inspect.signature(target).parameters
-        return {k: v for k, v in shared.items() if k in accepted and v is not None}
-
     def _create_scheduler(
-        self, hp: base.DelphiConfig, hessian: Optional[Callable[..., ch.Tensor]] = None
+        self,
+        hp: base.DelphiConfig,
+        optimizer: torch.optim.Optimizer,
+        options: Optional[schedulers_configs.SchedulerOptions],
+        hessian: Optional[Callable[..., ch.Tensor]] = None,
     ) -> Optional[torch.optim.lr_scheduler.LRScheduler]:
-        """Create and return the configured learning-rate scheduler, or None.
+        """Create the learning-rate scheduler of one optimizer, or None.
 
         Args:
+            hp: The stage's config, whose budget sets the decay horizons.
+            optimizer: The optimizer to schedule.
+            options: Its scheduler section; None holds the rate constant.
             hessian: The Hessian to read; ``self.hessian`` when None.
         """
-        if hp.constant:
+        if options is None:
             return None
-
-        scheduler_type = self._get_scheduler_type(hp)
-        if not scheduler_type:
-            return None
-
-        if scheduler_type not in SCHEDULER_SECTIONS:
-            raise ValueError(f"Unsupported scheduler: {scheduler_type}")
-
-        base_schedule = self._build_scheduler(hp, scheduler_type, hessian)
-        return self._with_warmup(hp, base_schedule)
+        base_schedule = self._build_scheduler(hp, optimizer, options, hessian)
+        return self._with_warmup(optimizer, options, base_schedule)
 
     def _build_scheduler(
         self,
         hp: base.DelphiConfig,
-        scheduler_type: constants.SchedulerType,
+        optimizer: torch.optim.Optimizer,
+        options: schedulers_configs.SchedulerOptions,
         hessian: Optional[Callable[..., ch.Tensor]] = None,
     ):
-        """Build a scheduler from its config section.
+        """Build a scheduler from its section.
 
         Args:
-            scheduler_type: Key into ``SCHEDULER_SECTIONS``.
+            hp: The stage's config.
+            optimizer: The optimizer to schedule.
+            options: The scheduler's section; its name keys ``SCHEDULER_SECTIONS``.
             hessian: The Hessian to read; ``self.hessian`` when None.
 
         Returns:
             The constructed scheduler.
         """
-        target, section = SCHEDULER_SECTIONS[scheduler_type]
-        kwargs = self._kwargs_for(hp, section)
+        target, _ = SCHEDULER_SECTIONS[constants.SchedulerType(options.name)]
+        kwargs = options.kwargs()
 
         # These cannot come from a section: the horizon is the trainer's, and
         # CyclicLR's max_lr is only known once the optimizer exists.
-        if scheduler_type is constants.SchedulerType.COSINE:
-            kwargs["T_max"] = self._schedule_horizon(hp)
-        elif scheduler_type is constants.SchedulerType.LINEAR:
-            kwargs["total_iters"] = self._schedule_horizon(hp)
-        elif scheduler_type is constants.SchedulerType.CYCLIC:
-            kwargs.setdefault("max_lr", self.required_optimizer.param_groups[0]["lr"])
+        if options.name == constants.SchedulerType.COSINE:
+            kwargs["T_max"] = self._schedule_horizon(hp, options.name)
+        elif options.name == constants.SchedulerType.LINEAR:
+            kwargs["total_iters"] = self._schedule_horizon(hp, options.name)
+        elif options.name == constants.SchedulerType.CYCLIC:
+            kwargs.setdefault("max_lr", optimizer.param_groups[0]["lr"])
             kwargs["cycle_momentum"] = False
-        elif scheduler_type is constants.SchedulerType.FISHER:
+        elif options.name == constants.SchedulerType.FISHER:
             supplied = kwargs.keys() & {"mu", "smoothness"}
             # Skip the sampling round when the caller supplied both.
             if supplied != {"mu", "smoothness"}:
@@ -487,9 +628,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                     current=True, hessian=hessian
                 )
 
-        return target(self.required_optimizer, **kwargs)
+        return target(optimizer, **kwargs)
 
-    def _schedule_horizon(self, hp: base.DelphiConfig) -> int:
+    def _schedule_horizon(self, hp: base.DelphiConfig, scheduler: str) -> int:
         """Return the step budget the cosine and linear schedules decay over.
 
         Returns:
@@ -504,7 +645,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         horizon = hp.iterations or hp.epochs
         if horizon is None:
             raise ValueError(
-                f"{hp.scheduler} needs iterations or epochs "
+                f"{scheduler} needs iterations or epochs "
                 "set; it decays over a fixed number of steps."
             )
         return horizon
@@ -532,7 +673,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             raise NotImplementedError(
                 f"{type(self).__name__} does not implement hessian(), which "
                 f"the {constants.SchedulerType.FISHER.value} scheduler needs; "
-                "set fisher_mu and fisher_smoothness explicitly instead."
+                "set the scheduler's mu and smoothness explicitly instead."
             )
         if hessian is None:
             # nn.Module.__getattr__ types every attribute as a Tensor.
@@ -543,17 +684,22 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         )
 
     def _with_warmup(
-        self, hp: base.DelphiConfig, base_schedule: torch.optim.lr_scheduler.LRScheduler
+        self,
+        optimizer: torch.optim.Optimizer,
+        options: schedulers_configs.SchedulerOptions,
+        base_schedule: torch.optim.lr_scheduler.LRScheduler,
     ) -> torch.optim.lr_scheduler.LRScheduler:
         """Prepend a linear warmup phase to a scheduler when configured.
 
         Args:
+            optimizer: The optimizer the scheduler drives.
+            options: The scheduler's section, which sets ``warmup_steps``.
             base_schedule: The scheduler to wrap.
 
         Returns:
             ``base_schedule`` unchanged, or a SequentialLR that warms up first.
         """
-        warmup_steps = hp.warmup_steps
+        warmup_steps = options.warmup_steps
         is_plateau = isinstance(
             base_schedule, torch.optim.lr_scheduler.ReduceLROnPlateau
         )
@@ -561,35 +707,16 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             return base_schedule
 
         warmup = torch.optim.lr_scheduler.LinearLR(
-            self.required_optimizer,
+            optimizer,
             start_factor=1e-8,
             end_factor=1.0,
             total_iters=warmup_steps,
         )
         return torch.optim.lr_scheduler.SequentialLR(
-            self.required_optimizer,
+            optimizer,
             schedulers=[warmup, base_schedule],
             milestones=[warmup_steps],
         )
-
-    def _get_scheduler_type(
-        self, hp: base.DelphiConfig
-    ) -> Optional[constants.SchedulerType]:
-        """Return the configured scheduler type, or None when none is set.
-
-        Returns:
-            The scheduler type, or None.
-
-        Raises:
-            ValueError: If the configured name is not a known scheduler.
-        """
-        scheduler = hp.scheduler
-        if not scheduler:
-            return None
-        try:
-            return constants.SchedulerType(str(scheduler).lower())
-        except ValueError:
-            raise ValueError(f"Unsupported scheduler: {scheduler}") from None
 
     def _load_checkpoint(self, checkpoint: dict) -> None:
         """Restore the weights, optimizer, scheduler and generator from checkpoint."""

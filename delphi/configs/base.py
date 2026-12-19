@@ -15,6 +15,7 @@ import warnings
 import pydantic
 
 from delphi.base import errors
+from delphi.configs import optimizers
 from delphi.configs.dataset import DatasetConfig
 from delphi.configs.optimizers import OptimizerConfig
 from delphi.utils import constants
@@ -163,18 +164,35 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
 
     @pydantic.model_validator(mode="after")
     def validate_training(self) -> DelphiConfig:
-        """Reject incompatible choices before constructing a model or optimizer."""
+        """Resolve the optimizer sections and reject incompatible choices.
+
+        Raises:
+            ValueError: For an unsupported algorithm, Newton or LBFGS with AMP
+                or accumulation, or both an iteration and an epoch budget.
+        """
+        self.resolve_optimizers()
         if self.algorithm not in self.supported_algorithms:
             raise ValueError(
                 f"{self.algorithm} is unsupported for {type(self).__name__}."
             )
-        if self.optimizer.lower() in (
+        closure_methods = (
             constants.OptimizerType.NEWTON,
             constants.OptimizerType.LBFGS,
+        )
+        if any(
+            section.name in closure_methods
+            for section in self.optimizer_sections.values()
         ) and (self.use_amp or self.accumulate_grad_batches != 1):
             raise ValueError(
-                "Newton and LBFGS need closures. Disable AMP and set accumulate_grad_batches=1."
+                "Newton and LBFGS need closures. Disable AMP and set "
+                "accumulate_grad_batches=1."
             )
+        if (
+            {"epochs", "iterations"} <= self.model_fields_set
+            and self.epochs is not None
+            and self.iterations is not None
+        ):
+            raise ValueError("set one budget, epochs or iterations, not both.")
         return self
 
     supported_algorithms: ClassVar[tuple[constants.AlgorithmType, ...]] = (
@@ -193,8 +211,9 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
             defaults["epochs"] = None
         if "epochs" in self.model_fields_set and self.epochs is not None:
             defaults["iterations"] = None
-        if self.optimizer.lower() == constants.OptimizerType.NEWTON:
-            defaults.update(self._newton_defaults())
+        newton = self._newton_options()
+        if newton is not None:
+            defaults.update(self._newton_defaults(newton))
         resolved = self.model_copy()
         for name in (
             defaults.keys() & type(self).model_fields.keys()
@@ -202,17 +221,27 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
             object.__setattr__(resolved, name, defaults[name])
         return resolved
 
-    def _newton_defaults(self) -> dict[str, Any]:
-        """Supply full batches, constant steps and optional sampling defaults."""
-        defaults: dict[str, Any] = {"batch_size": -1, "scheduler": None}
+    def _newton_options(self) -> Optional[optimizers.NewtonOptions]:
+        """Return the first Newton section, or None if no optimizer is Newton."""
+        for section in self.optimizer_sections.values():
+            if isinstance(section, optimizers.NewtonOptions):
+                return section
+        return None
+
+    def _newton_defaults(self, newton: optimizers.NewtonOptions) -> dict[str, Any]:
+        """Supply full batches, Newton's step budget and sampling defaults.
+
+        Its constant schedule is the section's own default.
+        """
+        defaults: dict[str, Any] = {"batch_size": -1}
         if "epochs" not in self.model_fields_set:
-            defaults["iterations"] = self.newton_max_iter
+            defaults["iterations"] = newton.max_iter
             if "iterations" not in self.model_fields_set:
                 defaults["epochs"] = None
         if self.warm_start_iterations is not None:
-            defaults["warm_start_iterations"] = self.newton_max_iter
-        if self.newton_initial_draws is not None:
-            defaults["num_samples"] = self.newton_initial_draws
+            defaults["warm_start_iterations"] = newton.max_iter
+        if newton.initial_draws is not None:
+            defaults["num_samples"] = newton.initial_draws
         return defaults
 
     @pydantic.model_validator(mode="before")
@@ -229,7 +258,7 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
         # extra="ignore" means a renamed or misspelled key would otherwise
         # train with a silently different value than the caller asked for.
         if isinstance(data, dict):
-            unknown = sorted(set(data) - set(cls.model_fields))
+            unknown = sorted(set(data) - set(cls.model_fields) - optimizers.LEGACY_KEYS)
             if unknown:
                 warnings.warn(
                     f"{cls.__name__} ignores unknown hyperparameters: "

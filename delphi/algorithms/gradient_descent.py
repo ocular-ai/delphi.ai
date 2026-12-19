@@ -34,13 +34,14 @@ class GradientDescent(base.Algorithm):
         super().__init__(stage, model)
         self._accum_step = 0
         self.scaler = ch.cuda.amp.GradScaler() if self.hp.use_amp else None
-        self.optimizer, self.schedule = model.make_optimizer_and_schedule(
+        _, self.schedule = model.make_optimizer_and_schedule(
             stage.checkpoint, warm_start=stage.warm_start, hp=self.hp
         )
         model.validate_before_training()
+        self.optimizer = model.required_optimizer
         self._tolerance: Optional[Callable[[], float]] = None
         if isinstance(self.optimizer, newton.Newton):
-            threshold = self.hp.newton_tolerance
+            threshold = getattr(self.hp.optimizer, "tolerance", None)
             if threshold is None:
                 self._tolerance = model.decrement_tolerance
             else:
