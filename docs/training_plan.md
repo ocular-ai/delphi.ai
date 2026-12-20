@@ -31,6 +31,9 @@ questions record the alternatives considered.
 - **Resume works only within the first phase** and restores only the CPU
   random state, with the model's generator; CUDA state is not restored.
 - **Constrained regression's first solve counts toward `max_solves`.**
+- **An inner L1 solve that hits its iteration limit is still used.**
+  Ending the search on it made learned truncation sets worse; the search
+  counts such solves and names the count in its convergence message.
 - **`GradientDescent` still reports `updates={"optimizer": n}`**, while
   `on_update` uses the role `"main"`.
 - **Not done:** the adversarial port (step 6) and extracting the lasso's

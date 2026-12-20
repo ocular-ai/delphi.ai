@@ -14,10 +14,10 @@ convex combination of the two meeting the constraint is optimal.
 
 Each phase is one inner solve, so ``max_phases`` is the outer budget, and it
 counts the first solve at ``1 / rho``; it is separate from the inner
-solver's own iteration limit and tolerances. ``evaluate`` reports a met
-search as converged, and an inner solve that did not converge as a stop
-that is not: the search ends with the inner solve's diagnostics in the
-message, instead of folding an uncertified fit into the bracket.
+solver's own iteration limit and tolerances. An inner solve that hit its
+limit still narrows the bracket: its fit is approximate rather than wrong,
+and ending the search on it gave worse solutions. ``failures`` counts such
+solves, and ``evaluate`` names the count when it reports the search met.
 
 Usage::
 
@@ -113,6 +113,10 @@ class MultiplierSearch:
         self.multiplier = 1.0 / rho
         self.last: Optional[Fit] = None
         self._meeting = 0.0
+        # Inner solves that hit their iteration limit; their fits are used.
+        self.solves = 0
+        self.failures = 0
+        self.worst_gap = 0.0
 
     def solve(self) -> Fit:
         """Run the inner solve at the current multiplier.
@@ -135,9 +139,9 @@ class MultiplierSearch:
 
         Returns:
             Convergence when a solve touches the lines' meeting point or the
-            first, feasible solve is no better than c = 0; an unconverged
-            ``Convergence`` carrying the inner diagnostics when the inner
-            solve failed; else None.
+            first, feasible solve is no better than c = 0, else None. An
+            inner solve that hit its iteration limit is still used, and
+            counted in ``failures`` and the convergence message.
 
         Raises:
             ValueError: If no solve ran in this phase.
@@ -146,11 +150,13 @@ class MultiplierSearch:
         if fit is None:
             raise ValueError("evaluate needs a solve in the phase.")
         self.last = None
+        self.solves += 1
+        if not fit.converged:
+            self.failures += 1
+            self.worst_gap = max(self.worst_gap, fit.gap)
         first = self.high is None
         if first:
             self.high = fit
-        if not fit.converged:
-            return self._failed(fit, run)
         if first:
             if fit.shortfall >= self.low.shortfall:
                 return self._met(fit.shortfall - self.low.shortfall, 0.0, run)
@@ -209,23 +215,14 @@ class MultiplierSearch:
             value=value,
             tolerance=tolerance,
             steps=run.iterations,
-            message="multiplier",
+            message=self._summary(),
         )
 
-    def _failed(
-        self, fit: Fit, run: delphi.training.RunResult
-    ) -> convergence.Convergence:
-        """Return the unconverged record of a failed inner solve."""
-        return convergence.Convergence(
-            converged=False,
-            criterion=convergence.StopCriterion.MODEL,
-            value=fit.gap,
-            tolerance=0.0,
-            steps=run.iterations,
-            message=(
-                f"inner solve at multiplier {self.multiplier:.4g} did not "
-                f"converge after {fit.iterations} iterations (gap "
-                f"{fit.gap:.2e}, primal residual {fit.primal_residual:.2e}, "
-                f"dual residual {fit.dual_residual:.2e})"
-            ),
+    def _summary(self) -> str:
+        """Name the criterion and any inner solves that hit their limit."""
+        if not self.failures:
+            return "multiplier"
+        return (
+            f"multiplier; {self.failures} of {self.solves} inner solves hit "
+            f"their iteration limit (worst gap {self.worst_gap:.2e})"
         )

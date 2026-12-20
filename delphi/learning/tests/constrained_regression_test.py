@@ -170,16 +170,15 @@ def test_the_solve_budget_counts_the_first_solve():
     assert regression.procedure.limit is not None
 
 
-def test_a_failed_inner_solve_ends_the_search_unconverged_with_a_message():
+def test_inner_solves_at_their_limit_are_used_and_reported():
     positive, reference = _basis_values(seed=0)
     regression = constrained_regression.ConstrainedRegression(
         hyperparameters={"rho": 1e-2, "l1": {"iterations": 2}}
     ).fit(positive, reference)
-    procedure = regression.procedure
-    assert not regression.converged_
-    assert len(procedure.phases) == 1
-    assert procedure.final.metrics["inner_converged"] is False
-    assert "did not converge after 2 iterations" in str(procedure.phase_convergence)
+    phases = regression.procedure.phases
+    assert len(phases) > 1
+    assert phases[0].metrics["inner_converged"] is False
+    assert regression.trainer.phase_policy.failures == len(phases)
     assert regression.coef_ is not None
 
 

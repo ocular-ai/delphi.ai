@@ -65,42 +65,31 @@ def test_a_first_solve_no_better_than_zero_ends_the_search():
     assert met is not None and met.converged
 
 
-@pytest.mark.parametrize("failing_phase", [1, 2])
-def test_a_failed_inner_solve_is_a_stop_that_is_not_convergence(failing_phase):
+def test_a_failed_inner_solve_is_used_and_counted():
+    """An inner solve at its iteration limit still narrows the bracket.
+
+    Its fit is approximate, not wrong: stopping the search on it, rather than
+    using it, made the learned sets worse. The search counts it and reports
+    the count when it stops.
+    """
     calls = []
 
     def flaky(multiplier: float) -> multiplier_search.Fit:
         calls.append(multiplier)
-        return _lagrangian(
-            multiplier,
-            converged=len(calls) != failing_phase,
-            gap=3e-2,
-            iterations=7,
-        )
+        return _lagrangian(multiplier, converged=len(calls) != 2, gap=3e-2)
 
     search = _search(flaky)
-    met = _phase(search)
-    if failing_phase == 2:
-        assert met is None
+    met = None
+    while met is None:
         met = _phase(search)
-    assert met is not None and not met.converged
-    assert "did not converge after 7 iterations" in str(met)
-    assert "gap 3.00e-02" in str(met)
-
-
-def test_a_failed_solve_stays_out_of_the_bracket():
-    calls = []
-
-    def flaky(multiplier: float) -> multiplier_search.Fit:
-        calls.append(multiplier)
-        return _lagrangian(multiplier, converged=len(calls) == 1)
-
-    search = _search(flaky)
-    assert _phase(search) is None
-    feasible = search.high
-    met = _phase(search)
-    assert met is not None and not met.converged
-    assert search.high is feasible and search.low.shortfall == 1.0
+    clean = _search()
+    expected = None
+    while expected is None:
+        expected = _phase(clean)
+    assert search.failures == 1 and search.worst_gap == 3e-2
+    assert met.converged
+    assert "1 of" in str(met) and "3.00e-02" in str(met)
+    assert ch.allclose(search.combination(), clean.combination())
 
 
 def test_evaluate_needs_a_solve_and_the_search_is_never_settled():

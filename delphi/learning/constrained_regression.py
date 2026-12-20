@@ -21,9 +21,8 @@ few solves (``delphi.algorithms.multiplier_search``). The search is the
 model's phase policy: the trainer runs one Lagrangian solve per phase, at
 the point where the bracket's two lines meet, and ``max_solves`` caps the
 phases, counting the first solve at ``1 / rho``. A solve whose inner
-L1 regression did not converge ends the search unconverged, with the
-inner diagnostics in the phase's metrics and in the procedure's
-convergence message.
+L1 regression hit its iteration limit is still used; the phase's metrics
+carry its diagnostics, and the convergence message counts such solves.
 
 Usage::
 
@@ -211,6 +210,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             "inner_gap": fit.gap,
             "inner_primal_residual": fit.primal_residual,
             "inner_dual_residual": fit.dual_residual,
+            "inner_failures": search.failures,
         }
 
     def _current_search(self) -> multiplier_search.MultiplierSearch:
