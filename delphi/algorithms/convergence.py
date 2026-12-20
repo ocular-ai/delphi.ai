@@ -18,7 +18,7 @@ import enum
 import math
 from typing import Optional, Protocol, Union
 
-from delphi.base.errors import InvalidArgumentValueError
+from delphi.base.errors import EstimationError, InvalidArgumentValueError
 from delphi.configs import stopping
 
 
@@ -92,17 +92,22 @@ class Criterion(Protocol):
 
         Raises:
             InvalidArgumentValueError: If a required metric is missing.
+            EstimationError: If a required metric is NaN or infinite.
         """
 
 
 def _read(metrics: Mapping[str, float], name: str) -> float:
-    """Return a required metric, or raise if no one exports it."""
+    """Return a required metric, raising if it is missing or nonfinite."""
     if name not in metrics:
         raise InvalidArgumentValueError(
             f"The metric {name!r} is not exported; a criterion that reads "
             "it would never stop."
         )
-    return float(metrics[name])
+    value = float(metrics[name])
+    # A NaN fails every comparison, so it would pass a below-tolerance test.
+    if not math.isfinite(value):
+        raise EstimationError(f"The metric {name!r} is nonfinite: {value}.")
+    return value
 
 
 class GradientNorm:

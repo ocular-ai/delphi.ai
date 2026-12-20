@@ -106,3 +106,33 @@ def test_rejects_bad_options(options):
     options = {"rho": RHO, "dimension": 1, **options}
     with pytest.raises(ValueError):
         multiplier_search.MultiplierSearch(_lagrangian, **options)
+
+
+def test_an_infeasible_first_solve_raises_the_multiplier_until_feasible():
+    calls = []
+
+    def short_first(multiplier: float) -> multiplier_search.Fit:
+        calls.append(multiplier)
+        if len(calls) == 1:
+            return multiplier_search.Fit(ch.tensor([0.5]), 0.5, 0.5, converged=False)
+        return _lagrangian(multiplier)
+
+    search = _search(short_first)
+    met = None
+    while met is None:
+        met = _phase(search)
+    assert calls[1] == 2 * calls[0]
+    assert met.converged
+    combination = float(search.combination())
+    assert max(1.0 - combination, 0.0) <= RHO + 1e-6
+
+
+def test_a_search_with_no_feasible_solve_returns_the_last_fit():
+    def never_feasible(multiplier: float) -> multiplier_search.Fit:
+        return multiplier_search.Fit(ch.tensor([0.5]), 0.5, 0.5, converged=False)
+
+    search = _search(never_feasible)
+    for _ in range(3):
+        assert _phase(search) is None
+    assert search.high is None
+    assert float(search.combination()) == 0.5

@@ -168,7 +168,7 @@ def test_resuming_at_an_epoch_matches_the_uninterrupted_run_exactly(tmp_path):
     assert resumed.final.iterations == whole.final.iterations
     assert ch.equal(resumed.final.train_losses, whole.final.train_losses)
     assert ch.equal(resumed.final.val_losses, whole.final.val_losses)
-    assert resumed.final.best_loss_index == whole.final.best_loss_index
+    assert resumed.final.best_index == whole.final.best_index
     assert ch.equal(resumed.final.best_params, whole.final.best_params)
     assert ch.equal(second.generator.get_state(), straight.generator.get_state())
 
@@ -180,15 +180,35 @@ def test_resuming_inside_an_epoch_skips_the_batches_already_taken():
         if event.iteration == 6:
             saved.append(trainer.checkpoint_state())
 
+    def epochs(log):
+        def record(trainer, model, event):  # pylint: disable=unused-argument
+            log.append((event.epoch, event.train_loss, event.train_metrics))
+
+        return record
+
+    straight_epochs: list = []
+    resumed_epochs: list = []
     straight = Pair(_settings(val_interval=6), ch.Generator().manual_seed(7))
-    whole = _fit(straight, callbacks={"on_validation_end": [capture]})
+    whole = _fit(
+        straight,
+        callbacks={
+            "on_validation_end": [capture],
+            "on_epoch_end": [epochs(straight_epochs)],
+        },
+    )
     keys = constants.CheckpointKey
     assert saved[0][keys.EPOCH] == 1 and saved[0][keys.BATCH_IN_EPOCH] == 2
     second = Pair(_settings(val_interval=6), ch.Generator().manual_seed(99))
-    resumed = _fit(second, checkpoint=saved[0])
+    resumed = _fit(
+        second,
+        checkpoint=saved[0],
+        callbacks={"on_epoch_end": [epochs(resumed_epochs)]},
+    )
     assert ch.equal(second.a, straight.a) and ch.equal(second.b, straight.b)
     assert ch.equal(resumed.final.train_losses, whole.final.train_losses)
     assert resumed.final.updates == whole.final.updates
+    # The resumed epoch's means include the batches taken before the save.
+    assert resumed_epochs == straight_epochs[1:]
 
 
 @pytest.mark.parametrize(
@@ -286,3 +306,55 @@ def test_a_checkpoint_of_one_optimizer_and_scheduler_still_loads(tmp_path):
         single._load_checkpoint(old)  # pylint: disable=protected-access
     assert single.optimizers["main"].state_dict() == first.optimizers["a"].state_dict()
     assert single.schedules["main"].state_dict() == first.schedules["a"].state_dict()
+
+
+def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
+    class Line(delphi.delphi.DelphiModel[base.DelphiConfig]):
+        defaults = base.DelphiConfig
+
+        def __init__(self, hyperparameters):
+            super().__init__(hyperparameters=hyperparameters)
+            self.mu = ch.nn.Parameter(ch.zeros(1, dtype=ch.float64))
+
+        def loss(self, batch, criterion=None):
+            return (self.mu - batch[1]).square().mean()
+
+        def compute_val_loss(self, batch, criterion=None):
+            return self.loss(batch)
+
+    def line(directory):
+        return Line(
+            {
+                "epochs": 2,
+                "accumulate_grad_batches": 2,
+                "checkpoint_every": 1,
+                "checkpoint_dir": str(directory),
+            }
+        )
+
+    loader = torch.utils.data.DataLoader(
+        torch.utils.data.TensorDataset(
+            ch.zeros(3, 1, dtype=ch.float64), ch.ones(3, dtype=ch.float64)
+        ),
+        batch_size=1,
+    )
+    latest = tmp_path / "whole" / constants.CKPT_NAME_LATEST
+    deferred = []
+
+    def read(trainer, model, event):  # pylint: disable=unused-argument
+        # Before the second epoch's own save, the file holds the deferred one.
+        if event.epoch == 2:
+            deferred.append(ch.load(latest, weights_only=False))
+
+    whole = line(tmp_path / "whole")
+    (tmp_path / "whole").mkdir()
+    procedure = delphi.trainer.Trainer.fit(
+        whole, loader, loader, callbacks={"on_epoch_end": [read]}
+    )
+    assert sum(procedure.final.updates.values()) == 3
+    saved = deferred[0]
+    assert saved[constants.CheckpointKey.BATCH_IN_EPOCH] == 1
+    (tmp_path / "resumed").mkdir()
+    resumed = line(tmp_path / "resumed")
+    delphi.trainer.Trainer.fit(resumed, loader, loader, checkpoint=saved)
+    assert ch.equal(resumed.mu, whole.mu)

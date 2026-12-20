@@ -46,8 +46,9 @@ _PROGRESS_FIELDS = (
     "_update_times",
     "_ema_sum",
     "_ema_steps",
-    "_best_loss_index",
-    "_best_param_index",
+    "_best_index",
+    "_best_params",
+    "_final_params",
     "_updates",
     "_role_updates",
 )
@@ -197,6 +198,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         # Training batches taken in the epoch under way, which a resume skips.
         self._epoch_batches = 0
         self._skip_batches = 0
+        # The training epoch's running means, which a mid-epoch resume restores.
+        self._train_loss = helpers.AverageMeter()
+        self._train_meters: dict[str, helpers.AverageMeter] = {}
+        # A periodic checkpoint waiting for an accumulated update to finish.
+        self._checkpoint_due = False
         self._epoch_rng: Optional[ch.Tensor] = None
         self._resume_rng: Optional[tuple[ch.Tensor, ch.Tensor]] = None
         self._in_epoch = False
@@ -205,8 +211,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self.t_start: float = 0.0
         self.t_end: Optional[float] = None
         self.procedure_duration: Optional[float] = None
-        self._best_loss_index: Optional[int] = None
-        self._best_param_index: Optional[int] = None
+        self._best_index: Optional[int] = None
+        # Kept apart from the sampled param_history so its cadence cannot
+        # replace either iterate with an earlier one.
+        self._best_params: Optional[ch.Tensor] = None
+        self._final_params: Optional[ch.Tensor] = None
         # Either a state_dict (in-memory) or a filesystem path (disk) to the
         # best checkpoint; None when neither saving mode is active.
         self._best_model_state: Optional[Union[dict, str]] = None
@@ -601,7 +610,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 self.settings.checkpoint_every > 0
                 and self.epoch % self.settings.checkpoint_every == 0
             ):
-                self._save_periodic_checkpoint()
+                self._checkpoint_due = True
+            self._save_due_checkpoint()
 
             if self.limit is not None or self.convergence is not None:
                 self.t_end = time()
@@ -644,6 +654,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         training = self.model.training
         if training:
             batches = self._begin_training_epoch(batches)
+            loss_, metric_meters = self._train_loss, self._train_meters
         loss: Optional[ch.Tensor] = None
         for batch in batches:
             if self.model.training:
@@ -670,9 +681,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                     metric_meters[name] = helpers.AverageMeter()
                 metric_meters[name].update(float(value))
             if self.model.training:
+                if self.num_batches is None or self._epoch_batches < self.num_batches:
+                    self._save_due_checkpoint()
                 if self.should_stop():
                     break
                 self._validate(val_loader)
+                if self.convergence is not None:
+                    break
         if training:
             self._epoch_batches, self._in_epoch = 0, False
         self._log_epoch_summary(mode, loss_, metric_meters)
@@ -690,6 +705,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         """
         skip, self._skip_batches = self._skip_batches, 0
         self._epoch_batches, self._in_epoch = skip, True
+        if not skip:
+            self._train_loss, self._train_meters = helpers.AverageMeter(), {}
         self._epoch_rng = ch.random.get_rng_state()
         if not skip:
             return batches
@@ -766,6 +783,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             self._ema_sum = ch.zeros_like(param_vec)
         self._ema_sum = decay * self._ema_sum + (1 - decay) * param_vec
         self._ema_steps += 1
+        self._final_params = param_vec
         # Sample history by completed updates even when batches accumulate.
         if (self._ema_steps - 1) % self.settings.record_params_every == 0:
             self.param_history.append(param_vec)
@@ -869,13 +887,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     def update_best(self, loss: ch.Tensor) -> None:
         """Compare one validation pass with earlier passes at their own iterates."""
         if (
-            self._best_loss_index is None
-            or loss.item() < self.val_losses[self._best_loss_index].item()
+            self._best_index is None
+            or loss.item() < self.val_losses[self._best_index].item()
         ):
-            self._best_loss_index = len(self.val_losses) - 1
-            self._best_param_index = (
-                len(self.param_history) - 1 if self.param_history else None
-            )
+            self._best_index = len(self.val_losses) - 1
+            self._best_params = self._final_params
             self._save_best_model_state()
 
     def _save_best_model_state(self) -> None:
@@ -944,6 +960,10 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             if end_of_epoch == (self.settings.validation_pass == "epoch"):
                 self.epoch_val_losses.append(loss)
                 self.algorithm.after_validation(loss)
+                if not end_of_epoch and self.limit is None and self.convergence is None:
+                    self.convergence = self.algorithm.check_patience(
+                        self.epoch_val_losses
+                    )
         return loss, metrics
 
     def checkpoint_state(self) -> dict:
@@ -1016,7 +1036,16 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             ),
             keys.BEST_MODEL: copy.deepcopy(best),
             keys.RANDOM_STATES: states,
+            keys.EPOCH_MEANS: (
+                copy.deepcopy((vars(self._train_loss), self._meter_states()))
+                if self._in_epoch
+                else None
+            ),
         }
+
+    def _meter_states(self) -> dict[str, dict]:
+        """Return the training metrics' running sums and counts by name."""
+        return {name: vars(meter) for name, meter in self._train_meters.items()}
 
     def _resume(
         self, checkpoint: dict, val_loader: Optional[torch.utils.data.DataLoader]
@@ -1051,6 +1080,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         for name, value in copy.deepcopy(checkpoint[keys.PROGRESS]).items():
             setattr(self, name, value)
         self._restore_best(checkpoint.get(keys.BEST_MODEL))
+        self._restore_epoch_means(checkpoint.get(keys.EPOCH_MEANS))
         states = checkpoint.get(keys.RANDOM_STATES) or {}
         current = states.get(constants.GLOBAL_STATE)
         if current is None:
@@ -1060,6 +1090,18 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         else:
             ch.random.set_rng_state(current)
 
+    def _restore_epoch_means(self, means: Optional[tuple]) -> None:
+        """Take back the running means of the epoch the checkpoint was inside."""
+        if means is None:
+            return
+        loss, metrics = copy.deepcopy(means)
+        self._train_loss = helpers.AverageMeter()
+        vars(self._train_loss).update(loss)
+        self._train_meters = {}
+        for name, state in metrics.items():
+            self._train_meters[name] = helpers.AverageMeter()
+            vars(self._train_meters[name]).update(state)
+
     def _restore_best(self, state: Optional[dict]) -> None:
         """Take back the best model state, on disk when a directory is set."""
         self._best_model_state = state
@@ -1068,6 +1110,12 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             path = os.path.join(ckpt_dir, constants.CKPT_NAME_BEST)
             ch.save(state, path)
             self._best_model_state = path
+
+    def _save_due_checkpoint(self) -> None:
+        """Write a due periodic checkpoint once no update is half accumulated."""
+        if self._checkpoint_due and self.algorithm.at_boundary():
+            self._checkpoint_due = False
+            self._save_periodic_checkpoint()
 
     def _save_periodic_checkpoint(self) -> None:
         """Write ``checkpoint_state`` to ``checkpoint_dir`` for resuming.
@@ -1104,8 +1152,9 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             train_losses=self.stacked_train_losses,
             val_losses=self.stacked_val_losses,
             grad_norms=self.stacked_grad_norms,
-            best_loss_index=self._best_loss_index,
-            best_param_index=self._best_param_index,
+            best_index=self._best_index,
+            best_params=self._best_params,
+            final_params=self._final_params,
             ema_sum=self._ema_sum,
             ema_steps=self._ema_steps,
             iterations=self.iterations,

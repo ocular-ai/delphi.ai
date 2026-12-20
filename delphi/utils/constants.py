@@ -112,6 +112,7 @@ class CheckpointKey(StrEnum):
     PHASE = "phase"
     PROGRESS = "progress"
     BEST_MODEL = "best_model"
+    EPOCH_MEANS = "epoch_means"
 
 
 # The model generator's key in a checkpoint's random-state sub-dict.

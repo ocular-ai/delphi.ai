@@ -423,3 +423,39 @@ def test_early_stopping_gates_the_default_gradient_test_in_a_fit():
     run = _fit(_phased(early_stopping=True, **settings)).final
     assert run.iterations == 1
     assert run.convergence.converged
+
+
+def test_sparse_recording_keeps_the_best_and_final_iterates():
+    def fit(every: int) -> delphi.training.RunResult:
+        model = _phased(
+            iterations=4,
+            lr=1.5,
+            record_params_every=every,
+            validation_pass="interval",
+            val_interval=1,
+        )
+        return _fit(model).final
+
+    dense, sparse = fit(1), fit(5)
+    assert len(sparse.param_history) == 1
+    assert dense.best_index != len(dense.val_losses) - 1
+    assert ch.equal(sparse.best_params, dense.best_params)
+    assert ch.equal(sparse.final_params, dense.final_params)
+
+
+def test_interval_patience_stops_at_the_validation_pass_that_meets_it():
+    model = _phased(
+        iterations=100,
+        early_stopping=True,
+        patience=1,
+        validation_pass="interval",
+        val_interval=10,
+    )
+    loader = torch.utils.data.DataLoader(
+        torch.utils.data.TensorDataset(ch.zeros(200, 1), ch.zeros(200)),
+        batch_size=1,
+    )
+    run = delphi.trainer.Trainer.fit(model, loader, loader).final
+    assert run.iterations == 20
+    assert run.convergence is not None
+    assert run.convergence.criterion is criteria.StopCriterion.PATIENCE

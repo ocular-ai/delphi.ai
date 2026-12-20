@@ -115,6 +115,8 @@ class MultiplierSearch:
         self._meeting = 0.0
         # Inner solves that hit their iteration limit; their fits are used.
         self.solves = 0
+        # The latest solve short of the constraint while no feasible one exists.
+        self._infeasible: Optional[Fit] = None
         self.failures = 0
         self.worst_gap = 0.0
 
@@ -139,9 +141,10 @@ class MultiplierSearch:
 
         Returns:
             Convergence when a solve touches the lines' meeting point or the
-            first, feasible solve is no better than c = 0, else None. An
-            inner solve that hit its iteration limit is still used, and
-            counted in ``failures`` and the convergence message.
+            first feasible solve is no better than c = 0, else None. An inner
+            solve that hit its iteration limit is used and counted in
+            ``failures``, but kept out of the bracket while it misses the
+            constraint and no solve has met it.
 
         Raises:
             ValueError: If no solve ran in this phase.
@@ -154,10 +157,12 @@ class MultiplierSearch:
         if not fit.converged:
             self.failures += 1
             self.worst_gap = max(self.worst_gap, fit.gap)
-        first = self.high is None
-        if first:
+        if self.high is None:
+            # An exact solve at 1 / rho is feasible whenever the constraint is.
+            if fit.shortfall > self.rho and not fit.converged:
+                self._infeasible = fit
+                return None
             self.high = fit
-        if first:
             if fit.shortfall >= self.low.shortfall:
                 return self._met(fit.shortfall - self.low.shortfall, 0.0, run)
             return None
@@ -176,7 +181,13 @@ class MultiplierSearch:
         return None
 
     def prepare_next(self) -> None:
-        """Move the multiplier to where the bracket's lines meet."""
+        """Move the multiplier to where the bracket's lines meet.
+
+        Until a solve meets the constraint, double the multiplier instead.
+        """
+        if self.high is None and self._infeasible is not None:
+            self.multiplier *= 2.0
+            return
         low, high = self.low, self._feasible()
         self.multiplier = (high.mass - low.mass) / (low.shortfall - high.shortfall)
         self._meeting = low.mass + self.multiplier * low.shortfall
@@ -185,8 +196,11 @@ class MultiplierSearch:
         """Return the bracket's combination that meets the constraint.
 
         Returns:
-            Coefficients, with shortfall at most rho when the ends allow.
+            Coefficients, with shortfall at most rho when the ends allow; the
+            latest solve's when none met the constraint.
         """
+        if self.high is None and self._infeasible is not None:
+            return self._infeasible.coefficients
         low, high = self.low, self._feasible()
         weight = 0.0
         if low.shortfall > high.shortfall:

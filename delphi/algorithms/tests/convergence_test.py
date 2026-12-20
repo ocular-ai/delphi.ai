@@ -6,7 +6,7 @@ import math
 import pytest
 
 from delphi.algorithms import convergence
-from delphi.base.errors import InvalidArgumentValueError
+from delphi.base.errors import EstimationError, InvalidArgumentValueError
 
 
 def _run(criterion, sequence):
@@ -93,6 +93,25 @@ def test_loss_change_compares_consecutive_losses():
 def test_a_missing_metric_raises_instead_of_never_stopping(criterion):
     with pytest.raises(InvalidArgumentValueError, match="not exported"):
         criterion.check({"unrelated": 0.0})
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf])
+@pytest.mark.parametrize(
+    "build, metrics, name",
+    [
+        (lambda: convergence.GradientNorm(tol=0.1, window=1), {}, "grad_norm"),
+        (lambda: convergence.Decrement(1.0), {"repaired": 0.0}, "squared_decrement"),
+        (lambda: convergence.LossChange(tol=0.1), {}, "loss"),
+    ],
+)
+def test_a_nonfinite_metric_is_a_numerical_failure(build, metrics, name, value):
+    criterion = build()
+    if name == "loss":
+        criterion.check({"loss": 1.0})
+    if isinstance(criterion, convergence.Decrement):
+        criterion.begin_step()
+    with pytest.raises(EstimationError, match="nonfinite"):
+        criterion.check({**metrics, name: value})
 
 
 @pytest.mark.parametrize(

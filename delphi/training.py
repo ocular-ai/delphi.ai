@@ -93,8 +93,11 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
     train_losses: ch.Tensor
     val_losses: ch.Tensor
     grad_norms: ch.Tensor
-    best_loss_index: Optional[int]
-    best_param_index: Optional[int]
+    # The validation pass with the lowest loss, and the iterates there and
+    # at the end; the iterates are None unless record_params_every > 0.
+    best_index: Optional[int]
+    best_params: Optional[ch.Tensor]
+    final_params: Optional[ch.Tensor]
     ema_sum: Optional[ch.Tensor]
     ema_steps: int
     iterations: int
@@ -139,25 +142,11 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
         return None
 
     @property
-    def best_params(self) -> Optional[ch.Tensor]:
-        """Return the iterate at the best validation loss, or None."""
-        if self.best_param_index is None or self.param_history.numel() == 0:
-            return None
-        return self.param_history[self.best_param_index]
-
-    @property
     def best_loss(self) -> Optional[ch.Tensor]:
         """Return the best validation loss, or None."""
-        if self.best_loss_index is None:
+        if self.best_index is None:
             return None
-        return self.val_losses[self.best_loss_index]
-
-    @property
-    def final_params(self) -> Optional[ch.Tensor]:
-        """Return the last recorded iterate, or None."""
-        if self.param_history.numel() == 0:
-            return None
-        return self.param_history[-1]
+        return self.val_losses[self.best_index]
 
     @property
     def final_loss(self) -> Optional[ch.Tensor]:

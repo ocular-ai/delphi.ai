@@ -127,17 +127,37 @@ class Algorithm:
                 self.hp.loss_tol,
                 len(training),
             )
-        if self.hp.patience is not None and len(validation) > self.hp.patience:
-            split = len(validation) - self.hp.patience
-            if min(validation[split:]) >= min(validation[:split]):
-                return convergence.Convergence(
-                    False,
-                    convergence.StopCriterion.PATIENCE,
-                    float(self.hp.patience),
-                    float(self.hp.patience),
-                    len(validation),
-                )
-        return None
+        return self.check_patience(validation)
+
+    def check_patience(
+        self, validation: Sequence[float]
+    ) -> Optional[convergence.Convergence]:
+        """Stop after ``patience`` validation passes without a new best.
+
+        Runs only with ``early_stopping``; the trainer calls it after each
+        configured validation pass.
+
+        Args:
+            validation: Mean losses of the configured validation passes.
+
+        Returns:
+            A non-converged ``Convergence`` when patience runs out, else None.
+        """
+        patience = self.hp.patience
+        if not self.hp.early_stopping or patience is None:
+            return None
+        if len(validation) <= patience:
+            return None
+        split = len(validation) - patience
+        if min(validation[split:]) < min(validation[:split]):
+            return None
+        return convergence.Convergence(
+            False,
+            convergence.StopCriterion.PATIENCE,
+            float(patience),
+            float(patience),
+            len(validation),
+        )
 
     def converged(
         self, result: delphi.training.RunResult, reason: Optional[str]
