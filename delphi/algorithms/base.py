@@ -4,7 +4,7 @@
 from collections.abc import Sequence
 from typing import Optional
 
-from delphi.algorithms import convergence
+from delphi.algorithms import convergence, phases
 import delphi.delphi
 import delphi.training
 from delphi.utils import constants
@@ -114,19 +114,6 @@ class Algorithm:
                 )
         return None
 
-    def post_phase_hook(
-        self, result: delphi.training.RunResult
-    ) -> tuple[bool, Optional[str]]:
-        """Decide whether another phase is needed.
-
-        Args:
-            result: Record of the completed phase.
-
-        Returns:
-            Whether to stop and the corresponding reason.
-        """
-        return self.model.post_phase_hook(result)
-
     def converged(
         self, result: delphi.training.RunResult, reason: Optional[str]
     ) -> bool:
@@ -144,6 +131,17 @@ class Algorithm:
             and result.convergence is not None
             and result.convergence.converged
         )
+
+    def describe(self, policy: Optional[phases.PhasePolicy] = None) -> str:
+        """Name what ran, for the run's record.
+
+        Args:
+            policy: The phase policy of a main phase, or None.
+
+        Returns:
+            The class name; a composed algorithm adds its parts.
+        """
+        return type(self).__name__
 
     def run_metrics(self) -> dict:
         """Return the model's observations for the completed run."""

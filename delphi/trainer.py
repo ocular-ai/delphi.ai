@@ -16,6 +16,8 @@ import torch.utils.data
 from delphi import callbacks as callbacks_module
 from delphi.algorithms import base as algorithms
 from delphi.algorithms import convergence as criteria
+from delphi.algorithms.convergence import Convergence
+from delphi.algorithms.phases import PhasePolicy
 from delphi.algorithms.plan import TrainingPlan
 from delphi.base.errors import InvalidArgumentValueError
 import delphi.delphi
@@ -64,6 +66,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self._stage: Optional[Stage] = None
         self.result: Optional[RunResult] = None
         self.procedure: Optional[ProcedureResult] = None
+        self.phase_policy: PhasePolicy = plan.phase_policy()
         self._reset_run_state()
 
     @classmethod
@@ -286,12 +289,21 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                     self.plan.warm_start, train_loader, val_loader
                 )
                 self.model.post_warm_start_hook(warm_start)
-            phases, reason = self._train_phases(train_loader, val_loader, checkpoint)
+            phases, reason, met, limit = self._train_phases(
+                train_loader, val_loader, checkpoint
+            )
         self.procedure = ProcedureResult(
             warm_start=warm_start,
             phases=phases,
-            converged=self.algorithm.converged(phases[-1], reason),
+            converged=(
+                met.converged
+                if met is not None
+                else reason != constants.ProcedureStop.RADIUS_LIMIT
+                and self.algorithm.converged(phases[-1], reason)
+            ),
             stop_reason=reason,
+            phase_convergence=met,
+            limit=limit,
             seconds=time() - started,
         )
         self.logger.info(f"stopped after {len(phases)} phase(s): {reason}")
@@ -363,13 +375,24 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         train_loader: Optional[torch.utils.data.DataLoader],
         val_loader: Optional[torch.utils.data.DataLoader],
         checkpoint: Optional[dict],
-    ) -> tuple[tuple[RunResult, ...], Optional[str]]:
-        """Run phases until the model stops them or ``max_phases`` caps them.
+    ) -> tuple[
+        tuple[RunResult, ...],
+        str,
+        Optional[Convergence],
+        Optional[delphi.training.Limit],
+    ]:
+        """Run phases until the policy settles or ``max_phases`` caps them.
+
+        Every finished phase is evaluated, including the last one a cap
+        allows. The policy changes the problem only if another phase follows.
 
         Returns:
-            The phases' records in order, and why no further phase ran.
+            The phases' records in order, why no further phase ran, the
+            criterion the last phase met, if any, and ``Limit.PHASES`` when
+            ``max_phases`` ended them.
         """
         phases: list[RunResult] = []
+        policy = self.phase_policy = self.plan.phase_policy()
         while True:
             stage = Stage(
                 name=f"phase {len(phases) + 1}",
@@ -380,12 +403,37 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             run = self._run_stage(stage, train_loader, val_loader)
             phases.append(run)
             checkpoint = None
+            met = policy.evaluate(run)
+            reason = self._phase_stop(policy, run, met)
             cap = self.settings.max_phases
-            if cap is not None and len(phases) >= cap:
-                return tuple(phases), constants.ProcedureStop.PHASE_LIMIT
-            stop, reason = self.algorithm.post_phase_hook(run)
-            if stop:
-                return tuple(phases), reason
+            capped = cap is not None and len(phases) >= cap
+            if reason is None and capped:
+                reason = constants.ProcedureStop.PHASE_LIMIT
+            if reason is not None:
+                limit = delphi.training.Limit.PHASES if capped else None
+                return tuple(phases), reason, met, limit
+            policy.prepare_next()
+
+    def _phase_stop(
+        self,
+        policy: PhasePolicy,
+        run: RunResult,
+        met: Optional[Convergence],
+    ) -> Optional[str]:
+        """Return why the procedure ends after this phase, or None.
+
+        A model that overrides ``post_phase_hook`` decides for itself.
+        """
+        model_stop, model_reason = self.model.post_phase_hook(run)
+        if met is not None:
+            return str(met.criterion)
+        overridden = (
+            type(self.model).post_phase_hook
+            is not delphi.delphi.DelphiModel.post_phase_hook
+        )
+        if overridden:
+            return model_reason if model_stop else None
+        return policy.settled(run)
 
     def _run_stage(
         self,
@@ -841,7 +889,9 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self.stacked_grad_norms = ch.tensor(self.grad_norms)
         return RunResult(
             stage=stage.name,
-            algorithm=type(self.algorithm).__name__,
+            algorithm=self.algorithm.describe(
+                None if stage.warm_start else self.phase_policy
+            ),
             config=stage.config.model_copy(),
             param_history=self.stacked_param_history,
             train_losses=self.stacked_train_losses,

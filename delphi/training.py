@@ -192,6 +192,10 @@ class ProcedureResult:
     seconds: float
 
     converged: bool = False
+    # The criterion the last phase met, set by the phase policy.
+    phase_convergence: Optional[criteria.Convergence] = None
+    # Set when max_phases ended the procedure.
+    limit: Optional[Limit] = None
 
     @property
     def final(self) -> RunResult:

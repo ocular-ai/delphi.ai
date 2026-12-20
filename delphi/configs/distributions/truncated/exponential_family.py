@@ -2,11 +2,15 @@
 """Configuration models for truncated distribution algorithms."""
 
 from collections.abc import Mapping
-from typing import Any, ClassVar, Literal, Optional
+from typing import Any, ClassVar, Literal, Optional, Union
 
 import pydantic
 
-from delphi.configs.models.psgd import PSGDModelConfig
+from delphi.configs.models.psgd import (
+    PSGDModelConfig,
+    SinglePhaseOptions,
+    WideningSublevelOptions,
+)
 from delphi.utils import constants
 
 
@@ -70,7 +74,9 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         constants.AlgorithmType.PROJECTED,
         constants.AlgorithmType.SUBLEVEL,
     )
-    algorithm: constants.AlgorithmType = constants.AlgorithmType.SUBLEVEL
+    default_algorithm: ClassVar[constants.AlgorithmType] = (
+        constants.AlgorithmType.SUBLEVEL
+    )
     batch_size: int = 10
     tol: float = pydantic.Field(default=1e-1, ge=0.0)
     record_params_every: int = pydantic.Field(default=1, ge=1)
@@ -105,15 +111,32 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
         """The built-in projection for these families is the NLL sublevel set."""
         return "default" if isinstance(value, str) and value == "sublevel" else value
 
+    def legacy_phases(
+        self, algorithm: constants.AlgorithmType, schedule: Optional[str]
+    ) -> Union[SinglePhaseOptions, WideningSublevelOptions]:
+        """Return the legacy policy; ``psgd`` trains one phase.
+
+        Args:
+            algorithm: The legacy algorithm.
+            schedule: The legacy projection schedule, or None.
+
+        Returns:
+            The equivalent ``phases`` section.
+
+        Raises:
+            ValueError: If ``psgd`` is given an expanding schedule.
+        """
+        if algorithm != constants.AlgorithmType.PROJECTED:
+            return super().legacy_phases(algorithm, schedule)
+        if schedule not in (None, "fixed", "auto"):
+            raise ValueError(
+                "Use phases with widening_sublevel for an expanding distribution fit."
+            )
+        return SinglePhaseOptions()
+
     @pydantic.model_validator(mode="after")
     def check_radius(self) -> "TruncatedExponentialFamilyDistributionConfig":
         """Validate that min_radius does not exceed max_radius."""
-        if self.algorithm == constants.AlgorithmType.PROJECTED:
-            if self.projection_schedule not in ("fixed", "auto"):
-                raise ValueError(
-                    "Use progressive_sublevel for an expanding distribution fit."
-                )
-            object.__setattr__(self, "projection_schedule", "fixed")
         if self.min_radius > self.max_radius:
             raise ValueError(
                 f"min_radius ({self.min_radius}) must be <= "

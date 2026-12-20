@@ -3,18 +3,11 @@
 
 from typing import Optional, cast
 
-from delphi.algorithms import base, gradient_descent, progressive_sublevel, psgd
+from delphi.algorithms import base, gradient_descent, phases
 from delphi.base.errors import InvalidArgumentValueError
 from delphi.configs import base as configs
 import delphi.delphi
 import delphi.training
-from delphi.utils import constants
-
-_ALGORITHMS: dict[constants.AlgorithmType, type[base.Algorithm]] = {
-    constants.AlgorithmType.GRADIENT: gradient_descent.GradientDescent,
-    constants.AlgorithmType.PROJECTED: psgd.PSGD,
-    constants.AlgorithmType.SUBLEVEL: progressive_sublevel.ProgressiveSublevel,
-}
 
 
 class TrainingPlan:
@@ -22,7 +15,8 @@ class TrainingPlan:
 
     Attributes:
         model: Problem to train.
-        algorithm: Update class instantiated once per stage.
+        algorithm: Update class instantiated once per stage; by default
+            ``GradientDescent`` with the projector the config selects.
         main: Settings for regular phases.
         warm_start: Optional preliminary stage with its own bound objective.
     """
@@ -54,7 +48,7 @@ class TrainingPlan:
         if self.main.iterations is not None and self.main.epochs is not None:
             raise InvalidArgumentValueError("Choose one budget, iterations or epochs.")
         self.algorithm = algorithm or (
-            base.Algorithm if model.owns_updates else _ALGORITHMS[self.main.algorithm]
+            base.Algorithm if model.owns_updates else gradient_descent.GradientDescent
         )
         self.warm_start: Optional[delphi.training.Stage] = None
         if (
@@ -71,3 +65,11 @@ class TrainingPlan:
                 criterion=model.warm_start_criterion,
                 warm_start=True,
             )
+
+    def phase_policy(self) -> phases.PhasePolicy:
+        """Return a fresh phase policy for one procedure.
+
+        Returns:
+            The policy the main config's ``phases`` section selects.
+        """
+        return phases.from_config(self.main, self.model)

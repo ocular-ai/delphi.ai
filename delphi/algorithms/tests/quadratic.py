@@ -17,7 +17,7 @@ class Settings(psgd.PSGDModelConfig):
     """Allow comparisons of all three procedures on identical data."""
 
     supported_algorithms: ClassVar = tuple(constants.AlgorithmType)
-    algorithm: constants.AlgorithmType = constants.AlgorithmType.GRADIENT
+    project: bool = False
 
 
 class Quadratic(delphi.delphi.DelphiModel[Settings]):
@@ -39,6 +39,9 @@ class Quadratic(delphi.delphi.DelphiModel[Settings]):
         return delphi.training.Stage(
             name="test", config=self.hyperparameters, **options
         )
+
+    def forward(self, x: ch.Tensor) -> ch.Tensor:
+        return self.weight.expand(x.size(0), 1)
 
     def loss(self, batch: Any, criterion: Optional[Callable] = None) -> ch.Tensor:
         return (self.weight - batch).square().sum() / 2

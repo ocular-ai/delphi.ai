@@ -7,10 +7,11 @@ from typing import Optional
 import torch as ch
 import torch.optim.lr_scheduler
 
-from delphi.algorithms import base, convergence
+from delphi.algorithms import base, convergence, phases, projector
 from delphi.base.errors import InvalidArgumentValueError
 from delphi.configs import optimizers as optimizers_configs
 from delphi.configs import stopping
+from delphi.configs.models import psgd
 import delphi.delphi
 import delphi.training
 
@@ -18,8 +19,12 @@ import delphi.training
 class GradientDescent(base.Algorithm):
     """Train a differentiable objective with one optimizer per stage.
 
+    A config that selects a projection set adds a ``Projector``, applied
+    after the model's domain hook on every committed update.
+
     Attributes:
         optimizer: The stage's numerical update rule.
+        projector: The stage's projection, or None.
         schedule: Optional learning rate schedule for committed updates.
         scaler: Gradient scaler for mixed precision, when enabled.
     """
@@ -31,6 +36,9 @@ class GradientDescent(base.Algorithm):
             stage: Objective, configuration and optional checkpoint.
             model: Model providing the scalar loss and parameter groups.
         """
+        self.projector = projector.Projector.select(stage, model)
+        if self.projector is not None:
+            self.projector.start()
         super().__init__(stage, model)
         self._accum_step = 0
         self.scaler = ch.cuda.amp.GradScaler() if self.hp.use_amp else None
@@ -39,6 +47,10 @@ class GradientDescent(base.Algorithm):
         )
         model.validate_before_training()
         self.optimizer = model.required_optimizer
+        # The model restores its mathematical domain first. Optimizer hooks
+        # run once per actual step, including direct calls to optimizer.step.
+        if self.projector is not None:
+            self.projector.attach(self.optimizer)
         self.criteria = self._build_criteria()
 
     def step(self, batch: object) -> delphi.training.StepResult:
@@ -214,3 +226,27 @@ class GradientDescent(base.Algorithm):
         self.scaler.update()
         # GradScaler skips the update and reduces its scale on overflow.
         return loss, self.scaler.get_scale() >= scale
+
+    def describe(self, policy: Optional[phases.PhasePolicy] = None) -> str:
+        """Name the update rule, projector and phase policy that ran."""
+        parts = [f"GradientDescent[{type(self.optimizer).__name__.lower()}]"]
+        if self.projector is not None:
+            parts.append(f"Projector({self.projector.kind})")
+        if policy is not None:
+            parts.append(policy.name)
+        return " + ".join(parts)
+
+    def run_metrics(self) -> dict:
+        """Add the projector's counts for a config with projection fields."""
+        metrics = super().run_metrics()
+        if self.projector is not None:
+            return {**metrics, **self.projector.metrics()}
+        if isinstance(self.hp, psgd.PSGDModelConfig):
+            return {
+                **metrics,
+                "radius": getattr(self.model, "radius", None),
+                "projection_enabled": False,
+                "projections": 0,
+                "projection_distance": 0.0,
+            }
+        return metrics
