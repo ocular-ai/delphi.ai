@@ -231,12 +231,12 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
 
     def training_state(self) -> dict:
         """Return FISTA's iterate, extrapolated point and momentum."""
-        return {"c": self._c, "z": self._z, "t": self._fista_t}
+        return self._fista.state_dict()
 
     def load_training_state(self, state: dict) -> None:
         """Take back what ``training_state`` returned, and re-measure it."""
-        self._c, self._z, self._fista_t = state["c"], state["z"], state["t"]
-        self._measure()
+        self._fista.load_state_dict(state)
+        self._sync()
 
     def train_batch(self, batch: object) -> delphi.training.StepResult:
         """Take one FISTA step.

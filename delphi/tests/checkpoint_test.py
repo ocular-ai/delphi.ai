@@ -259,10 +259,12 @@ def test_a_solver_without_an_optimizer_resumes_exactly(tmp_path):
     second = solver()
     resumed = delphi.trainer.Trainer.fit(second, None, None, checkpoint=checkpoint)
     assert resumed.iterations == 20
-    for name in ("_c", "_z", "_fista_t", "objective_", "gap_"):
-        assert ch.as_tensor(getattr(second, name)).equal(
-            ch.as_tensor(getattr(straight, name))
+    for name, value in second.training_state().items():
+        assert ch.as_tensor(value).equal(
+            ch.as_tensor(straight.training_state()[name])
         )
+    for name in ("objective_", "gap_"):
+        assert getattr(second, name) == getattr(straight, name)
 
 
 def test_a_checkpoint_of_one_optimizer_and_scheduler_still_loads(tmp_path):

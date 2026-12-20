@@ -114,6 +114,19 @@ class Fista:
         self._t = 1.0
         self._measure()
 
+    def state_dict(self) -> dict:
+        """Return the iterate, extrapolated point and momentum."""
+        return {"coef": self.coef, "z": self._z, "t": self._t}
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore what ``state_dict`` returned and re-measure the iterate.
+
+        Args:
+            state: Output of ``state_dict``.
+        """
+        self.coef, self._z, self._t = state["coef"], state["z"], state["t"]
+        self._measure()
+
     def step(self) -> None:
         """Take one proximal gradient step, restarting momentum uphill."""
         n = self._X.size(0)
