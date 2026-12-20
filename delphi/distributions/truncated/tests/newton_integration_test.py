@@ -105,7 +105,7 @@ def test_a_newton_fit_records_how_it_converged():
     )
     ch.manual_seed(0)
     model.fit(torch.distributions.Exponential(1.0).sample([1000, 1]))
-    reason = model.procedure.final.model_stop_reason
+    reason = model.procedure.final.convergence
     assert isinstance(reason, convergence.Convergence) and reason.converged
     assert reason.value <= reason.tolerance
     assert str(reason) in model.summary()
@@ -164,5 +164,5 @@ def test_newton_recovers_the_conditional_mle_on_the_training_split():
     # Above a fixed cut, excesses have the same exponential rate.
     mle = 1 / (model.train_loader_.dataset.S - cutoff).mean(0)
     ch.testing.assert_close(model.avg_rate_, mle, rtol=0.03, atol=0.0)
-    status = model.procedure.final.model_stop_reason
+    status = model.procedure.final.convergence
     assert isinstance(status, convergence.Convergence) and status.converged

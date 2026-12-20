@@ -5,16 +5,45 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import dataclasses
+import enum
 from typing import Optional, Union
+import warnings
 
 import torch as ch
 
-from delphi.algorithms import convergence
+from delphi.algorithms import convergence as criteria
 from delphi.base.errors import InvalidArgumentValueError
 from delphi.configs import base
 from delphi.utils import constants
 
-ModelStopReason = Union[str, convergence.Convergence]
+ModelStopReason = Union[str, criteria.Convergence]
+
+
+class Limit(enum.StrEnum):
+    """The budget a run reached."""
+
+    ITERATIONS = "iterations"
+    EPOCHS = "epochs"
+    PHASES = "phases"
+
+
+_REASONS = {
+    criteria.StopCriterion.GRADIENT_NORM: constants.StopReason.GRAD_TOL,
+    criteria.StopCriterion.LOSS_CHANGE: constants.StopReason.LOSS_TOL,
+    criteria.StopCriterion.EPOCH_LOSS_CHANGE: constants.StopReason.LOSS_TOL,
+    criteria.StopCriterion.PATIENCE: constants.StopReason.EARLY_STOP,
+    criteria.StopCriterion.DECREMENT: constants.StopReason.MODEL_STOP,
+    criteria.StopCriterion.MODEL: constants.StopReason.MODEL_STOP,
+}
+
+
+def _deprecated(name: str, instead: str) -> None:
+    """Warn that the read-only property name has been replaced."""
+    warnings.warn(
+        f"RunResult.{name} is deprecated; read {instead}.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -70,18 +99,44 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
     ema_steps: int
     iterations: int
     epochs: int
-    stop_reason: Optional[constants.StopReason]
     seconds: float
     # Algorithm-specific facts about the run, from the model's run_metrics.
     metrics: dict
-    # Why the model stopped the run, when stop_reason is MODEL_STOP.
-    model_stop_reason: Optional[ModelStopReason] = None
+    # The budget reached, and the criterion met; both when on the same step.
+    # A limit alone cannot prove convergence.
+    limit: Optional[Limit] = None
+    convergence: Optional[criteria.Convergence] = None
 
     updates: dict[str, int] = dataclasses.field(default_factory=dict)
     # Seconds per committed update when the config sets record_times.
     update_times: ch.Tensor = dataclasses.field(
         default_factory=lambda: ch.empty(0, dtype=ch.float64)
     )
+
+    @property
+    def stop_reason(self) -> Optional[constants.StopReason]:
+        """Return the deprecated reason this run ended, from limit and convergence."""
+        _deprecated("stop_reason", "limit and convergence")
+        if self.limit is Limit.ITERATIONS:
+            return constants.StopReason.MAX_ITERATIONS
+        if self.convergence is not None:
+            return _REASONS[self.convergence.criterion]
+        if self.limit is Limit.EPOCHS:
+            return constants.StopReason.MAX_EPOCHS
+        return None
+
+    @property
+    def model_stop_reason(self) -> Optional[ModelStopReason]:
+        """Return the deprecated detail of a model or decrement stop."""
+        _deprecated("model_stop_reason", "convergence")
+        found = self.convergence
+        if found is None:
+            return None
+        if found.criterion is criteria.StopCriterion.MODEL:
+            return found.message
+        if found.criterion is criteria.StopCriterion.DECREMENT:
+            return found
+        return None
 
     @property
     def best_params(self) -> Optional[ch.Tensor]:
@@ -139,6 +194,8 @@ class ProcedureResult:
     converged: bool = False
     # The criterion the last phase met, set by the phase policy.
     phase_convergence: Optional[convergence.Convergence] = None
+    # Set when max_phases ended the procedure.
+    limit: Optional[Limit] = None
 
     @property
     def final(self) -> RunResult:

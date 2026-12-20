@@ -4,7 +4,7 @@
 from collections.abc import Sequence
 from typing import Optional
 
-from delphi.algorithms import phases
+from delphi.algorithms import convergence, phases
 import delphi.delphi
 import delphi.training
 from delphi.utils import constants
@@ -46,13 +46,15 @@ class Algorithm:
         return self.model.train_batch(batch)
 
     def after_step(
-        self, step: delphi.training.StepResult, norms: Sequence[float]
+        self, step: delphi.training.StepResult
     ) -> Optional[delphi.training.ModelStopReason]:
-        """Check convergence only for an executed training update.
+        """Check the model's completion signal after an executed update.
+
+        The step's own stop reason, such as the criterion an algorithm met,
+        comes first. A step without an update is not checked further.
 
         Args:
             step: The current batch result.
-            norms: Gradient norms recorded during this stage.
 
         Returns:
             A completion reason, or None to continue.
@@ -61,13 +63,6 @@ class Algorithm:
             return step.stop_reason
         if not any(step.updates.values()):
             return None
-        if self.hp.early_stopping and self.hp.grad_tol > 0:
-            window = self.hp.grad_tol_window
-            if (
-                len(norms) >= window
-                and sum(norms[-window:]) / window < self.hp.grad_tol
-            ):
-                return constants.StopReason.GRAD_TOL
         stop, reason = self.model.should_stop()
         return (reason or constants.StopReason.MODEL_STOP) if stop else None
 
@@ -80,15 +75,18 @@ class Algorithm:
 
     def after_epoch(
         self, training: Sequence[float], validation: Sequence[float]
-    ) -> Optional[constants.StopReason]:
-        """Check tolerances that require a completed epoch.
+    ) -> Optional[convergence.Convergence]:
+        """Check the early-stopping tests that need a completed epoch.
+
+        Runs only with ``early_stopping``. ``loss_tol`` certifies
+        convergence; ``patience`` only ends the run.
 
         Args:
             training: Mean training losses by epoch.
             validation: Mean validation losses by epoch.
 
         Returns:
-            The satisfied criterion, or None to continue.
+            The test met, or None to continue.
         """
         if not self.hp.early_stopping:
             return None
@@ -97,11 +95,23 @@ class Algorithm:
             and len(training) > 1
             and abs(training[-1] - training[-2]) < self.hp.loss_tol
         ):
-            return constants.StopReason.LOSS_TOL
+            return convergence.Convergence(
+                True,
+                convergence.StopCriterion.EPOCH_LOSS_CHANGE,
+                abs(training[-1] - training[-2]),
+                self.hp.loss_tol,
+                len(training),
+            )
         if self.hp.patience is not None and len(validation) > self.hp.patience:
             split = len(validation) - self.hp.patience
             if min(validation[split:]) >= min(validation[:split]):
-                return constants.StopReason.EARLY_STOP
+                return convergence.Convergence(
+                    False,
+                    convergence.StopCriterion.PATIENCE,
+                    float(self.hp.patience),
+                    float(self.hp.patience),
+                    len(validation),
+                )
         return None
 
     def converged(
@@ -114,12 +124,12 @@ class Algorithm:
             reason: Reason for ending the sequence of phases.
 
         Returns:
-            Whether the procedure satisfied a convergence criterion.
+            Whether the last phase met a criterion that certifies convergence.
         """
-        return reason != constants.ProcedureStop.PHASE_LIMIT and result.stop_reason in (
-            constants.StopReason.GRAD_TOL,
-            constants.StopReason.LOSS_TOL,
-            constants.StopReason.MODEL_STOP,
+        return (
+            reason != constants.ProcedureStop.PHASE_LIMIT
+            and result.convergence is not None
+            and result.convergence.converged
         )
 
     def describe(self, policy: Optional[phases.PhasePolicy] = None) -> str:

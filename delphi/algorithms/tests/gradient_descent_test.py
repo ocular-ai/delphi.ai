@@ -28,7 +28,8 @@ def test_newton_uses_explicit_tolerance_before_model_default():
     result = algorithm.step(0)
     assert result.stop_reason.converged
     assert result.stop_reason.tolerance == 5
-    assert result.metrics["decrement_squared"] == pytest.approx(4)
+    assert result.metrics["squared_decrement"] == pytest.approx(4)
+    assert result.metrics["repaired"] == 0
 
 
 def test_dynamic_tolerance_is_read_before_each_solve(monkeypatch):

@@ -2,7 +2,6 @@
 """Gradient updates with closures or accumulation and mixed precision."""
 
 from collections.abc import Callable
-import math
 from typing import Optional
 
 import torch as ch
@@ -10,9 +9,10 @@ import torch.optim.lr_scheduler
 
 from delphi.algorithms import base, convergence, phases, projector
 from delphi.base.errors import InvalidArgumentValueError
+from delphi.configs import optimizers as optimizers_configs
+from delphi.configs import stopping
 from delphi.configs.models import psgd
 import delphi.delphi
-from delphi.optim import newton
 import delphi.training
 
 
@@ -51,13 +51,7 @@ class GradientDescent(base.Algorithm):
         # run once per actual step, including direct calls to optimizer.step.
         if self.projector is not None:
             self.projector.attach(self.optimizer)
-        self._tolerance: Optional[Callable[[], float]] = None
-        if isinstance(self.optimizer, newton.Newton):
-            threshold = getattr(self.hp.optimizer, "tolerance", None)
-            if threshold is None:
-                self._tolerance = model.decrement_tolerance
-            else:
-                self._tolerance = lambda: threshold
+        self.criteria = self._build_criteria()
 
     def step(self, batch: object) -> delphi.training.StepResult:
         """Run one training batch and report only committed optimizer steps.
@@ -76,10 +70,10 @@ class GradientDescent(base.Algorithm):
                 "Gradient descent requires a training batch."
             )
         self.model.prepare_batch(batch)
-        # Capture before the step. Its measurements may change the next budget.
-        tolerance = self._tolerance() if self._tolerance is not None else None
-        if tolerance is not None and (not math.isfinite(tolerance) or tolerance < 0):
-            raise InvalidArgumentValueError("Invalid decrement tolerance.")
+        for criterion in self.criteria:
+            begin = getattr(criterion, "begin_step", None)
+            if begin is not None:
+                begin()
         if self.scaler is not None or self.hp.accumulate_grad_batches > 1:
             loss, updated = self._accumulate(batch)
         else:
@@ -94,28 +88,91 @@ class GradientDescent(base.Algorithm):
             )
         ):
             self.schedule.step()
-        reason = None
         metrics = self.model.batch_metrics()
-        if (
-            updated
-            and isinstance(self.optimizer, newton.Newton)
-            and tolerance is not None
-        ):
-            diagnostics = self.optimizer.diagnostics
-            if diagnostics is None:
-                raise InvalidArgumentValueError(
-                    "Newton returned a step without diagnostics."
-                )
-            decision = convergence.check_decrement(diagnostics, tolerance)
-            metrics = {**metrics, "decrement_squared": decision.value}
-            if decision.converged:
-                reason = decision
+        stopped = None
+        if updated:
+            exported = self._exported_metrics()
+            metrics = {**metrics, **exported}
+            stopped = self._check(loss, exported)
         return delphi.training.StepResult(
             loss=loss.detach(),
             metrics=metrics,
             updates={"optimizer": int(updated)},
-            stop_reason=reason,
+            stop_reason=stopped,
         )
+
+    def _build_criteria(self) -> list[convergence.Criterion]:
+        """Return the stage's criteria, checking their metrics are exported."""
+        section = self.hp.optimizer_sections.get(optimizers_configs.MAIN_ROLE)
+        tolerance = getattr(section, "tolerance", None)
+        specs = self.hp.stop
+        entry = None
+        if section is not None:
+            entry = self.model._optimizer_entry(section.name)  # pylint: disable=protected-access
+        if specs is None:
+            specs = self._default_specs(entry)
+        criteria = [
+            convergence.build(spec, tolerance, self.model.decrement_tolerance)
+            for spec in specs
+        ]
+        available = {"grad_norm", "loss", *getattr(self.optimizer, "metric_names", ())}
+        available.update(entry.metrics if entry is not None else ())
+        for criterion in criteria:
+            missing = set(criterion.requires) - available
+            if missing:
+                raise InvalidArgumentValueError(
+                    f"{type(criterion).__name__} reads {sorted(missing)}, which "
+                    f"the {type(self.optimizer).__name__} optimizer does not export."
+                )
+        return criteria
+
+    def _default_specs(self, entry) -> list:
+        """Return the optimizer's default criteria that this config enables."""
+        specs: list = []
+        for name in entry.stop if entry is not None else ():
+            if name == "decrement":
+                specs.append(stopping.DecrementSpec())
+            elif not self.hp.early_stopping:
+                continue
+            elif name == "gradient_norm":
+                if self.hp.grad_tol > 0:
+                    specs.append(
+                        stopping.GradientNormSpec(
+                            tol=self.hp.grad_tol, window=self.hp.grad_tol_window
+                        )
+                    )
+            elif name == "loss_change":
+                specs.append(stopping.LossChangeSpec())
+            else:
+                raise InvalidArgumentValueError(f"Unknown stopping criterion {name!r}.")
+        return specs
+
+    def _exported_metrics(self) -> dict[str, float]:
+        """Return what the optimizer measured in its last update."""
+        export = getattr(self.optimizer, "step_metrics", None)
+        return dict(export()) if export is not None else {}
+
+    def _check(
+        self, loss: ch.Tensor, exported: dict[str, float]
+    ) -> Optional[convergence.Convergence]:
+        """Return the first criterion met by the update, after showing all."""
+        needed = {name for criterion in self.criteria for name in criterion.requires}
+        measured = dict(exported)
+        if "grad_norm" in needed:
+            measured["grad_norm"] = self._grad_norm()
+        if "loss" in needed:
+            measured["loss"] = float(loss.detach())
+        results = [criterion.check(measured) for criterion in self.criteria]
+        return next((met for met in results if met is not None), None)
+
+    def _grad_norm(self) -> float:
+        """Return the global L2 norm of the current gradients."""
+        norms = [
+            param.grad.detach().norm()
+            for param in self.model.parameters()
+            if param.requires_grad and param.grad is not None
+        ]
+        return float(ch.stack(norms).norm()) if norms else 0.0
 
     def after_validation(self, loss: float) -> None:
         """Advance a metric-based scheduler once per validated epoch.
