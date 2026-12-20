@@ -260,9 +260,7 @@ def test_a_solver_without_an_optimizer_resumes_exactly(tmp_path):
     resumed = delphi.trainer.Trainer.fit(second, None, None, checkpoint=checkpoint)
     assert resumed.iterations == 20
     for name, value in second.training_state().items():
-        assert ch.as_tensor(value).equal(
-            ch.as_tensor(straight.training_state()[name])
-        )
+        assert ch.as_tensor(value).equal(ch.as_tensor(straight.training_state()[name]))
     for name in ("objective_", "gap_"):
         assert getattr(second, name) == getattr(straight, name)
 

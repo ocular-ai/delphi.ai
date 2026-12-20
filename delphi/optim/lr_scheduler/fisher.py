@@ -80,6 +80,22 @@ class FisherLR(InverseTimeLR):
             group.pop("initial_lr", None)
         super().__init__(optimizer, smoothness / mu, last_epoch)
 
+    def state_dict(self) -> dict:
+        """Return the schedule's state without ``curvature``.
+
+        ``curvature`` is usually a closure over the model, which cannot be
+        pickled into a checkpoint; the model rebuilds it with the schedule.
+        """
+        state = super().state_dict()
+        state.pop("curvature", None)
+        return state
+
+    def load_state_dict(self, state_dict: dict) -> None:
+        """Restore the saved state, keeping this schedule's ``curvature``."""
+        curvature = self.curvature
+        super().load_state_dict(state_dict)
+        self.curvature = curvature
+
     def step(self, epoch=None):  # pylint: disable=arguments-renamed
         """Refresh the constants when one is due, then advance the schedule."""
         upcoming = self.last_epoch + 1
