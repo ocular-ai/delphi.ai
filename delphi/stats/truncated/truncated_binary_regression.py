@@ -12,14 +12,13 @@ import torch as ch
 
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import latent_interval, projection_set
-from delphi.stats.truncated import sampling
-from delphi.stats.truncated.truncated_classification import (
-    TruncatedClassification,
-)
+from delphi.stats.truncated import sampling, truncated_classification
 
 
 class TruncatedBinaryRegression(
-    TruncatedClassification[classification.TruncatedBinaryRegressionConfig]
+    truncated_classification.TruncatedClassification[
+        classification.TruncatedBinaryRegressionConfig
+    ]
 ):
     """Truncated binary regression with a known noise law.
 
@@ -35,7 +34,7 @@ class TruncatedBinaryRegression(
     @staticmethod
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Raise unless y holds both labels 0 and 1, in one column."""
-        TruncatedClassification._check_inputs(X, y)
+        truncated_classification.TruncatedClassification._check_inputs(X, y)
         if y.size(1) != 1 or not ((y == 0) | (y == 1)).all():
             raise ValueError("expected labels in {0, 1} shaped (n, 1).")
         if y.min() == y.max():

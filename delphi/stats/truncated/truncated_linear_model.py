@@ -18,6 +18,7 @@ import torch.nn
 import torch.utils.data
 
 from delphi import callbacks as callbacks_module
+from delphi import trainer as trainer_lib
 from delphi.algorithms import summary as algorithm_summary
 from delphi.configs import base
 from delphi.configs.stats.truncated import linear
@@ -25,7 +26,6 @@ from delphi.distributions.truncated import summary
 from delphi.projection_sets import projection_set
 from delphi.sampling import rng
 from delphi.stats import linear_model
-import delphi.trainer
 from delphi.utils import constants, datasets
 
 _TruncatedConfigT = TypeVar(
@@ -214,7 +214,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self._run_trainer(train_loader, val_loader, callbacks=callbacks)
         return self
 
-    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: trainer_lib.ProcedureResult) -> None:
         """Take the record, then refine the fit with Newton steps."""
         super().adopt(procedure)
         if self._train_loader is not None:

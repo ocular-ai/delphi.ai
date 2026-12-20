@@ -4,10 +4,10 @@
 from collections.abc import Sequence
 from typing import Optional
 
+from delphi import delphi
+from delphi import training as training_lib
 from delphi.algorithms import convergence, phases
 from delphi.configs import base
-import delphi.delphi
-import delphi.training
 from delphi.utils import constants
 
 
@@ -24,16 +24,16 @@ class Algorithm:
         model: The mathematical problem and its parameters.
     """
 
-    def __init__(self, stage: delphi.training.Stage, model: delphi.delphi.DelphiModel):
+    def __init__(self, stage: training_lib.Stage, model: delphi.DelphiModel):
         """Bind the stage and the model for the lifetime of this algorithm.
 
         Args:
             stage: Validated settings and optional warm-start objective.
             model: Model being trained.
         """
-        self.stage: delphi.training.Stage = stage
+        self.stage: training_lib.Stage = stage
         self.hp: base.DelphiConfig = stage.config
-        self.model: delphi.delphi.DelphiModel = model
+        self.model: delphi.DelphiModel = model
         if model.owns_updates:
             model.prepare_owned_updates(self.hp, stage.warm_start)
 
@@ -60,7 +60,7 @@ class Algorithm:
         """
         return True
 
-    def step(self, batch: object) -> delphi.training.StepResult:
+    def step(self, batch: object) -> training_lib.StepResult:
         """Perform one logical update of a self-contained solver.
 
         Args:
@@ -72,8 +72,8 @@ class Algorithm:
         return self.model.train_batch(batch)
 
     def after_step(
-        self, step: delphi.training.StepResult
-    ) -> Optional[delphi.training.ModelStopReason]:
+        self, step: training_lib.StepResult
+    ) -> Optional[training_lib.ModelStopReason]:
         """Check the model's completion signal after an executed update.
 
         The step's own stop reason, such as the criterion an algorithm met,
@@ -160,9 +160,7 @@ class Algorithm:
             len(validation),
         )
 
-    def converged(
-        self, result: delphi.training.RunResult, reason: Optional[str]
-    ) -> bool:
+    def converged(self, result: training_lib.RunResult, reason: Optional[str]) -> bool:
         """Distinguish a met criterion from a depleted budget.
 
         Args:
@@ -191,7 +189,7 @@ class Algorithm:
 
     @classmethod
     def summary_rows(
-        cls, procedure: delphi.training.ProcedureResult
+        cls, procedure: training_lib.ProcedureResult
     ) -> list[tuple[str, str]]:
         """Return report rows specific to this algorithm.
 

@@ -18,7 +18,7 @@ import enum
 import math
 from typing import Optional, Protocol, Union
 
-from delphi.base.errors import EstimationError, InvalidArgumentValueError
+from delphi.base import errors
 from delphi.configs import stopping
 
 
@@ -99,14 +99,14 @@ class Criterion(Protocol):
 def _read(metrics: Mapping[str, float], name: str) -> float:
     """Return a required metric, raising if it is missing or nonfinite."""
     if name not in metrics:
-        raise InvalidArgumentValueError(
+        raise errors.InvalidArgumentValueError(
             f"The metric {name!r} is not exported; a criterion that reads "
             "it would never stop."
         )
     value = float(metrics[name])
     # A NaN fails every comparison, so it would pass a below-tolerance test.
     if not math.isfinite(value):
-        raise EstimationError(f"The metric {name!r} is nonfinite: {value}.")
+        raise errors.EstimationError(f"The metric {name!r} is nonfinite: {value}.")
     return value
 
 
@@ -132,7 +132,7 @@ class GradientNorm:
             InvalidArgumentValueError: If an argument is out of range.
         """
         if not tol >= 0 or window < 1:
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "GradientNorm needs tol >= 0 and window >= 1."
             )
         self.tol = tol
@@ -183,7 +183,7 @@ class Decrement:
             InvalidArgumentValueError: If no tolerance source is given.
         """
         if tolerance is None and default is None:
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "Decrement needs a tolerance or the model's decrement_tolerance."
             )
         source = default if tolerance is None else tolerance
@@ -205,7 +205,7 @@ class Decrement:
         """
         tolerance = self._source()
         if not math.isfinite(tolerance) or tolerance < 0:
-            raise InvalidArgumentValueError("Invalid decrement tolerance.")
+            raise errors.InvalidArgumentValueError("Invalid decrement tolerance.")
         self._pending = tolerance
 
     def check(self, metrics: Mapping[str, float]) -> Optional[Convergence]:
@@ -243,7 +243,7 @@ class LossChange:
             InvalidArgumentValueError: If tol is negative.
         """
         if not tol >= 0:
-            raise InvalidArgumentValueError("LossChange needs tol >= 0.")
+            raise errors.InvalidArgumentValueError("LossChange needs tol >= 0.")
         self.tol = tol
         self._previous: Optional[float] = None
         self._steps = 0

@@ -14,7 +14,7 @@ import torch.nn
 
 from delphi.configs import base
 from delphi.configs.stats import linear
-from delphi.models.statistical import StatisticalModel
+from delphi.models import statistical
 from delphi.utils import constants
 
 _LinearConfigT = TypeVar("_LinearConfigT", bound=linear.LinearModelConfig)
@@ -37,7 +37,7 @@ def require_fitted(value: Optional[_T], name: str) -> _T:
 
 
 class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attributes
-    StatisticalModel[_LinearConfigT], Generic[_LinearConfigT]
+    statistical.StatisticalModel[_LinearConfigT], Generic[_LinearConfigT]
 ):
     """Abstract base of the delphi linear models.
 

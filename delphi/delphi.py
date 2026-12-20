@@ -11,20 +11,20 @@ import torch.optim
 import torch.optim.lr_scheduler
 import torch.utils.data
 
+from delphi import training
 from delphi.base import errors
 from delphi.configs import base
 from delphi.configs import optimizers as optimizers_configs
 from delphi.configs import schedulers as schedulers_configs
 from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
-import delphi.training
 from delphi.utils import constants, helpers
 
 if TYPE_CHECKING:
     from delphi import callbacks as callbacks_module
-    import delphi.trainer
+    from delphi import trainer
 
-ModelStopReason = delphi.training.ModelStopReason
+ModelStopReason = training.ModelStopReason
 
 
 @dataclasses.dataclass(frozen=True)
@@ -220,8 +220,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         self.model: Optional[ch.nn.Module] = None
         # Every optimizer by role; ``optimizer`` is the "main" one.
         self.optimizers: dict[str, torch.optim.Optimizer] = {}
-        self.procedure: Optional[delphi.training.ProcedureResult] = None
-        self.trainer: Optional[delphi.trainer.Trainer] = None
+        self.procedure: Optional[training.ProcedureResult] = None
+        self.trainer: Optional[trainer.Trainer] = None
         self._adopt_registered_schemas()
 
     @property
@@ -857,7 +857,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         overrides it.
         """
 
-    def adopt(self, procedure: delphi.training.ProcedureResult) -> None:
+    def adopt(self, procedure: training.ProcedureResult) -> None:
         """Take the result of a finished fit, before ``on_fit_end`` fires.
 
         The trainer calls this once after the last phase. The default stores
@@ -886,7 +886,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         callbacks: Optional[callbacks_module.Callbacks] = None,
         config: Optional[base.DelphiConfig] = None,
         algorithm: Optional[type] = None,
-    ) -> delphi.training.ProcedureResult:
+    ) -> training.ProcedureResult:
         """Build the trainer, run it and adopt the result.
 
         Args:
@@ -901,27 +901,23 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """
         # Imported here: the trainer and the plan import this module.
         # pylint: disable=import-outside-toplevel,redefined-outer-name,reimported
-        import delphi.algorithms.plan
-        import delphi.trainer
+        from delphi import trainer
+        from delphi.algorithms import plan
 
-        self.trainer = delphi.trainer.Trainer(
-            delphi.algorithms.plan.TrainingPlan(
-                self, config=config, algorithm=algorithm
-            ),
+        self.trainer = trainer.Trainer(
+            plan.TrainingPlan(self, config=config, algorithm=algorithm),
             callbacks=callbacks,
         )
         return self.trainer.run(train_loader, val_loader)
 
-    def post_warm_start_hook(self, result: delphi.training.RunResult) -> None:  # pylint: disable=unused-argument
+    def post_warm_start_hook(self, result: training.RunResult) -> None:  # pylint: disable=unused-argument
         """Hook called with the warm start's record, to adopt its result.
 
         Args:
             result: The warm-start run.
         """
 
-    def post_phase_hook(
-        self, result: delphi.training.RunResult
-    ) -> tuple[bool, Optional[str]]:  # pylint: disable=unused-argument
+    def post_phase_hook(self, result: training.RunResult) -> tuple[bool, Optional[str]]:  # pylint: disable=unused-argument
         """Decide whether the procedure stops after a phase, and prepare the next.
 
         A phase changes the problem, such as a projection budget, and
@@ -1024,7 +1020,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             batch: Observations for the upcoming training step.
         """
 
-    def train_batch(self, batch: object) -> delphi.training.StepResult:
+    def train_batch(self, batch: object) -> training.StepResult:
         """Execute a model-owned solver update.
 
         Args:

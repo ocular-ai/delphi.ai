@@ -6,10 +6,10 @@ from typing import Any, ClassVar, Optional
 
 import pydantic
 
-from delphi.configs.stats.truncated.linear import TruncatedLinearModelConfig
+from delphi.configs.stats.truncated import linear
 
 
-class TruncatedClassificationConfig(TruncatedLinearModelConfig):
+class TruncatedClassificationConfig(linear.TruncatedLinearModelConfig):
     """Configuration shared by the truncated classifiers.
 
     The descent is projected SGD with steps of 1 / (lambda i) from the

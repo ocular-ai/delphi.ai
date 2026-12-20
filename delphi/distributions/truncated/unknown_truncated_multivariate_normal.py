@@ -40,14 +40,13 @@ import torch.nn
 import torch.utils.data
 
 from delphi import callbacks as callbacks_module
+from delphi import oracle, trainer
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
 )
 from delphi.distributions.truncated import distributions, losses
-import delphi.oracle
 from delphi.torchnomials import polynomial
-import delphi.trainer
 from delphi.transformations import standardization
 from delphi.utils import datasets
 
@@ -121,12 +120,12 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self.criterion = losses.UnknownTruncationMultivariateNormalNLL.apply
 
         self.standardization_: Optional[standardization.Standardization] = None
-        self.recovered_set_: Optional[delphi.oracle.RecoveredSet] = None
+        self.recovered_set_: Optional[oracle.RecoveredSet] = None
         self.emp_theta: Optional[ch.Tensor] = None
         self.train_loader_: Optional[torch.utils.data.DataLoader] = None
         self.val_loader_: Optional[torch.utils.data.DataLoader] = None
-        self.trainer: Optional[delphi.trainer.Trainer] = None
-        self.procedure: Optional[delphi.trainer.ProcedureResult] = None
+        self.trainer: Optional[trainer.Trainer] = None
+        self.procedure: Optional[trainer.ProcedureResult] = None
         self.best_params: Optional[ch.Tensor] = None
         self.final_params: Optional[ch.Tensor] = None
         self.ema_params: Optional[ch.Tensor] = None
@@ -195,7 +194,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self.standardization_ = self._standardization().fit(
             ch.cat([hermite_set, descent_set])
         )
-        self.recovered_set_ = delphi.oracle.RecoveredSet(
+        self.recovered_set_ = oracle.RecoveredSet(
             self._degree(len(hermite_set)), self.standardization_
         ).fit(hermite_set)
         self._resolve_projection_set()
@@ -219,7 +218,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self._run_trainer(self.train_loader_, self.val_loader_, callbacks=callbacks)
         return self
 
-    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: trainer.ProcedureResult) -> None:
         """Take the estimates from the last phase."""
         super().adopt(procedure)
         final = procedure.final
@@ -335,7 +334,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
 
     def _fitted(
         self,
-    ) -> tuple[standardization.Standardization, delphi.oracle.RecoveredSet]:
+    ) -> tuple[standardization.Standardization, oracle.RecoveredSet]:
         """Return the standardization and the set estimate.
 
         Raises:
@@ -371,9 +370,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         symmetric = 0.5 * (covariance_matrix + covariance_matrix.T)
         return loc.to(dtype), symmetric.to(dtype)
 
-    def truncation_set(
-        self, theta: Optional[ch.Tensor] = None
-    ) -> delphi.oracle.RecoveredSet:
+    def truncation_set(self, theta: Optional[ch.Tensor] = None) -> oracle.RecoveredSet:
         """Return the set estimate of Theorem 6.
 
         Args:

@@ -6,10 +6,9 @@ from typing import Any, ClassVar, Optional
 
 import torch as ch
 
+from delphi import delphi, training
 from delphi.configs.models import psgd
-import delphi.delphi
-from delphi.projection_sets.projection_set import ProjectionSet
-import delphi.training
+from delphi.projection_sets import projection_set
 from delphi.utils import constants
 
 
@@ -20,7 +19,7 @@ class QuadraticConfig(psgd.PSGDModelConfig):
     project: bool = False
 
 
-class Quadratic(delphi.delphi.DelphiModel[QuadraticConfig]):
+class Quadratic(delphi.DelphiModel[QuadraticConfig]):
     """Minimize half the squared distance from the observation."""
 
     defaults = QuadraticConfig
@@ -30,11 +29,11 @@ class Quadratic(delphi.delphi.DelphiModel[QuadraticConfig]):
     def __init__(self, **config: Any) -> None:
         super().__init__(hyperparameters={"iterations": 5, "scheduler": None, **config})
         self.weight = ch.nn.Parameter(ch.tensor([2.0]))
-        self.projection_set: Optional[ProjectionSet] = None
+        self.projection_set: Optional[projection_set.ProjectionSet] = None
         self.radius: Optional[float] = None
 
-    def stage(self, **options: Any) -> delphi.training.Stage:
-        return delphi.training.Stage(config=self.hyperparameters, **options)
+    def stage(self, **options: Any) -> training.Stage:
+        return training.Stage(config=self.hyperparameters, **options)
 
     def forward(self, x: ch.Tensor) -> ch.Tensor:
         return self.weight.expand(x.size(0), 1)
@@ -48,7 +47,7 @@ class Quadratic(delphi.delphi.DelphiModel[QuadraticConfig]):
     def decrement_tolerance(self) -> float:
         return 0.0
 
-    def default_projection_set(self) -> ProjectionSet:
+    def default_projection_set(self) -> projection_set.ProjectionSet:
         raise AssertionError("No default projection expected")
 
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:

@@ -18,8 +18,8 @@ import warnings
 import pydantic
 import torch as ch
 
-from delphi.configs.models.statistical import StatisticalModelConfig
-from delphi.projection_sets.projection_set import ProjectionSet
+from delphi.configs.models import statistical
+from delphi.projection_sets import projection_set as projection_set_lib
 from delphi.utils import constants
 
 
@@ -67,7 +67,7 @@ PhasesOptions = Annotated[
 ]
 
 
-class PSGDModelConfig(StatisticalModelConfig):
+class PSGDModelConfig(statistical.StatisticalModelConfig):
     """Base config of the models fit by projected SGD over growing radii.
 
     Attributes:
@@ -95,7 +95,7 @@ class PSGDModelConfig(StatisticalModelConfig):
     project: bool = True
     projection_set: Union[
         Literal["default", "none"],
-        pydantic.InstanceOf[ProjectionSet],
+        pydantic.InstanceOf[projection_set_lib.ProjectionSet],
         Callable[[ch.Tensor], ch.Tensor],
     ] = "default"
     phases: PhasesOptions = pydantic.Field(default_factory=SinglePhaseOptions)

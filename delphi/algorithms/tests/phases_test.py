@@ -7,17 +7,17 @@ from typing import Optional
 import pytest
 import torch as ch
 
+from delphi import training
 from delphi.algorithms import phases
-from delphi.base.errors import InvalidArgumentValueError
-from delphi.training import RunResult
+from delphi.base import errors
 from delphi.utils import constants
 
 
 def _run(
     best: Optional[float], projections: int = 1, enabled: bool = True
-) -> RunResult:
+) -> training.RunResult:
     losses = ch.tensor([] if best is None else [best])
-    return RunResult(
+    return training.RunResult(
         stage=constants.StageKind.PHASE,
         phase=1,
         algorithm="test",
@@ -158,7 +158,7 @@ def test_additive_and_geometric_differ_and_the_limit_caps_them():
 
 def test_geometric_widening_needs_a_positive_radius():
     policy, _ = _policy(radius=0.0, schedule="geometric")
-    with pytest.raises(InvalidArgumentValueError, match="positive radius"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="positive radius"):
         policy.prepare_next()
 
 

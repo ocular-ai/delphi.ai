@@ -11,9 +11,9 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
+from delphi import oracle
 from delphi.distributions.truncated import truncated_wishart
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
 from delphi.probability.exponential_family import wishart
 from delphi.utils import helpers as helpers_lib
 
@@ -120,7 +120,7 @@ def test_identity(known):
     _recovers(
         df=ch.tensor([5.0]),
         scale=_SCALE,
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -133,7 +133,7 @@ def test_three_by_three_identity(known):
     _recovers(
         df=ch.tensor([6.0]),
         scale=ch.tensor([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,

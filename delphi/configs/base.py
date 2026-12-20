@@ -15,9 +15,7 @@ import warnings
 import pydantic
 
 from delphi.base import errors
-from delphi.configs import optimizers, stopping
-from delphi.configs.dataset import DatasetConfig
-from delphi.configs.optimizers import OptimizerConfig
+from delphi.configs import dataset, optimizers, stopping
 from delphi.utils import constants
 
 
@@ -194,7 +192,7 @@ class TrainerConfig(WarmStartConfig):
         return self.model_copy(update=update)
 
 
-class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
+class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetConfig):
     """Base for every config the delphi model and trainer consume.
 
     Combining the three concerns here is what lets ``DelphiModel`` read optimizer,

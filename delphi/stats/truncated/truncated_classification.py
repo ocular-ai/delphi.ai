@@ -20,7 +20,7 @@ from delphi.configs import base
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
 from delphi.stats import linear_model
-from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
+from delphi.stats.truncated import truncated_linear_model
 from delphi.utils import constants
 
 _ClassificationConfigT = TypeVar(
@@ -34,7 +34,7 @@ _NAIVE_ITERATIONS = 200
 
 
 class TruncatedClassification(
-    TruncatedLinearModel[_ClassificationConfigT],
+    truncated_linear_model.TruncatedLinearModel[_ClassificationConfigT],
     Generic[_ClassificationConfigT],
     abc.ABC,
 ):

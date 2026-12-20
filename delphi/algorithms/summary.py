@@ -5,13 +5,13 @@ from typing import Optional, Union
 
 import torch as ch
 
+from delphi import training
 from delphi.algorithms import base
-import delphi.training
 from delphi.utils import constants
 
 
 def optimization(
-    procedure: delphi.training.ProcedureResult, algorithm: type[base.Algorithm]
+    procedure: training.ProcedureResult, algorithm: type[base.Algorithm]
 ) -> list[tuple[str, str]]:
     """Return the rows describing how a procedure's descent went.
 
@@ -66,7 +66,7 @@ def scalar(value: Optional[Union[ch.Tensor, float]]) -> str:
     return "n/a" if value is None else f"{float(value):.6f}"
 
 
-def _stop_reason(run: delphi.training.RunResult) -> str:
+def _stop_reason(run: training.RunResult) -> str:
     """Return what ended run: the criterion met, else the budget reached."""
     if run.convergence is not None:
         return str(run.convergence)

@@ -4,7 +4,7 @@
 import pytest
 import torch as ch
 
-from delphi.algorithms.convergence import StopCriterion
+from delphi.algorithms import convergence
 from delphi.stats.linear import lasso
 
 
@@ -145,7 +145,7 @@ def test_runs_through_the_trainer_without_an_optimizer():
     X, y = _sparse_problem(100, 50, seed=9)
     fit = lasso.Lasso(0.1).fit(X, y)
     assert fit.optimizer is None
-    assert fit.procedure.final.convergence.criterion == StopCriterion.MODEL
+    assert fit.procedure.final.convergence.criterion == convergence.StopCriterion.MODEL
     assert fit.procedure.series("gap")[-1] == fit.gap_
 
 

@@ -7,9 +7,9 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
+from delphi import oracle
 from delphi.distributions.truncated import truncated_logarithmic
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
 from delphi.probability.exponential_family import logarithmic
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -81,7 +81,7 @@ def test_two_dimensions_random_half_space(known):
 def test_one_dimension_identity(known):
     _recovers(
         probs=ch.tensor([0.9]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -93,7 +93,7 @@ def test_one_dimension_identity(known):
 def test_ten_dimensions_identity(known):
     _recovers(
         probs=ch.linspace(0.5, 0.95, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,

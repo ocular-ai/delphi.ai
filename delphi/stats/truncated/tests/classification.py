@@ -20,7 +20,7 @@ import torch as ch
 import torch.distributions
 import torch.nn.functional
 
-import delphi.oracle
+from delphi import oracle
 from delphi.stats.truncated import sampling
 from delphi.utils import constants
 
@@ -450,7 +450,7 @@ def simulate_multinomial(  # pylint: disable=too-many-arguments
     # Forked so the population leaves the fit's random draws as they were.
     with ch.random.fork_rng():
         population_X, population_z = _survivors(  # pylint: disable=invalid-name
-            latent, delphi.oracle.Identity(), _POPULATION, covariance, seed + 1
+            latent, oracle.Identity(), _POPULATION, covariance, seed + 1
         )
     return Simulation(
         X=X,

@@ -447,9 +447,9 @@ truncated unless the learned set holds more than `1 - beta / 2` of the
 reference.
 
 ```python
-import delphi.detection.truncation
+from delphi.detection import truncation
 
-detector = delphi.detection.truncation.TruncationDetector(
+detector = truncation.TruncationDetector(
     hermite.Hermite(4, 2, prob=True, norm=True), beta=0.2
 ).fit(positive, truth)
 detector.truncated_, detector.reference_mass_
@@ -864,7 +864,7 @@ to `Trainer.fit` with loaders that replay the same epoch order:
 ```python
 path = f"{directory}/{constants.CKPT_NAME_LATEST}"
 checkpoint = ch.load(path, weights_only=False)
-delphi.trainer.Trainer.fit(
+trainer.Trainer.fit(
     model, train_loader, val_loader, checkpoint=checkpoint
 )
 ```
@@ -887,12 +887,11 @@ optimizer, or `None`; read the config's section with `optimizer_options(role)`.
 import torch as ch
 import torch.utils.data
 
+from delphi import delphi, trainer
 from delphi.configs import base
-import delphi.delphi
-import delphi.trainer
 
 
-class Regression(delphi.delphi.DelphiModel[base.DelphiConfig]):
+class Regression(delphi.DelphiModel[base.DelphiConfig]):
     """Linear regression with a ridge penalty and a faster bias."""
 
     defaults = base.DelphiConfig
@@ -927,7 +926,7 @@ loader = torch.utils.data.DataLoader(
     torch.utils.data.TensorDataset(x, y), batch_size=32
 )
 model = Regression(3, hyperparameters={"iterations": 100})
-procedure = delphi.trainer.Trainer.fit(model, loader, loader)
+procedure = trainer.Trainer.fit(model, loader, loader)
 ```
 
 A model that changes its problem between runs supplies a **phase policy** by

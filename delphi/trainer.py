@@ -16,21 +16,21 @@ import torch.optim.lr_scheduler
 import torch.utils.data
 
 from delphi import callbacks as callbacks_module
+from delphi import delphi
+from delphi import training as training_lib
 from delphi.algorithms import base as algorithms
+from delphi.algorithms import convergence
 from delphi.algorithms import convergence as criteria
-from delphi.algorithms.convergence import Convergence
-from delphi.algorithms.phases import PhasePolicy
-from delphi.algorithms.plan import TrainingPlan
-from delphi.base.errors import InvalidArgumentValueError
-import delphi.delphi
+from delphi.algorithms import phases as phases_lib
+from delphi.algorithms import plan as plan_lib
+from delphi.base import errors
 from delphi.sampling import rng
-import delphi.training
 from delphi.utils import constants, helpers
 
 # Keep the existing public result types available from delphi.trainer.
-RunResult = delphi.training.RunResult
-ProcedureResult = delphi.training.ProcedureResult
-Stage = delphi.training.Stage
+RunResult = training_lib.RunResult
+ProcedureResult = training_lib.ProcedureResult
+Stage = training_lib.Stage
 
 
 # The run's state a checkpoint carries so a resumed run's record matches an
@@ -71,7 +71,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def __init__(
         self,
-        plan: TrainingPlan,
+        plan: plan_lib.TrainingPlan,
         *,
         store: Optional[Store] = None,
         callbacks: Optional[callbacks_module.Callbacks] = None,
@@ -87,11 +87,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             callbacks: Observers for this trainer's runs; see
                 ``delphi.callbacks``. They follow those the config names.
         """
-        if not isinstance(plan, TrainingPlan):
-            raise InvalidArgumentValueError("Trainer requires a TrainingPlan.")
+        if not isinstance(plan, plan_lib.TrainingPlan):
+            raise errors.InvalidArgumentValueError("Trainer requires a TrainingPlan.")
         self.plan = plan
         self.model = plan.model
-        self.settings = delphi.training.RunSettings.from_config(plan.main)
+        self.settings = training_lib.RunSettings.from_config(plan.main)
         self._algorithm: Optional[algorithms.Algorithm] = None
         self.logger: logging.Logger = logging.getLogger(__name__)
         self._store: Optional[Store] = store
@@ -101,13 +101,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self._stage: Optional[Stage] = None
         self.result: Optional[RunResult] = None
         self.procedure: Optional[ProcedureResult] = None
-        self.phase_policy: PhasePolicy = plan.phase_policy()
+        self.phase_policy: phases_lib.PhasePolicy = plan.phase_policy()
         self._reset_run_state()
 
     @classmethod
     def fit(  # pylint: disable=too-many-arguments
         cls,
-        model: delphi.delphi.DelphiModel,
+        model: delphi.DelphiModel,
         train_loader: Optional[torch.utils.data.DataLoader],
         val_loader: Optional[torch.utils.data.DataLoader],
         *,
@@ -145,7 +145,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             ValueError: As ``run``.
         """
         trainer = cls(
-            TrainingPlan(model, config=config, algorithm=algorithm),
+            plan_lib.TrainingPlan(model, config=config, algorithm=algorithm),
             callbacks=callbacks,
         )
         return trainer.run(train_loader, val_loader, checkpoint=checkpoint, adopt=adopt)
@@ -158,7 +158,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             InvalidArgumentValueError: If training has not begun.
         """
         if self._algorithm is None:
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "Start a training stage before requesting an algorithm."
             )
         return self._algorithm
@@ -219,13 +219,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         # Either a state_dict (in-memory) or a filesystem path (disk) to the
         # best checkpoint; None when neither saving mode is active.
         self._best_model_state: Optional[Union[dict, str]] = None
-        self.limit: Optional[delphi.training.Limit] = None
+        self.limit: Optional[training_lib.Limit] = None
         self.convergence: Optional[criteria.Convergence] = None
         # Size of the training dataset; set by train_model for ELBO scaling etc.
         self.dataset_size: Optional[int] = None
 
         self._updates: dict[str, int] = {}
-        self._last_step = delphi.training.StepResult()
+        self._last_step = training_lib.StepResult()
         # Most recent global gradient L2 norm; set every step regardless of
         # record_params_every so it is always available for logging.
         self._last_grad_norm: Optional[float] = None
@@ -460,8 +460,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     ) -> tuple[
         tuple[RunResult, ...],
         str,
-        Optional[Convergence],
-        Optional[delphi.training.Limit],
+        Optional[convergence.Convergence],
+        Optional[training_lib.Limit],
     ]:
         """Run phases until the policy settles or ``max_phases`` caps them.
 
@@ -492,15 +492,15 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             if reason is None and capped:
                 reason = constants.ProcedureStop.PHASE_LIMIT
             if reason is not None:
-                limit = delphi.training.Limit.PHASES if capped else None
+                limit = training_lib.Limit.PHASES if capped else None
                 return tuple(phases), reason, met, limit
             policy.prepare_next()
 
     def _phase_stop(
         self,
-        policy: PhasePolicy,
+        policy: phases_lib.PhasePolicy,
         run: RunResult,
-        met: Optional[Convergence],
+        met: Optional[convergence.Convergence],
     ) -> Optional[str]:
         """Return why the procedure ends after this phase, or None.
 
@@ -510,8 +510,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         if met is not None:
             return str(met.criterion)
         overridden = (
-            type(self.model).post_phase_hook
-            is not delphi.delphi.DelphiModel.post_phase_hook
+            type(self.model).post_phase_hook is not delphi.DelphiModel.post_phase_hook
         )
         if overridden:
             return model_reason if model_stop else None
@@ -526,7 +525,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         """Run a stage without changing the model's estimator config."""
         self._reset_run_state()
         self._stage = stage
-        self.settings = delphi.training.RunSettings.from_config(stage.config)
+        self.settings = training_lib.RunSettings.from_config(stage.config)
         handle = None
         try:
             self._emit("on_phase_start", callbacks_module.PhaseStartEvent(stage))
@@ -578,7 +577,9 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             before = self.iterations
             train_loss, train_metrics = self.run_epoch(train_loader, val_loader)
             if self.iterations == before:
-                raise InvalidArgumentValueError("Training loader yielded no batches.")
+                raise errors.InvalidArgumentValueError(
+                    "Training loader yielded no batches."
+                )
             if train_loss is not None:
                 self.epoch_train_losses.append(train_loss)
 
@@ -592,7 +593,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                     self.settings.epochs is not None
                     and self.epoch >= self.settings.epochs
                 ):
-                    self.limit = delphi.training.Limit.EPOCHS
+                    self.limit = training_lib.Limit.EPOCHS
 
             self._emit(
                 "on_epoch_end",
@@ -843,7 +844,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             self.settings.iterations is not None
             and self.iterations >= self.settings.iterations
         ):
-            self.limit = delphi.training.Limit.ITERATIONS
+            self.limit = training_lib.Limit.ITERATIONS
         decision = self.algorithm.after_step(self._last_step)
         if isinstance(decision, criteria.Convergence):
             self.convergence = decision
@@ -995,9 +996,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 before its end.
         """
         if self._stage is None or self._algorithm is None:
-            raise InvalidArgumentValueError("Checkpoint while a stage is running.")
+            raise errors.InvalidArgumentValueError(
+                "Checkpoint while a stage is running."
+            )
         if self._in_step or not self._algorithm.at_boundary():
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "Checkpoint between updates: this one is inside an update or "
                 "between the batches of an accumulated one."
             )
@@ -1006,7 +1009,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             and self.num_batches is not None
             and self._epoch_batches >= self.num_batches
         ):
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "Checkpoint at the epoch's end, not after its last batch."
             )
         keys = constants.CheckpointKey

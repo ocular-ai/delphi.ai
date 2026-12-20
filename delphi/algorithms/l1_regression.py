@@ -19,17 +19,14 @@ from typing import Optional
 import torch as ch
 
 from delphi import callbacks as callbacks_module
+from delphi import delphi, trainer, training
 from delphi.algorithms import interior_point
 from delphi.configs import base
 from delphi.configs.algorithms import l1_regression as l1_regression_configs
-import delphi.delphi
-from delphi.delphi import DelphiModel
-import delphi.trainer
-import delphi.training
 
 
 class L1Regression(  # pylint: disable=too-many-instance-attributes
-    DelphiModel[l1_regression_configs.L1RegressionConfig]
+    delphi.DelphiModel[l1_regression_configs.L1RegressionConfig]
 ):
     """Weighted least absolute deviations, by an interior point method.
 
@@ -117,7 +114,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         self._run_trainer(None, None, callbacks=callbacks)
         return self
 
-    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: trainer.ProcedureResult) -> None:
         """Report the iterate in the dtype of the features."""
         super().adopt(procedure)
         self.coef_ = self._interior_point.coef.to(self._dtype)
@@ -142,7 +139,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         self.gap_ = solver.gap
         self.primal_residual_, self.dual_residual_ = solver.residuals()
 
-    def train_batch(self, batch: object) -> delphi.training.StepResult:
+    def train_batch(self, batch: object) -> training.StepResult:
         """Take one predictor-corrector Newton step.
 
         Args:
@@ -153,13 +150,13 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         """
         self._interior_point.step()
         self._sync()
-        return delphi.training.StepResult(
+        return training.StepResult(
             loss=ch.tensor(self.objective_), updates={"solver": 1}
         )
 
     def should_stop(
         self,
-    ) -> tuple[bool, Optional[delphi.delphi.ModelStopReason]]:
+    ) -> tuple[bool, Optional[delphi.ModelStopReason]]:
         """Stop once the duality gap and both residuals meet the tolerance."""
         stop, reason = super().should_stop()
         if stop:

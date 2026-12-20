@@ -7,18 +7,17 @@ import pydantic
 import pytest
 import torch
 
+from delphi import delphi
 from delphi.base import errors
 from delphi.configs import base, optimizers
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import regression
-import delphi.delphi
-from delphi.delphi import DelphiModel
 from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
 
-class Model(DelphiModel[regression.TruncatedRegressionConfig]):
+class Model(delphi.DelphiModel[regression.TruncatedRegressionConfig]):
     """Minimal concrete model with a parameter to optimize."""
 
     defaults = regression.TruncatedRegressionConfig
@@ -28,7 +27,7 @@ class Model(DelphiModel[regression.TruncatedRegressionConfig]):
         self.linear = torch.nn.Linear(2, 1)
 
 
-class SiblingModel(DelphiModel[regression.TruncatedRegressionConfig]):
+class SiblingModel(delphi.DelphiModel[regression.TruncatedRegressionConfig]):
     """A sibling of Model, deriving from DelphiModel independently.
 
     Separate from Model rather than a child of it, because inheriting a
@@ -63,7 +62,7 @@ def test_builtin_optimizers_build_from_their_sections() -> None:
 
 def test_every_scheduler_builds() -> None:
     """Each scheduler is constructed from its section."""
-    for name, (target, _) in delphi.delphi.SCHEDULER_SECTIONS.items():
+    for name, (target, _) in delphi.SCHEDULER_SECTIONS.items():
         scheduler: dict = {"name": name.value}
         if name is constants.SchedulerType.FISHER:
             # Model declares no hessian(), which is the path a caller takes
@@ -113,7 +112,7 @@ def test_global_registration_reaches_models_defined_earlier() -> None:
     the user registers afterwards. Resolving along the MRO rather than copying
     at class-definition time is what makes it work.
     """
-    DelphiModel.register_optimizer(
+    delphi.DelphiModel.register_optimizer(
         "late_probe", lambda model, params: torch.optim.RMSprop(params, lr=0.3)
     )
     optimizer, _ = Model(
@@ -137,7 +136,9 @@ def test_registration_does_not_leak_to_siblings_or_the_base() -> None:
     assert Child(probe)._optimizer_entry("isolated_probe").factory is factory  # pylint: disable=protected-access
     with pytest.raises(ValueError, match="Unsupported optimizer"):
         SiblingModel(probe)._optimizer_entry("isolated_probe")  # pylint: disable=protected-access
-    assert "isolated_probe" not in DelphiModel.__dict__.get("_OPTIMIZER_REGISTRY", {})
+    assert "isolated_probe" not in delphi.DelphiModel.__dict__.get(
+        "_OPTIMIZER_REGISTRY", {}
+    )
 
 
 def test_registered_factory_overrides_a_builtin_for_that_model_only() -> None:
@@ -239,7 +240,7 @@ def test_sgd_keeps_the_model_defaults() -> None:
     assert Model({}).hyperparameters.batch_size == default.batch_size
 
 
-class Scalars(DelphiModel[base.DelphiConfig]):
+class Scalars(delphi.DelphiModel[base.DelphiConfig]):
     """Two disjoint scalar parameters, as a two-network model has."""
 
     defaults = base.DelphiConfig
@@ -403,9 +404,9 @@ def test_a_registered_factory_receives_its_validated_options() -> None:
     assert model._optimizer_entry("rms").stop == ("gradient_norm",)  # pylint: disable=protected-access
     with pytest.raises(pydantic.ValidationError, match="alpha"):
         Registered({"optimizer": {"name": "rms", "alpha": -1.0}})
-    assert delphi.delphi.OPTIMIZERS["newton"].stop == ("decrement",)
-    assert delphi.delphi.OPTIMIZERS["sgd"].stop == ("gradient_norm",)
-    assert delphi.delphi.OPTIMIZERS["lbfgs"].stop == ("loss_change",)
+    assert delphi.OPTIMIZERS["newton"].stop == ("decrement",)
+    assert delphi.OPTIMIZERS["sgd"].stop == ("gradient_norm",)
+    assert delphi.OPTIMIZERS["lbfgs"].stop == ("loss_change",)
 
 
 def test_building_optimizers_leaves_the_config_and_later_fits_unchanged() -> None:

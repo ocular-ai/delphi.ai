@@ -37,13 +37,13 @@ import warnings
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.algorithms import constrained_regression
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.pu_learning import constrained_regression_set
-import delphi.oracle
 from delphi.sampling import rejection, rng
-import delphi.torchnomials.polynomial
+from delphi.torchnomials import polynomial as polynomial_lib
 
 
 def _fraction(inside: ch.Tensor) -> float:
@@ -52,7 +52,7 @@ def _fraction(inside: ch.Tensor) -> float:
 
 
 class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
-    delphi.oracle.Oracle
+    oracle.Oracle
 ):
     """A set fit by Iterative-Constrained-Regression to positive samples.
 
@@ -76,7 +76,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
 
     def __init__(
         self,
-        polynomial: delphi.torchnomials.polynomial.Polynomial,
+        polynomial: polynomial_lib.Polynomial,
         *,
         hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
@@ -97,12 +97,12 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             constrained_regression_set.ConstrainedRegressionSetConfig,
             hyperparameters,
         )
-        self.hypotheses_: tuple[list[delphi.oracle.PolynomialThreshold], ...] = ()
+        self.hypotheses_: tuple[list[oracle.PolynomialThreshold], ...] = ()
         self.kept_: tuple[int, ...] = ()
         self.rounds_: tuple[int, ...] = ()
         self.reference_mass_: tuple[float, ...] = ()
         self.coverage_: Optional[float] = None
-        self._set: Optional[delphi.oracle.Intersection] = None
+        self._set: Optional[oracle.Intersection] = None
 
     def fit(
         self,
@@ -152,9 +152,9 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         self.hypotheses_ = tuple(
             self._rounds(train, reference) for reference in references
         )
-        sets = [delphi.oracle.Intersection(rounds) for rounds in self.hypotheses_]
+        sets = [oracle.Intersection(rounds) for rounds in self.hypotheses_]
         self.kept_ = (0,) if len(references) == 1 else self._keep(sets, holdout)
-        self._set = delphi.oracle.Intersection([sets[i] for i in self.kept_])
+        self._set = oracle.Intersection([sets[i] for i in self.kept_])
         self.rounds_ = tuple(len(rounds) for rounds in self.hypotheses_)
         self.reference_mass_ = tuple(
             _fraction(self._set(self._draw(reference))) for reference in references
@@ -164,10 +164,10 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
 
     def _rounds(
         self, positive: ch.Tensor, reference: torch.distributions.Distribution
-    ) -> list[delphi.oracle.PolynomialThreshold]:
+    ) -> list[oracle.PolynomialThreshold]:
         """Run Iterative-Constrained-Regression; return each round's set."""
-        hypotheses: list[delphi.oracle.PolynomialThreshold] = []
-        current = delphi.oracle.Intersection(hypotheses)
+        hypotheses: list[oracle.PolynomialThreshold] = []
+        current = oracle.Intersection(hypotheses)
         for _ in range(self.hyperparameters.rounds):
             inside = positive[current(positive)]
             if hypotheses and (
@@ -177,15 +177,15 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             ):
                 break
             hypotheses.append(self._boosted(inside, reference, current))
-            current = delphi.oracle.Intersection(hypotheses)
+            current = oracle.Intersection(hypotheses)
         return hypotheses
 
     def _boosted(
         self,
         positive: ch.Tensor,
         reference: torch.distributions.Distribution,
-        phi: delphi.oracle.Intersection,
-    ) -> delphi.oracle.PolynomialThreshold:
+        phi: oracle.Intersection,
+    ) -> oracle.PolynomialThreshold:
         """Run Boosted-Constrained-Regression within phi, the sets so far."""
         fits = [
             self._fit_set(
@@ -217,11 +217,11 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
 
     def _fit_set(
         self, positive: ch.Tensor, reference: ch.Tensor
-    ) -> delphi.oracle.PolynomialThreshold:
+    ) -> oracle.PolynomialThreshold:
         """Fit Constrained Regression once; threshold at ``1 - sqrt(rho)``."""
         # Each fit reassigns only the coefficients; a deep copy would break
         # torch's weak reference from an inverse transform to its forward map.
-        hypothesis = delphi.oracle.PolynomialThreshold(copy.copy(self.polynomial))
+        hypothesis = oracle.PolynomialThreshold(copy.copy(self.polynomial))
         basis = hypothesis.polynomial
         basis.coefficients = (
             constrained_regression.ConstrainedRegression(
@@ -240,7 +240,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         return hypothesis
 
     def _keep(
-        self, sets: Sequence[delphi.oracle.Intersection], holdout: ch.Tensor
+        self, sets: Sequence[oracle.Intersection], holdout: ch.Tensor
     ) -> tuple[int, ...]:
         """Return the references whose set holds enough of the holdout."""
         misses = [1.0 - _fraction(learned(holdout)) for learned in sets]

@@ -3,8 +3,7 @@
 
 import pydantic
 
-from delphi.configs import optimizers
-from delphi.configs.base import DelphiConfig
+from delphi.configs import base, optimizers
 
 
 class NewtonRefinementConfig(pydantic.BaseModel):
@@ -31,7 +30,7 @@ class NewtonRefinementConfig(pydantic.BaseModel):
     newton_damped: bool = False
 
 
-class StatisticalModelConfig(DelphiConfig, NewtonRefinementConfig):
+class StatisticalModelConfig(base.DelphiConfig, NewtonRefinementConfig):
     """Base config of the statistical models, which may refine their fit."""
 
     def refinement_overlay(self) -> "StatisticalModelConfig":

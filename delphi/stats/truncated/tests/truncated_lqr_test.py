@@ -4,10 +4,10 @@ Test suite for evaluating truncated lqr algorithm.
 
 import pytest
 
+from delphi import oracle
 from delphi.base import errors
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import lqr
-import delphi.oracle
 from delphi.stats.truncated import truncated_lqr
 
 # import torch as ch
@@ -112,7 +112,7 @@ def test_truncated_lqr():
 
 
 _LQR_HYPERPARAMETERS = {
-    "phi": delphi.oracle.Identity(),
+    "phi": oracle.Identity(),
     "R": 10.0,
     "U_A": 1.0,
     "U_B": 1.0,

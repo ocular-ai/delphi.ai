@@ -12,6 +12,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.base import errors
 from delphi.configs.distributions.truncated import multivariate_normal
 from delphi.distributions.truncated import (
@@ -27,7 +28,6 @@ from delphi.distributions.truncated import (
 from delphi.distributions.truncated import (
     unknown_truncated_multivariate_normal_known_covariance as unknown_mvn_known_cov,
 )
-import delphi.oracle
 
 _COVARIANCE = ch.tensor([[1.0, 0.3], [0.3, 1.0]])
 _ESTIMATES = ("avg", "ema", "final", "best")
@@ -143,7 +143,7 @@ def test_known_truncation_set_is_phi():
 
 def test_unknown_truncation_set_is_recovered():
     model = _model(None, None).fit(_sample(_half_plane))
-    assert isinstance(model.truncation_set(), delphi.oracle.RecoveredSet)
+    assert isinstance(model.truncation_set(), oracle.RecoveredSet)
 
 
 def test_alpha_reaches_the_estimator():
@@ -196,7 +196,7 @@ def test_l1_truncation_set_is_learned():
     with pytest.raises(RuntimeError, match="learned by fit"):
         model.truncation_set()
     model.fit(_sample(_half_plane))
-    assert isinstance(model.truncation_set(), delphi.oracle.PolynomialThreshold)
+    assert isinstance(model.truncation_set(), oracle.PolynomialThreshold)
     assert model.truncation_set() is model.estimator_.phi
 
 

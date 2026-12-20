@@ -6,15 +6,11 @@ from typing import Any, ClassVar, Literal, Optional, Union
 
 import pydantic
 
-from delphi.configs.models.psgd import (
-    PSGDModelConfig,
-    SinglePhaseOptions,
-    WideningSublevelOptions,
-)
+from delphi.configs.models import psgd
 from delphi.utils import constants
 
 
-class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
+class TruncatedExponentialFamilyDistributionConfig(psgd.PSGDModelConfig):
     """Configuration for truncated exponential family distribution algorithms.
 
     Attributes:
@@ -113,7 +109,7 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
 
     def legacy_phases(
         self, algorithm: constants.AlgorithmType, schedule: Optional[str]
-    ) -> Union[SinglePhaseOptions, WideningSublevelOptions]:
+    ) -> Union[psgd.SinglePhaseOptions, psgd.WideningSublevelOptions]:
         """Return the legacy policy; ``psgd`` trains one phase.
 
         Args:
@@ -132,7 +128,7 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
             raise ValueError(
                 "Use phases with widening_sublevel for an expanding distribution fit."
             )
-        return SinglePhaseOptions()
+        return psgd.SinglePhaseOptions()
 
     @pydantic.model_validator(mode="after")
     def check_radius(self) -> "TruncatedExponentialFamilyDistributionConfig":

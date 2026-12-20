@@ -11,11 +11,10 @@ from typing import Generic, Optional, TypeVar
 import torch as ch
 import torch.utils.data
 
+from delphi import delphi, trainer
 from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import statistical
-from delphi.delphi import DelphiModel
-import delphi.trainer
 from delphi.utils import datasets
 
 _StatisticalConfigT = TypeVar(
@@ -23,7 +22,9 @@ _StatisticalConfigT = TypeVar(
 )
 
 
-class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalConfigT]):
+class StatisticalModel(
+    delphi.DelphiModel[_StatisticalConfigT], Generic[_StatisticalConfigT]
+):
     """A delphi model fit by the trainer, then optionally refined.
 
     A model setting ``newton_steps`` trains one parameter tensor and supplies
@@ -48,7 +49,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
                 ``DelphiModel``.
         """
         super().__init__(hyperparameters=hyperparameters, generator=generator)
-        self.refinement: Optional[delphi.trainer.ProcedureResult] = None
+        self.refinement: Optional[trainer.ProcedureResult] = None
 
     def hessian(self, theta: Optional[ch.Tensor] = None) -> ch.Tensor:
         """Return the Hessian of the criterion at theta.
@@ -68,7 +69,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         return super()._model_method(name)
 
     @property
-    def final_run(self) -> delphi.trainer.RunResult:
+    def final_run(self) -> trainer.RunResult:
         """The run the estimates come from: the refinement's, else the fit's.
 
         Raises:
@@ -82,7 +83,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
     def refine(
         self,
         train_loader: torch.utils.data.DataLoader,
-    ) -> Optional[delphi.trainer.ProcedureResult]:
+    ) -> Optional[trainer.ProcedureResult]:
         """Take ``newton_steps`` Newton steps on the full sample.
 
         Starts from the fit's averaged iterate. Each step moves by
@@ -128,7 +129,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         hook = param.register_hook(self._newton_direction(param))
         try:
             # The fit's observers do not watch the refinement.
-            self.refinement = delphi.trainer.Trainer.fit(
+            self.refinement = trainer.Trainer.fit(
                 self,
                 full_batch,
                 None,

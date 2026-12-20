@@ -6,7 +6,7 @@ import math
 import pytest
 
 from delphi.algorithms import convergence
-from delphi.base.errors import EstimationError, InvalidArgumentValueError
+from delphi.base import errors
 
 
 def _run(criterion, sequence):
@@ -70,13 +70,13 @@ def test_decrement_none_reads_the_models_tolerance_at_each_check():
 
 
 def test_decrement_without_any_tolerance_is_rejected():
-    with pytest.raises(InvalidArgumentValueError):
+    with pytest.raises(errors.InvalidArgumentValueError):
         convergence.Decrement(None)
 
 
 @pytest.mark.parametrize("value", [math.nan, math.inf, -1.0])
 def test_decrement_rejects_an_invalid_tolerance_before_the_step(value):
-    with pytest.raises(InvalidArgumentValueError, match="tolerance"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="tolerance"):
         convergence.Decrement(value).begin_step()
 
 
@@ -91,7 +91,7 @@ def test_loss_change_compares_consecutive_losses():
     [convergence.GradientNorm(), convergence.Decrement(1.0), convergence.LossChange()],
 )
 def test_a_missing_metric_raises_instead_of_never_stopping(criterion):
-    with pytest.raises(InvalidArgumentValueError, match="not exported"):
+    with pytest.raises(errors.InvalidArgumentValueError, match="not exported"):
         criterion.check({"unrelated": 0.0})
 
 
@@ -110,7 +110,7 @@ def test_a_nonfinite_metric_is_a_numerical_failure(build, metrics, name, value):
         criterion.check({"loss": 1.0})
     if isinstance(criterion, convergence.Decrement):
         criterion.begin_step()
-    with pytest.raises(EstimationError, match="nonfinite"):
+    with pytest.raises(errors.EstimationError, match="nonfinite"):
         criterion.check({**metrics, name: value})
 
 
@@ -123,7 +123,7 @@ def test_a_nonfinite_metric_is_a_numerical_failure(build, metrics, name, value):
     ],
 )
 def test_invalid_arguments(build, args):
-    with pytest.raises(InvalidArgumentValueError):
+    with pytest.raises(errors.InvalidArgumentValueError):
         build(**args)
 
 

@@ -45,8 +45,7 @@ from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
 from delphi.stats import linear_model
-from delphi.stats.truncated import losses, sampling
-from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
+from delphi.stats.truncated import losses, sampling, truncated_linear_model
 from delphi.utils import constants, helpers
 
 
@@ -87,7 +86,7 @@ class ConfidenceIntervals:
 
 
 class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
-    TruncatedLinearModel[regression.TruncatedRegressionConfig]
+    truncated_linear_model.TruncatedLinearModel[regression.TruncatedRegressionConfig]
 ):
     """Truncated linear regression ``y = w^T x + b + e``, ``e ~ N(0, sigma^2)``.
 

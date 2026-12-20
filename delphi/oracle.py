@@ -20,8 +20,8 @@ import torch.distributions
 from delphi.algorithms import l1_regression
 from delphi.configs import base
 from delphi.torchnomials import hermite
-import delphi.torchnomials.polynomial
-import delphi.transformations.transformation
+from delphi.torchnomials import polynomial as polynomial_lib
+from delphi.transformations import transformation as transformation_lib
 
 
 class Oracle(abc.ABC):  # pylint: disable=too-few-public-methods
@@ -120,9 +120,7 @@ class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
     def __init__(
         self,
         degree: int,
-        transformation: Optional[
-            delphi.transformations.transformation.Transformation
-        ] = None,
+        transformation: Optional[transformation_lib.Transformation] = None,
     ):
         """Initialize an unfit set estimate.
 
@@ -262,7 +260,7 @@ class PolynomialThreshold(Oracle):  # pylint: disable=too-few-public-methods
 
     def __init__(
         self,
-        polynomial: delphi.torchnomials.polynomial.Polynomial,
+        polynomial: polynomial_lib.Polynomial,
         *,
         hyperparameters: base.Hyperparameters = None,
     ):

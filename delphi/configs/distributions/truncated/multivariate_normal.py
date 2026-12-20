@@ -5,12 +5,12 @@ from typing import Optional
 
 import pydantic
 
-from delphi.configs.distributions.truncated.exponential_family import (
-    TruncatedExponentialFamilyDistributionConfig,
-)
+from delphi.configs.distributions.truncated import exponential_family
 
 
-class TruncatedMultivariateNormalConfig(TruncatedExponentialFamilyDistributionConfig):
+class TruncatedMultivariateNormalConfig(
+    exponential_family.TruncatedExponentialFamilyDistributionConfig
+):
     """Configuration for truncated multivariate normal distributions.
 
     Attributes:

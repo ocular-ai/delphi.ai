@@ -25,14 +25,14 @@ from typing import Literal, Optional, Union
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.configs import base
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
-import delphi.oracle
 from delphi.pu_learning import constrained_regression_set
 from delphi.sampling import rng
-import delphi.torchnomials.polynomial
+from delphi.torchnomials import polynomial as polynomial_lib
 
 # Weight of the unlabeled draws in the mixture. At 0.01, marking everything
 # inside costs so little that a degree-2 threshold learned a half plane
@@ -80,13 +80,13 @@ def positive_unlabeled_sample(
 def learn_truncation_set(
     positive: ch.Tensor,
     unlabeled: Union[ch.Tensor, torch.distributions.Distribution],
-    polynomial: delphi.torchnomials.polynomial.Polynomial,
+    polynomial: polynomial_lib.Polynomial,
     *,
     learner: Literal["pu", "constrained"] = "pu",
     rho: Optional[float] = None,
     hyperparameters: base.Hyperparameters = None,
     generator: Optional[ch.Generator] = None,
-) -> delphi.oracle.Oracle:
+) -> oracle.Oracle:
     """Learn the truncation set as a polynomial threshold, or an intersection.
 
     Args:
@@ -141,6 +141,6 @@ def learn_truncation_set(
     X, y, weights = positive_unlabeled_sample(  # pylint: disable=invalid-name
         positive, unlabeled, DEFAULT_RHO if rho is None else rho
     )
-    return delphi.oracle.PolynomialThreshold(
-        polynomial, hyperparameters=hyperparameters
-    ).fit(X, y, weights)
+    return oracle.PolynomialThreshold(polynomial, hyperparameters=hyperparameters).fit(
+        X, y, weights
+    )

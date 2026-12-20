@@ -28,8 +28,8 @@ import torch as ch
 import torch.autograd.functional
 import torch.nn.functional
 
+from delphi import oracle
 from delphi.configs.stats.truncated import regression as regression_configs
-import delphi.oracle
 from delphi.stats.truncated import truncated_linear_regression
 from delphi.stats.truncated.tests import regression
 
@@ -634,9 +634,7 @@ def test_lds_2d_ball_removed():
 # descent steps on three quarters of them at a step above 1.
 @pytest.mark.long
 def test_lds_2d_no_truncation():
-    simulation = regression.simulate_dynamics(
-        _TRANSITION_2D, delphi.oracle.Identity(), 5000
-    )
+    simulation = regression.simulate_dynamics(_TRANSITION_2D, oracle.Identity(), 5000)
     _fit_dynamics(simulation, 0.065, 2.7)
 
 
@@ -658,7 +656,7 @@ def test_lds_10d_ball_removed():
 def test_dependent_alpha_unknown_raises():
     with pytest.raises(ValueError, match="alpha"):
         truncated_linear_regression.TruncatedLinearRegression(
-            delphi.oracle.Identity(), None, noise_var=1.0, dependent=True
+            oracle.Identity(), None, noise_var=1.0, dependent=True
         )
 
 
@@ -689,11 +687,9 @@ def test_dependent_step_is_an_online_newton_step():
     c_gamma near 0 puts the test's threshold above 1, so the gradient is the
     censor-oblivious one, and a huge c_s keeps the step inside the ellipsoid.
     """
-    simulation = regression.simulate_dynamics(
-        _TRANSITION_2D, delphi.oracle.Identity(), 400
-    )
+    simulation = regression.simulate_dynamics(_TRANSITION_2D, oracle.Identity(), 400)
     model = truncated_linear_regression.TruncatedLinearRegression(
-        delphi.oracle.Identity(),
+        oracle.Identity(),
         1.0,
         noise_var=1.0,
         dependent=True,
@@ -721,7 +717,7 @@ def test_a_config_instance_configures_like_its_dict_and_stays_unchanged():
 
     def build(hyperparameters):
         return truncated_linear_regression.TruncatedLinearRegression(
-            delphi.oracle.Identity(),
+            oracle.Identity(),
             0.5,
             noise_var=1.0,
             dependent=True,

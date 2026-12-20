@@ -23,8 +23,7 @@ from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
 from delphi.stats.linear import lasso
-from delphi.stats.truncated import losses, sampling
-from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
+from delphi.stats.truncated import losses, sampling, truncated_linear_model
 
 # Scales the default step, the lr used unless the config sets one. At 1,
 # their 1 / sqrt(p N) for standard normal rows, the average of 20000 steps
@@ -33,7 +32,9 @@ STEP_SCALE = 3.0
 
 
 class TruncatedLassoRegression(
-    TruncatedLinearModel[regression.TruncatedLassoRegressionConfig]
+    truncated_linear_model.TruncatedLinearModel[
+        regression.TruncatedLassoRegressionConfig
+    ]
 ):
     """Truncated lasso regression ``y = w^T x + b + e``, ``e ~ N(0, sigma^2)``.
 

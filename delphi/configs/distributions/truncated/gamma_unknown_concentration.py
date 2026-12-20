@@ -5,13 +5,11 @@ from typing import Optional
 
 import pydantic
 
-from delphi.configs.distributions.truncated.exponential_family import (
-    WarmStartedExponentialFamilyDistributionConfig,
-)
+from delphi.configs.distributions.truncated import exponential_family
 
 
 class TruncatedGammaUnknownConcentrationConfig(
-    WarmStartedExponentialFamilyDistributionConfig
+    exponential_family.WarmStartedExponentialFamilyDistributionConfig
 ):
     """Configuration for truncated Gamma distributions with unknown shape."""
 

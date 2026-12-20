@@ -10,9 +10,9 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi import oracle
 from delphi.distributions.truncated import known_truncated_multivariate_normal
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -273,7 +273,7 @@ def test_twenty_dimensions(known):
 def test_one_dimension_identity(known):
     _recovers(
         helpers.correlated_normal(1),
-        delphi.oracle.Identity(),
+        oracle.Identity(),
         hyperparameters={"iterations": 1500, "num_samples": 10000},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -286,7 +286,7 @@ def test_one_dimension_identity(known):
 def test_ten_dimensions_identity(known):
     _recovers(
         helpers.correlated_normal(10),
-        delphi.oracle.Identity(),
+        oracle.Identity(),
         hyperparameters={"iterations": 1500, "num_samples": 10000},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -311,7 +311,7 @@ def test_one_dimension_small_mass(known):
 def test_unit_alpha_is_rejected():
     with pytest.raises(ValueError, match="nothing was truncated"):
         known_truncated_multivariate_normal.KnownTruncationMultivariateNormal(
-            delphi.oracle.Identity(), alpha=1.0
+            oracle.Identity(), alpha=1.0
         )
 
 

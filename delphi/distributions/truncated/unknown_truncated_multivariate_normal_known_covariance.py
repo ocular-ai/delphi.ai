@@ -10,14 +10,12 @@ from typing import Optional
 import torch as ch
 
 from delphi.configs import base
-from delphi.distributions.truncated.unknown_truncated_multivariate_normal import (
-    UnknownTruncationMultivariateNormalBase,
-)
+from delphi.distributions.truncated import unknown_truncated_multivariate_normal
 from delphi.transformations import standardization
 
 
 class UnknownTruncationMultivariateNormalKnownCovariance(
-    UnknownTruncationMultivariateNormalBase
+    unknown_truncated_multivariate_normal.UnknownTruncationMultivariateNormalBase
 ):
     """Mean of a normal with known covariance truncated to an unknown set.
 

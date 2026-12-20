@@ -8,9 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.distributions.truncated import truncated_exponential
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -120,7 +120,7 @@ def test_two_dimensions_random_ellipsoid(known):
 def test_one_dimension_identity(known):
     _recovers(
         rate=ch.tensor([1.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -132,7 +132,7 @@ def test_one_dimension_identity(known):
 def test_ten_dimensions_identity(known):
     _recovers(
         rate=ch.linspace(1.0, 2.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -202,7 +202,7 @@ def test_ten_dimensions_norm_threshold(known):
 def test_unit_alpha_is_rejected():
     with pytest.raises(ValueError, match="nothing was truncated"):
         truncated_exponential.TruncatedExponential(
-            delphi.oracle.Identity(),
+            oracle.Identity(),
             alpha=1.0,
             hyperparameters={"iterations": 10},
         )
@@ -260,7 +260,7 @@ def test_unknown_truncation_adopts_the_learned_set():
             "truncation_set_degree": 3,
         },
     ).fit(sample.S)
-    assert isinstance(model.truncation_set_, delphi.oracle.PolynomialThreshold)
+    assert isinstance(model.truncation_set_, oracle.PolynomialThreshold)
     assert model.phi is model.truncation_set_
     assert model.truncation_set_.polynomial.degree == 3
     fitted = model.train_loader_.dataset.S.size(0) + model.val_loader_.dataset.S.size(0)

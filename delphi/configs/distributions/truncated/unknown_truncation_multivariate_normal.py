@@ -6,10 +6,10 @@ from typing import Any, ClassVar, Optional
 
 import pydantic
 
-from delphi.configs.base import DelphiConfig
+from delphi.configs import base
 
 
-class UnknownTruncationMultivariateNormalConfig(DelphiConfig):
+class UnknownTruncationMultivariateNormalConfig(base.DelphiConfig):
     """Configuration for the normal under unknown truncation.
 
     Kontonis et al. (2019), Algorithm 1, minimized by full-batch L-BFGS

@@ -6,10 +6,10 @@ from typing import Any, ClassVar, Optional
 
 import pydantic
 
-from delphi.configs.stats.truncated.linear import TruncatedLinearModelConfig
+from delphi.configs.stats.truncated import linear
 
 
-class TruncatedRegressionConfig(TruncatedLinearModelConfig):
+class TruncatedRegressionConfig(linear.TruncatedLinearModelConfig):
     """Configuration for truncated linear regression with known variance.
 
     One shuffled pass, one small batch per step, steps of 1 / (lambda i)
@@ -103,7 +103,7 @@ class TruncatedLinearDynamicalSystemConfig(TruncatedRegressionConfig):
     newton_steps: int = pydantic.Field(default=0, ge=0)
 
 
-class TruncatedLassoRegressionConfig(TruncatedLinearModelConfig):
+class TruncatedLassoRegressionConfig(linear.TruncatedLinearModelConfig):
     """Configuration for truncated lasso regression.
 
     One sample per step at a constant step size, as their Algorithm 1, on

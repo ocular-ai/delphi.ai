@@ -4,8 +4,7 @@
 import pytest
 import torch as ch
 
-from delphi.algorithms import l1_regression
-from delphi.algorithms.convergence import StopCriterion
+from delphi.algorithms import convergence, l1_regression
 
 
 def _fit(X, y, weights=None) -> l1_regression.L1Regression:
@@ -123,7 +122,7 @@ def test_runs_through_the_trainer_without_an_optimizer():
     X, y, _ = _outlier_problem(seed=11)
     fit = _fit(X, y)
     assert fit.optimizer is None
-    assert fit.procedure.final.convergence.criterion == StopCriterion.MODEL
+    assert fit.procedure.final.convergence.criterion == convergence.StopCriterion.MODEL
     assert fit.procedure.series("gap")[-1] == fit.gap_
 
 

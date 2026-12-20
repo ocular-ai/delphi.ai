@@ -38,8 +38,8 @@ import time
 import dill
 import torch as ch
 
+from delphi import delphi
 from delphi.adversarial import attack_steps, layers
-from delphi.delphi import DelphiModel
 from delphi.utils import constants as consts
 from delphi.utils import helpers
 
@@ -356,7 +356,7 @@ class Attacker(ch.nn.Module):
         return adv_ret
 
 
-class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attributes,too-many-public-methods,abstract-method
+class AttackerModel(delphi.DelphiModel):  # pylint: disable=too-many-instance-attributes,too-many-public-methods,abstract-method
     """
     Wrapper class for adversarial attacks on models. Given any normal
     model (a ``ch.nn.Module`` instance), wrapping it in AttackerModel allows

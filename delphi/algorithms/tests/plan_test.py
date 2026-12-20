@@ -3,10 +3,9 @@
 
 import pytest
 
-from delphi.algorithms import phases
-from delphi.algorithms.gradient_descent import GradientDescent
-from delphi.algorithms.plan import TrainingPlan
-from delphi.algorithms.tests.quadratic import Quadratic
+from delphi.algorithms import gradient_descent, phases
+from delphi.algorithms import plan as plan_lib
+from delphi.algorithms.tests import quadratic
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.utils import constants
 
@@ -15,9 +14,9 @@ _POLICY = constants.PhasePolicyType
 
 
 def test_plan_runs_gradient_descent_and_a_policy_per_procedure():
-    model = Quadratic(optimizer=constants.OptimizerType.ADAM)
-    plan = TrainingPlan(model)
-    assert plan.algorithm is GradientDescent
+    model = quadratic.Quadratic(optimizer=constants.OptimizerType.ADAM)
+    plan = plan_lib.TrainingPlan(model)
+    assert plan.algorithm is gradient_descent.GradientDescent
     assert plan.main.optimizer.name == constants.OptimizerType.ADAM
     assert plan.main is not model.hyperparameters
     assert plan.phase_policy() is not plan.phase_policy()
@@ -43,7 +42,7 @@ def test_plan_runs_gradient_descent_and_a_policy_per_procedure():
 )
 def test_the_legacy_algorithm_translates_with_a_warning(legacy, project, policy):
     with pytest.warns(DeprecationWarning):
-        model = Quadratic(project=True, **legacy)
+        model = quadratic.Quadratic(project=True, **legacy)
     config = model.hyperparameters
     assert config.project is project
     assert config.phases.name == policy
@@ -60,16 +59,16 @@ def test_the_legacy_schedule_selects_the_widening_schedule(
     schedule, algorithm, tolerance
 ):
     with pytest.warns(DeprecationWarning):
-        model = Quadratic(algorithm=algorithm, projection_schedule=schedule)
+        model = quadratic.Quadratic(algorithm=algorithm, projection_schedule=schedule)
     options = model.hyperparameters.phases
     assert options.schedule == schedule
-    policy = TrainingPlan(model).phase_policy()
+    policy = plan_lib.TrainingPlan(model).phase_policy()
     assert isinstance(policy, phases.WideningSublevel)
     assert policy._tolerances.absolute == tolerance  # pylint: disable=protected-access
 
 
 def test_a_phases_section_replaces_the_legacy_fields():
-    model = Quadratic(
+    model = quadratic.Quadratic(
         phases={
             "name": _POLICY.WIDENING_SUBLEVEL,
             "schedule": constants.WideningSchedule.GEOMETRIC,
@@ -77,18 +76,20 @@ def test_a_phases_section_replaces_the_legacy_fields():
     )
     assert model.hyperparameters.phases.schedule == constants.WideningSchedule.GEOMETRIC
     with pytest.raises(ValueError, match="not both"):
-        Quadratic(phases={"name": _POLICY.SINGLE}, projection_schedule="additive")
+        quadratic.Quadratic(
+            phases={"name": _POLICY.SINGLE}, projection_schedule="additive"
+        )
     with pytest.raises(ValueError, match="name"):
-        Quadratic(phases={"name": "unknown"})
+        quadratic.Quadratic(phases={"name": "unknown"})
 
 
 def test_a_phases_section_fills_unset_fields_from_the_config():
-    model = Quadratic(
+    model = quadratic.Quadratic(
         phases={"name": _POLICY.WIDENING_SUBLEVEL, "relative_loss_tol": None},
         phase_loss_tol=0.5,
         max_radius=9.0,
     )
-    policy = TrainingPlan(model).phase_policy()
+    policy = plan_lib.TrainingPlan(model).phase_policy()
     assert policy._max_radius == 9.0  # pylint: disable=protected-access
     assert policy._tolerances == phases.Tolerances(  # pylint: disable=protected-access
         absolute=0.5, relative=None, increase=None
@@ -113,7 +114,7 @@ def test_the_exponential_family_default_widens_and_psgd_trains_once():
 @pytest.mark.parametrize("options", [{"use_amp": True}, {"accumulate_grad_batches": 2}])
 def test_closure_conflicts_are_rejected_in_the_config(optimizer, options):
     with pytest.raises(ValueError, match="closures"):
-        Quadratic(optimizer=optimizer, **options)
+        quadratic.Quadratic(optimizer=optimizer, **options)
 
 
 @pytest.mark.parametrize(
@@ -121,4 +122,4 @@ def test_closure_conflicts_are_rejected_in_the_config(optimizer, options):
 )
 def test_a_plan_requires_one_hard_budget(settings):
     with pytest.raises(ValueError, match="budget"):
-        TrainingPlan(Quadratic(**settings))
+        plan_lib.TrainingPlan(quadratic.Quadratic(**settings))

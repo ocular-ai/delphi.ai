@@ -7,13 +7,12 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi import oracle, truncation_set
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
-import delphi.oracle
 from delphi.pu_learning import constrained_regression_set
 from delphi.torchnomials import hermite, laguerre, polynomial
-import delphi.truncation_set
 
 
 def _normal(shift: float = 0.0, scale: float = 1.0) -> torch.distributions.Distribution:
@@ -65,9 +64,7 @@ def _error(
         if kwargs.get("learner") == "constrained"
         else reference.sample((samples,))
     )
-    learned = delphi.truncation_set.learn_truncation_set(
-        positive, unlabeled, basis, **kwargs
-    )
+    learned = truncation_set.learn_truncation_set(positive, unlabeled, basis, **kwargs)
     fresh = truth.sample((200000,))
     return float((learned(fresh) != phi(fresh)).double().mean())
 
@@ -135,23 +132,21 @@ def test_constrained_learner_learns_a_gaussian_truncation_set(reference, toleran
 
 def test_the_constrained_learner_rejects_draws():
     with pytest.raises(ValueError, match="distribution"):
-        delphi.truncation_set.learn_truncation_set(
+        truncation_set.learn_truncation_set(
             ch.ones(3, 2), ch.zeros(3, 2), hermite.Hermite(1, 2), learner="constrained"
         )
 
 
 def test_an_unknown_learner_raises():
     with pytest.raises(ValueError, match="learner"):
-        delphi.truncation_set.learn_truncation_set(
+        truncation_set.learn_truncation_set(
             ch.ones(3, 2), ch.zeros(3, 2), hermite.Hermite(1, 2), learner="svm"
         )
 
 
 def test_mixture_weights_split_rho_between_the_samples():
     positive, unlabeled = ch.ones(30, 2), ch.zeros(70, 2)
-    X, y, weights = delphi.truncation_set.positive_unlabeled_sample(
-        positive, unlabeled, 0.25
-    )  # pylint: disable=invalid-name
+    X, y, weights = truncation_set.positive_unlabeled_sample(positive, unlabeled, 0.25)  # pylint: disable=invalid-name
     assert X.shape == (100, 2)
     ch.testing.assert_close(y, ch.cat([ch.ones(30), ch.zeros(70)]))
     assert abs(float(weights[:30].sum()) - 0.75) < 1e-6
@@ -163,9 +158,7 @@ def test_mixture_weights_split_rho_between_the_samples():
 @pytest.mark.parametrize("rho", [0.0, 1.0, -0.1])
 def test_rho_outside_the_unit_interval_raises(rho):
     with pytest.raises(ValueError, match="rho"):
-        delphi.truncation_set.positive_unlabeled_sample(
-            ch.ones(3, 2), ch.zeros(3, 2), rho
-        )
+        truncation_set.positive_unlabeled_sample(ch.ones(3, 2), ch.zeros(3, 2), rho)
 
 
 @pytest.mark.parametrize(
@@ -179,7 +172,7 @@ def test_rho_outside_the_unit_interval_raises(rho):
 )
 def test_mismatched_samples_raise(positive, unlabeled, match):
     with pytest.raises(ValueError, match=match):
-        delphi.truncation_set.positive_unlabeled_sample(positive, unlabeled)
+        truncation_set.positive_unlabeled_sample(positive, unlabeled)
 
 
 def test_constrained_learner_leaves_a_config_instance_unchanged():
@@ -187,10 +180,10 @@ def test_constrained_learner_leaves_a_config_instance_unchanged():
     config_class = constrained_regression_set_configs.ConstrainedRegressionSetConfig
     given = config_class(**overrides)
 
-    def learn(hyperparameters) -> delphi.oracle.Oracle:
+    def learn(hyperparameters) -> oracle.Oracle:
         ch.manual_seed(0)
         positive = _normal().sample((2000,))
-        return delphi.truncation_set.learn_truncation_set(
+        return truncation_set.learn_truncation_set(
             positive[_disc(positive)],
             _normal(),
             hermite.Hermite(2, 2, prob=True, norm=True),

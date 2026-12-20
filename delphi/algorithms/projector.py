@@ -11,11 +11,10 @@ from typing import Optional, Protocol, runtime_checkable
 
 import torch as ch
 
-from delphi.base.errors import InvalidArgumentTypeError, InvalidArgumentValueError
+from delphi import delphi, training
+from delphi.base import errors
 from delphi.configs.models import psgd
-import delphi.delphi
-from delphi.projection_sets.projection_set import ProjectionSet
-import delphi.training
+from delphi.projection_sets import projection_set as projection_set_lib
 
 
 @runtime_checkable
@@ -25,9 +24,9 @@ class Projectable(Protocol):
     project_initial: bool
     fixed_radius: bool
     radius: Optional[float]
-    projection_set: Optional[ProjectionSet]
+    projection_set: Optional[projection_set_lib.ProjectionSet]
 
-    def default_projection_set(self) -> ProjectionSet:
+    def default_projection_set(self) -> projection_set_lib.ProjectionSet:
         """Build the first feasible set from the training sample."""
 
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
@@ -70,7 +69,7 @@ class Projector:
 
     @classmethod
     def select(
-        cls, stage: delphi.training.Stage, model: delphi.delphi.DelphiModel
+        cls, stage: training.Stage, model: delphi.DelphiModel
     ) -> Optional["Projector"]:
         """Resolve the stage's projection, or None when none applies.
 
@@ -95,7 +94,7 @@ class Projector:
         if stage.warm_start or not hp.project or choice == "none":
             return None
         if not isinstance(model, Projectable):
-            raise InvalidArgumentTypeError(
+            raise errors.InvalidArgumentTypeError(
                 "Projected updates require a projectable model."
             )
         selected = model.projection_set
@@ -109,7 +108,7 @@ class Projector:
                 selected.radius = model.radius
             model.projection_set = selected
             kind, project = _kind(selected), selected.project
-        elif isinstance(choice, ProjectionSet):
+        elif isinstance(choice, projection_set_lib.ProjectionSet):
             model.projection_set = choice
             model.radius = choice.radius
             kind, project = _kind(choice), choice.project
@@ -152,14 +151,14 @@ class Projector:
             return self._project(value)
         projected = self._project(value.detach().clone())
         if not isinstance(projected, ch.Tensor):
-            raise InvalidArgumentTypeError("Projection must return a tensor.")
+            raise errors.InvalidArgumentTypeError("Projection must return a tensor.")
         if (
             projected.shape != value.shape
             or projected.dtype != value.dtype
             or projected.device != value.device
             or not ch.isfinite(projected).all()
         ):
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "Projection must preserve shape, dtype and device and return "
                 "finite values."
             )
@@ -205,6 +204,6 @@ class Projector:
         }
 
 
-def _kind(selected: ProjectionSet) -> str:
+def _kind(selected: projection_set_lib.ProjectionSet) -> str:
     """Name a set after its class, without the ``Set`` suffix."""
     return type(selected).__name__.lower().removesuffix("set")

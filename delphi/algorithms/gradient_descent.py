@@ -8,13 +8,12 @@ from typing import Optional
 import torch as ch
 import torch.optim.lr_scheduler
 
+from delphi import delphi, training
 from delphi.algorithms import base, convergence, phases, projector
-from delphi.base.errors import InvalidArgumentValueError
+from delphi.base import errors
 from delphi.configs import optimizers as optimizers_configs
 from delphi.configs import stopping
 from delphi.configs.models import psgd
-import delphi.delphi
-import delphi.training
 
 
 class GradientDescent(base.Algorithm):
@@ -30,7 +29,7 @@ class GradientDescent(base.Algorithm):
         scaler: Gradient scaler for mixed precision, when enabled.
     """
 
-    def __init__(self, stage: delphi.training.Stage, model: delphi.delphi.DelphiModel):
+    def __init__(self, stage: training.Stage, model: delphi.DelphiModel):
         """Create the optimizer and accumulation state before the first batch.
 
         Args:
@@ -56,7 +55,7 @@ class GradientDescent(base.Algorithm):
             self.projector.attach(self.optimizer)
         self.criteria = self._build_criteria()
 
-    def step(self, batch: object) -> delphi.training.StepResult:
+    def step(self, batch: object) -> training.StepResult:
         """Run one training batch and report only committed optimizer steps.
 
         Args:
@@ -69,7 +68,7 @@ class GradientDescent(base.Algorithm):
             InvalidArgumentValueError: For missing data or an invalid tolerance.
         """
         if batch is None:
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "Gradient descent requires a training batch."
             )
         self.model.prepare_batch(batch)
@@ -89,7 +88,7 @@ class GradientDescent(base.Algorithm):
             exported = self._exported_metrics()
             metrics = {**metrics, **exported}
             stopped = self._check(loss, exported)
-        return delphi.training.StepResult(
+        return training.StepResult(
             loss=loss.detach(),
             metrics=metrics,
             updates={"optimizer": int(updated)},
@@ -115,7 +114,7 @@ class GradientDescent(base.Algorithm):
         for criterion in criteria:
             missing = set(criterion.requires) - available
             if missing:
-                raise InvalidArgumentValueError(
+                raise errors.InvalidArgumentValueError(
                     f"{type(criterion).__name__} reads {sorted(missing)}, which "
                     f"the {type(self.optimizer).__name__} optimizer does not export."
                 )
@@ -139,7 +138,9 @@ class GradientDescent(base.Algorithm):
             elif name == "loss_change":
                 specs.append(stopping.LossChangeSpec())
             else:
-                raise InvalidArgumentValueError(f"Unknown stopping criterion {name!r}.")
+                raise errors.InvalidArgumentValueError(
+                    f"Unknown stopping criterion {name!r}."
+                )
         return specs
 
     def _exported_metrics(self) -> dict[str, float]:
@@ -267,9 +268,7 @@ class GradientDescent(base.Algorithm):
         return " + ".join(parts)
 
     @classmethod
-    def summary_rows(
-        cls, procedure: delphi.training.ProcedureResult
-    ) -> list[tuple[str, str]]:
+    def summary_rows(cls, procedure: training.ProcedureResult) -> list[tuple[str, str]]:
         """Report the projections across the phases, when the config has any."""
         if "projections" not in procedure.final.metrics:
             return []

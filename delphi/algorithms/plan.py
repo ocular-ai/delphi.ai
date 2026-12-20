@@ -3,11 +3,10 @@
 
 from typing import Optional, cast
 
+from delphi import delphi, training
 from delphi.algorithms import base, gradient_descent, phases
-from delphi.base.errors import InvalidArgumentValueError
+from delphi.base import errors
 from delphi.configs import base as configs
-import delphi.delphi
-import delphi.training
 
 
 class TrainingPlan:
@@ -23,7 +22,7 @@ class TrainingPlan:
 
     def __init__(
         self,
-        model: delphi.delphi.DelphiModel,
+        model: delphi.DelphiModel,
         *,
         config: Optional[configs.DelphiConfig] = None,
         algorithm: Optional[type[base.Algorithm]] = None,
@@ -44,22 +43,26 @@ class TrainingPlan:
             config if config is not None else model.hyperparameters
         ).model_copy()
         if self.main.iterations is None and self.main.epochs is None:
-            raise InvalidArgumentValueError("Set an iterations or epochs budget.")
+            raise errors.InvalidArgumentValueError(
+                "Set an iterations or epochs budget."
+            )
         if self.main.iterations is not None and self.main.epochs is not None:
-            raise InvalidArgumentValueError("Choose one budget, iterations or epochs.")
+            raise errors.InvalidArgumentValueError(
+                "Choose one budget, iterations or epochs."
+            )
         self.algorithm = algorithm or (
             base.Algorithm if model.owns_updates else gradient_descent.GradientDescent
         )
-        self.warm_start: Optional[delphi.training.Stage] = None
+        self.warm_start: Optional[training.Stage] = None
         if (
             self.main.warm_start_iterations is not None
             or self.main.warm_start_epochs is not None
         ):
             if model.warm_start_criterion is None:
-                raise InvalidArgumentValueError(
+                raise errors.InvalidArgumentValueError(
                     "Set warm_start_criterion before requesting a warm start."
                 )
-            self.warm_start = delphi.training.Stage(
+            self.warm_start = training.Stage(
                 config=cast(configs.DelphiConfig, self.main.warm_start_overlay()),
                 criterion=model.warm_start_criterion,
                 warm_start=True,

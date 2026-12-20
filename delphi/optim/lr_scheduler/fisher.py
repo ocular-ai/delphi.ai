@@ -6,10 +6,10 @@ from typing import Optional
 
 import torch as ch
 
-from delphi.optim.lr_scheduler.inverse_time import InverseTimeLR
+from delphi.optim.lr_scheduler import inverse_time
 
 
-class FisherLR(InverseTimeLR):
+class FisherLR(inverse_time.InverseTimeLR):
     """Set both the initial rate and its decay from the Hessian spectrum.
 
     Starts at ``1 / smoothness``, the largest step that keeps stochastic

@@ -9,7 +9,8 @@ import pytest
 import torch as ch
 import torch.utils.data
 
-from delphi import callbacks
+from delphi import callbacks, delphi, training
+from delphi import trainer as trainer_lib
 from delphi.algorithms import (
     constrained_regression,
     gradient_descent,
@@ -17,17 +18,14 @@ from delphi.algorithms import (
     plan,
 )
 from delphi.configs import base
-import delphi.delphi
 from delphi.stats.linear import lasso
-import delphi.trainer
-import delphi.training
 from delphi.utils import constants
 
 _TARGET = 3.0
 _SETTINGS: dict = {"iterations": 4, "lr": 0.1, "record_params_every": 1}
 
 
-class Mean(delphi.delphi.DelphiModel[base.DelphiConfig]):
+class Mean(delphi.DelphiModel[base.DelphiConfig]):
     """Estimates a mean by squared error."""
 
     defaults = base.DelphiConfig
@@ -80,10 +78,10 @@ class Recorder:
 
 def test_fit_runs_a_custom_model_and_train_model_still_works():
     loader = _loader()
-    procedure = delphi.trainer.Trainer.fit(Mean(_SETTINGS), loader, loader)
+    procedure = trainer_lib.Trainer.fit(Mean(_SETTINGS), loader, loader)
     assert procedure.iterations == 4
     model = Mean(_SETTINGS)
-    trainer = delphi.trainer.Trainer(plan.TrainingPlan(model))
+    trainer = trainer_lib.Trainer(plan.TrainingPlan(model))
     with pytest.warns(DeprecationWarning, match="Trainer.fit"):
         trainer.train_model(loader, loader)
     assert model.procedure is trainer.procedure
@@ -93,7 +91,7 @@ def test_events_follow_the_lifecycle_through_interval_validation_and_the_stop():
     recorder = Recorder()
     model = Mean({**_SETTINGS, "val_interval": 2})
     loader = _loader()
-    delphi.trainer.Trainer.fit(model, loader, loader, callbacks=[recorder])
+    trainer_lib.Trainer.fit(model, loader, loader, callbacks=[recorder])
     updates = ["on_update"]
     assert recorder.names == (
         ["on_fit_start", "on_phase_start", "on_epoch_start"]
@@ -109,14 +107,14 @@ def test_update_events_carry_the_role_the_index_and_the_batch():
     seen: list = []
     model = Mean(_SETTINGS)
     loader = _loader()
-    delphi.trainer.Trainer.fit(
+    trainer_lib.Trainer.fit(
         model,
         loader,
         None,
         callbacks={"on_update": [lambda t, m, e: seen.append((t, m, e))]},
     )
     trainer, owner, _ = seen[0]
-    assert isinstance(trainer, delphi.trainer.Trainer) and owner is model
+    assert isinstance(trainer, trainer_lib.Trainer) and owner is model
     events = [event for _, _, event in seen]
     assert [(e.role, e.index, e.iteration) for e in events] == [
         ("main", i, i) for i in range(1, 5)
@@ -128,7 +126,7 @@ def test_update_events_carry_the_role_the_index_and_the_batch():
 def test_a_closure_evaluated_many_times_fires_one_update():
     updates: list = []
     model = Mean({"iterations": 3, "optimizer": "lbfgs", "lbfgs_max_iter": 5})
-    delphi.trainer.Trainer.fit(
+    trainer_lib.Trainer.fit(
         model,
         _loader(),
         None,
@@ -138,15 +136,15 @@ def test_a_closure_evaluated_many_times_fires_one_update():
 
 
 def test_a_solver_without_an_optimizer_fires_one_event_per_counted_update():
-    class Solver(delphi.delphi.DelphiModel[base.DelphiConfig]):
+    class Solver(delphi.DelphiModel[base.DelphiConfig]):
         defaults = base.DelphiConfig
         owns_updates = True
 
         def train_batch(self, batch):
-            return delphi.training.StepResult(updates={"newton": 2, "refine": 1})
+            return training.StepResult(updates={"newton": 2, "refine": 1})
 
     seen: list = []
-    delphi.trainer.Trainer.fit(
+    trainer_lib.Trainer.fit(
         Solver(hyperparameters={"iterations": 2}),
         None,
         None,
@@ -168,13 +166,13 @@ def test_a_solver_without_an_optimizer_fires_one_event_per_counted_update():
 def test_an_unknown_event_raises_before_training(bad):
     model = Mean(_SETTINGS)
     with pytest.raises(ValueError, match="on_bogus"):
-        delphi.trainer.Trainer.fit(model, _loader(), None, callbacks=bad)
+        trainer_lib.Trainer.fit(model, _loader(), None, callbacks=bad)
     assert model.mu.item() == 0.0 and model.procedure is None
 
 
 def test_an_object_without_event_methods_raises():
     with pytest.raises(ValueError, match="no on_"):
-        delphi.trainer.Trainer.fit(Mean(_SETTINGS), _loader(), None, callbacks=[1])
+        trainer_lib.Trainer.fit(Mean(_SETTINGS), _loader(), None, callbacks=[1])
 
 
 def test_a_raising_callback_aborts_with_the_original_error_and_on_exception():
@@ -188,7 +186,7 @@ def test_a_raising_callback_aborts_with_the_original_error_and_on_exception():
         raise KeyError("ignored")
 
     with pytest.raises(RuntimeError, match="boom"):
-        delphi.trainer.Trainer.fit(
+        trainer_lib.Trainer.fit(
             Mean(_SETTINGS),
             _loader(),
             None,
@@ -211,7 +209,7 @@ def test_on_fit_end_sees_the_parameters_fit_returns_after_adoption():
         "on_phase_end": [lambda t, m, e: before.append(m.mu.item())],
         "on_fit_end": [lambda t, m, e: seen.append((m.mu.item(), m.procedure))],
     }
-    delphi.trainer.Trainer.fit(model, _loader(), None, callbacks=model_events)
+    trainer_lib.Trainer.fit(model, _loader(), None, callbacks=model_events)
     (observed, procedure), (last,) = seen[0], before
     assert observed == model.mu.item()
     assert procedure is model.procedure
@@ -227,7 +225,7 @@ def test_post_training_hook_remains_a_deprecated_adoption_shim():
 
     model = Legacy(_SETTINGS)
     with pytest.warns(DeprecationWarning, match="adopt"):
-        delphi.trainer.Trainer.fit(model, _loader(), None)
+        trainer_lib.Trainer.fit(model, _loader(), None)
     assert model.finished == 1
 
 
@@ -243,7 +241,7 @@ def test_config_callbacks_run_first_and_unknown_names_are_rejected(monkeypatch):
 
     monkeypatch.setitem(callbacks.BUILTINS, "named", Named)
     model = Mean({**_SETTINGS, "callbacks": [{"name": "named", "label": "cfg"}]})
-    delphi.trainer.Trainer.fit(
+    trainer_lib.Trainer.fit(
         model,
         _loader(),
         None,
@@ -263,7 +261,7 @@ def test_the_store_callback_logs_each_epoch_and_the_config(tmp_path):
             "callbacks": [{"name": "store", "path": str(tmp_path)}],
         }
     )
-    delphi.trainer.Trainer.fit(model, _loader(2), _loader(2))
+    trainer_lib.Trainer.fit(model, _loader(2), _loader(2))
     (store_dir,) = [p for p in tmp_path.iterdir() if p.is_dir()]
     store = Store(str(tmp_path), exp_id=store_dir.name)
     logs = store[constants.LOGS_TABLE].df
@@ -277,7 +275,7 @@ def test_checkpoints_need_an_explicit_directory_not_the_store_path(tmp_path):
     store = Store(str(tmp_path / "runs"))
     model = Mean({**_SETTINGS, "checkpoint_every": 1})
     loader = _loader()
-    trainer = delphi.trainer.Trainer(plan.TrainingPlan(model), store=store)
+    trainer = trainer_lib.Trainer(plan.TrainingPlan(model), store=store)
     trainer.run(loader, loader)
     assert not list(tmp_path.rglob(constants.CKPT_NAME_LATEST))
     assert not list(tmp_path.rglob(constants.CKPT_NAME_BEST))
@@ -285,7 +283,7 @@ def test_checkpoints_need_an_explicit_directory_not_the_store_path(tmp_path):
 
 
 def test_the_tqdm_setting_still_shows_progress(capsys):
-    delphi.trainer.Trainer.fit(Mean({**_SETTINGS, "tqdm": True}), _loader(), None)
+    trainer_lib.Trainer.fit(Mean({**_SETTINGS, "tqdm": True}), _loader(), None)
     assert "Epoch 1" in capsys.readouterr().err
 
 
@@ -293,7 +291,7 @@ def test_dispatch_calls_nobody_without_a_listener():
     hooks: dict = {}
     for name, listeners in [("none", None), ("update", {"on_update": [print]})]:
         model = Mean(_SETTINGS)
-        trainer = delphi.trainer.Trainer(plan.TrainingPlan(model), callbacks=listeners)
+        trainer = trainer_lib.Trainer(plan.TrainingPlan(model), callbacks=listeners)
         trainer.run(_loader(), None)
         hooks[name] = trainer
     assert hooks["none"]._handlers == {}  # pylint: disable=protected-access
@@ -302,7 +300,7 @@ def test_dispatch_calls_nobody_without_a_listener():
 
 
 def test_record_times_gives_one_wall_time_per_committed_update():
-    on = delphi.trainer.Trainer.fit(
+    on = trainer_lib.Trainer.fit(
         Mean({**_SETTINGS, "accumulate_grad_batches": 2, "record_times": True}),
         _loader(),
         None,
@@ -310,7 +308,7 @@ def test_record_times_gives_one_wall_time_per_committed_update():
     run = on.final
     assert run.update_times.shape == (run.updates["optimizer"],)
     assert bool((run.update_times > 0).all())
-    off = delphi.trainer.Trainer.fit(Mean(_SETTINGS), _loader(), None)
+    off = trainer_lib.Trainer.fit(Mean(_SETTINGS), _loader(), None)
     assert off.final.update_times.numel() == 0
 
 
@@ -325,7 +323,7 @@ def test_validation_pass_selects_which_passes_advance_patience():
             }
         )
         loader = _loader(5)
-        trainer = delphi.trainer.Trainer(plan.TrainingPlan(model))
+        trainer = trainer_lib.Trainer(plan.TrainingPlan(model))
         trainer.run(loader, loader)
         return trainer.epoch_val_losses
 
@@ -347,7 +345,7 @@ def test_validation_pass_decides_when_the_plateau_scheduler_steps():
         steps.clear()
         model = Mean({"epochs": 2, "lr": 0.1, "val_interval": 3, **settings})
         loader = _loader(5)
-        delphi.trainer.Trainer.fit(model, loader, loader, algorithm=Spy)
+        trainer_lib.Trainer.fit(model, loader, loader, algorithm=Spy)
         return len(steps)
 
     assert count() == 2

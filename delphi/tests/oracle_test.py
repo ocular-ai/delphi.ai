@@ -5,11 +5,11 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.algorithms import l1_regression
 from delphi.base import errors
 from delphi.configs.algorithms import l1_regression as l1_regression_configs
 from delphi.configs.stats import linear
-import delphi.oracle
 from delphi.torchnomials import hermite
 from delphi.transformations import standardization
 
@@ -20,14 +20,14 @@ def _half_plane_sample() -> ch.Tensor:
     return population[population[:, 0] > 0.0][:10000]
 
 
-def _recovered() -> delphi.oracle.RecoveredSet:
+def _recovered() -> oracle.RecoveredSet:
     sample = _half_plane_sample()
     transform = standardization.Standardization(ch.eye(2, dtype=ch.float64))
     transform.fit(sample)
-    return delphi.oracle.RecoveredSet(20, transform).fit(sample)
+    return oracle.RecoveredSet(20, transform).fit(sample)
 
 
-def _truth_in_its_coordinates(recovered: delphi.oracle.RecoveredSet):
+def _truth_in_its_coordinates(recovered: oracle.RecoveredSet):
     # The standard normal, seen through the fitted standardization.
     transform = recovered.transformation
     assert isinstance(transform, standardization.Standardization)
@@ -38,7 +38,7 @@ def _truth_in_its_coordinates(recovered: delphi.oracle.RecoveredSet):
 
 
 def test_identity_admits_every_sample():
-    assert bool(delphi.oracle.Identity()(ch.randn(5, 3)).all())
+    assert bool(oracle.Identity()(ch.randn(5, 3)).all())
 
 
 def test_membership_needs_a_fitted_distribution():
@@ -48,7 +48,7 @@ def test_membership_needs_a_fitted_distribution():
 
 def test_given_needs_a_fit():
     with pytest.raises(RuntimeError, match="fit"):
-        delphi.oracle.RecoveredSet(4).given(
+        oracle.RecoveredSet(4).given(
             torch.distributions.MultivariateNormal(ch.zeros(2), ch.eye(2))
         )
 
@@ -75,7 +75,7 @@ def _threshold_error(phi, degree: int, seed: int = 0) -> float:
     generator = ch.Generator().manual_seed(seed)
     points = ch.randn(20000, 2, dtype=ch.float64, generator=generator)
     basis = hermite.Hermite(degree, 2, prob=True, norm=True)
-    learned = delphi.oracle.PolynomialThreshold(basis).fit(points, phi(points).double())
+    learned = oracle.PolynomialThreshold(basis).fit(points, phi(points).double())
     fresh = ch.randn(50000, 2, dtype=ch.float64, generator=generator)
     return float((learned(fresh) != phi(fresh)).double().mean())
 
@@ -103,7 +103,7 @@ def test_threshold_minimizes_the_weighted_error():
     flipped = ch.rand(400, generator=generator, dtype=ch.float64) < 0.2
     labels = ch.where(flipped, 1.0 - labels, labels)
     weights = ch.rand(400, generator=generator, dtype=ch.float64)
-    learned = delphi.oracle.PolynomialThreshold(
+    learned = oracle.PolynomialThreshold(
         hermite.Hermite(2, 2, prob=True, norm=True)
     ).fit(points, labels, weights)
     scores = learned.polynomial(points)
@@ -118,7 +118,7 @@ def test_threshold_minimizes_the_weighted_error():
 
 
 def test_threshold_needs_a_fit():
-    learned = delphi.oracle.PolynomialThreshold(hermite.Hermite(2, 2))
+    learned = oracle.PolynomialThreshold(hermite.Hermite(2, 2))
     with pytest.raises(RuntimeError, match="fit"):
         learned(ch.zeros(3, 2))
 
@@ -129,14 +129,14 @@ def test_preconditioning_leaves_the_regression_optimum():
     labels = (points.norm(dim=1) <= 1.2).double()
     weights = ch.rand(2000, dtype=ch.float64, generator=generator)
     basis = hermite.Hermite(3, 2, prob=True, norm=True)
-    learned = delphi.oracle.PolynomialThreshold(basis).fit(points, labels, weights)
+    learned = oracle.PolynomialThreshold(basis).fit(points, labels, weights)
     direct = l1_regression.L1Regression().fit(basis.basis(points), labels, weights)
     ch.testing.assert_close(learned.polynomial.coefficients, direct.coef_)
 
 
 def test_a_stalled_regression_warns():
     points = ch.randn(500, 2, dtype=ch.float64, generator=ch.Generator().manual_seed(3))
-    learned = delphi.oracle.PolynomialThreshold(
+    learned = oracle.PolynomialThreshold(
         hermite.Hermite(4, 2, prob=True, norm=True), hyperparameters={"iterations": 1}
     )
     with pytest.warns(UserWarning, match="without converging"):
@@ -148,8 +148,8 @@ def test_a_threshold_config_instance_fits_like_its_dict_and_stays_unchanged():
     labels = (points[:, 0] > 0.2).double()
     given = l1_regression_configs.L1RegressionConfig(tolerance=1e-6)
 
-    def fit(hyperparameters) -> delphi.oracle.PolynomialThreshold:
-        return delphi.oracle.PolynomialThreshold(
+    def fit(hyperparameters) -> oracle.PolynomialThreshold:
+        return oracle.PolynomialThreshold(
             hermite.Hermite(2, 2, prob=True, norm=True),
             hyperparameters=hyperparameters,
         ).fit(points, labels)
@@ -165,6 +165,6 @@ def test_a_threshold_config_instance_fits_like_its_dict_and_stays_unchanged():
 
 def test_a_threshold_rejects_another_config_at_construction():
     with pytest.raises(errors.InvalidArgumentTypeError, match="L1RegressionConfig"):
-        delphi.oracle.PolynomialThreshold(
+        oracle.PolynomialThreshold(
             hermite.Hermite(2, 2), hyperparameters=linear.LassoConfig()
         )

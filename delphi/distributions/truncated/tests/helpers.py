@@ -9,8 +9,8 @@ import torch as ch
 import torch.distributions
 import torch.distributions.kl
 
+from delphi import oracle
 from delphi.distributions.truncated import truncated_exponential_family_distributions
-import delphi.oracle
 
 # Read through .nonzero(), so a bool, int or float return all work.
 Oracle = Callable[[ch.Tensor], ch.Tensor]
@@ -382,7 +382,7 @@ def untruncated_mle(
     def estimate(sample: ch.Tensor) -> Any:
         # The start is the estimate; one phase of one step completes the fit.
         untruncated = model_class(
-            delphi.oracle.Identity(),
+            oracle.Identity(),
             *model_args,
             hyperparameters={"iterations": 1, "max_phases": 1},
         )

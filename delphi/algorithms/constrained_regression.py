@@ -37,22 +37,19 @@ from typing import ClassVar, Optional, cast
 import torch as ch
 
 from delphi import callbacks as callbacks_module
+from delphi import delphi, trainer, training
 from delphi.algorithms import l1_regression, multiplier_search
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.algorithms import (
     constrained_regression as constrained_regression_configs,
 )
-import delphi.delphi
-from delphi.delphi import DelphiModel
-import delphi.trainer
-import delphi.training
 
 logger = logging.getLogger(__name__)
 
 
 class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
-    DelphiModel[constrained_regression_configs.ConstrainedRegressionConfig]
+    delphi.DelphiModel[constrained_regression_configs.ConstrainedRegressionConfig]
 ):
     """L1 regression on U, constrained to fit P from above within rho.
 
@@ -159,7 +156,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         )
         return self
 
-    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: trainer.ProcedureResult) -> None:
         """Combine the final bracket, in the dtype of the rows."""
         super().adopt(procedure)
         self._finish()
@@ -175,7 +172,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         )
         return self._search
 
-    def train_batch(self, batch: object) -> delphi.training.StepResult:
+    def train_batch(self, batch: object) -> training.StepResult:
         """Solve the Lagrangian at the search's multiplier.
 
         Args:
@@ -185,9 +182,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             The solve's objective, in the step result.
         """
         fit = self._current_search().solve()
-        return delphi.training.StepResult(
-            loss=ch.tensor(fit.mass), updates={"solver": 1}
-        )
+        return training.StepResult(loss=ch.tensor(fit.mass), updates={"solver": 1})
 
     def evaluate(self) -> dict:
         """Return the feasible end of the bracket's objective."""
@@ -244,9 +239,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             float((1.0 - values[m:]).clamp_min(0.0).mean()),
             converged=regression.converged_,
             gap=regression.gap_,
-            iterations=cast(
-                delphi.training.ProcedureResult, regression.procedure
-            ).iterations,
+            iterations=cast(training.ProcedureResult, regression.procedure).iterations,
             primal_residual=regression.primal_residual_,
             dual_residual=regression.dual_residual_,
         )

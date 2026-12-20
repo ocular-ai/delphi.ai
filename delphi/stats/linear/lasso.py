@@ -18,13 +18,10 @@ from typing import Optional
 import torch as ch
 
 from delphi import callbacks as callbacks_module
+from delphi import delphi, trainer, training
 from delphi.algorithms import fista
 from delphi.configs import base
 from delphi.configs.stats import linear
-import delphi.delphi
-from delphi.delphi import DelphiModel
-import delphi.trainer
-import delphi.training
 
 # The constrained form's search starts this far below the smallest penalty
 # that zeroes every coefficient.
@@ -32,7 +29,7 @@ _PENALTY_RANGE = 1e-4
 
 
 class Lasso(  # pylint: disable=too-many-instance-attributes
-    DelphiModel[linear.LassoConfig]
+    delphi.DelphiModel[linear.LassoConfig]
 ):
     """The lasso, by accelerated proximal gradient steps.
 
@@ -126,7 +123,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         self._run_trainer(None, None, callbacks=callbacks)
         return self
 
-    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: trainer.ProcedureResult) -> None:
         """Report the iterate and intercept in the dtype of the features."""
         super().adopt(procedure)
         dtype = self._dtype
@@ -238,7 +235,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         self._fista.load_state_dict(state)
         self._sync()
 
-    def train_batch(self, batch: object) -> delphi.training.StepResult:
+    def train_batch(self, batch: object) -> training.StepResult:
         """Take one FISTA step.
 
         Args:
@@ -249,13 +246,13 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         """
         self._fista.step()
         self._sync()
-        return delphi.training.StepResult(
+        return training.StepResult(
             loss=ch.tensor(self.objective_), updates={"solver": 1}
         )
 
     def should_stop(
         self,
-    ) -> tuple[bool, Optional[delphi.delphi.ModelStopReason]]:
+    ) -> tuple[bool, Optional[delphi.ModelStopReason]]:
         """Stop once the gap is below tolerance times the objective at zero."""
         stop, reason = super().should_stop()
         if stop:

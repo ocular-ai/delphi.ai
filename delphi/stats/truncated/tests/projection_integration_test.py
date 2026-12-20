@@ -4,14 +4,14 @@
 import pytest
 import torch as ch
 
+from delphi import oracle
 from delphi.base import errors
-from delphi.oracle import Identity
 from delphi.stats.truncated import truncated_linear_regression
 
 
 def _fit_regression(projection, noise_var=None):
     model = truncated_linear_regression.TruncatedLinearRegression(
-        Identity(),
+        oracle.Identity(),
         noise_var=noise_var,
         generator=ch.Generator().manual_seed(2),
         hyperparameters={

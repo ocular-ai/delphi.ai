@@ -5,12 +5,11 @@ import pytest
 import torch as ch
 import torch.utils.data
 
+from delphi import delphi, training
+from delphi import trainer as trainer_lib
 from delphi.base import errors
 from delphi.configs import base
-import delphi.delphi
 from delphi.stats.linear import lasso
-import delphi.trainer
-import delphi.training
 from delphi.utils import constants
 
 _ITERATIONS = 16
@@ -30,7 +29,7 @@ _OPTIMIZERS = {
 }
 
 
-class Pair(delphi.delphi.DelphiModel[base.DelphiConfig]):
+class Pair(delphi.DelphiModel[base.DelphiConfig]):
     """Two disjoint scalars with a loss each, which it steps itself.
 
     Role ``b`` skips every batch whose first feature is a multiple of 6, and
@@ -67,7 +66,7 @@ class Pair(delphi.delphi.DelphiModel[base.DelphiConfig]):
                 continue
             optimizer.step()
             updates[role] = 1
-        return delphi.training.StepResult(
+        return training.StepResult(
             losses={role: loss.detach() for role, loss in losses.items()},
             updates=updates,
         )
@@ -94,9 +93,9 @@ def _settings(**overrides) -> dict:
     }
 
 
-def _fit(model, checkpoint=None, callbacks=None) -> delphi.training.ProcedureResult:
+def _fit(model, checkpoint=None, callbacks=None) -> training.ProcedureResult:
     loader = _loader()
-    return delphi.trainer.Trainer.fit(
+    return trainer_lib.Trainer.fit(
         model, loader, loader, checkpoint=checkpoint, callbacks=callbacks
     )
 
@@ -216,7 +215,7 @@ def test_resuming_inside_an_epoch_skips_the_batches_already_taken():
     ],
 )
 def test_a_checkpoint_inside_an_update_or_accumulation_is_refused(event, settings):
-    class Line(delphi.delphi.DelphiModel[base.DelphiConfig]):
+    class Line(delphi.DelphiModel[base.DelphiConfig]):
         defaults = base.DelphiConfig
 
         def __init__(self, hyperparameters):
@@ -268,13 +267,13 @@ def test_a_solver_without_an_optimizer_resumes_exactly(tmp_path):
         return model
 
     straight = solver()
-    delphi.trainer.Trainer.fit(straight, None, None)
+    trainer_lib.Trainer.fit(straight, None, None)
     first = solver(iterations=10, checkpoint_every=1, checkpoint_dir=str(tmp_path))
-    delphi.trainer.Trainer.fit(first, None, None)
+    trainer_lib.Trainer.fit(first, None, None)
     checkpoint = ch.load(tmp_path / constants.CKPT_NAME_LATEST, weights_only=False)
     assert not checkpoint[constants.CheckpointKey.OPTIMIZERS]
     second = solver()
-    resumed = delphi.trainer.Trainer.fit(second, None, None, checkpoint=checkpoint)
+    resumed = trainer_lib.Trainer.fit(second, None, None, checkpoint=checkpoint)
     assert resumed.iterations == 20
     for name, value in second.training_state().items():
         assert ch.as_tensor(value).equal(ch.as_tensor(straight.training_state()[name]))
@@ -306,7 +305,7 @@ def test_a_checkpoint_of_one_optimizer_and_scheduler_still_loads(tmp_path):
 
 
 def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
-    class Line(delphi.delphi.DelphiModel[base.DelphiConfig]):
+    class Line(delphi.DelphiModel[base.DelphiConfig]):
         defaults = base.DelphiConfig
 
         def __init__(self, hyperparameters):
@@ -345,7 +344,7 @@ def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
 
     whole = line(tmp_path / "whole")
     (tmp_path / "whole").mkdir()
-    procedure = delphi.trainer.Trainer.fit(
+    procedure = trainer_lib.Trainer.fit(
         whole, loader, loader, callbacks={"on_epoch_end": [read]}
     )
     assert sum(procedure.final.updates.values()) == 3
@@ -353,5 +352,5 @@ def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
     assert saved[constants.CheckpointKey.BATCH_IN_EPOCH] == 1
     (tmp_path / "resumed").mkdir()
     resumed = line(tmp_path / "resumed")
-    delphi.trainer.Trainer.fit(resumed, loader, loader, checkpoint=saved)
+    trainer_lib.Trainer.fit(resumed, loader, loader, checkpoint=saved)
     assert ch.equal(resumed.mu, whole.mu)

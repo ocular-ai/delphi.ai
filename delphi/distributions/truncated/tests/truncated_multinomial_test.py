@@ -16,9 +16,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.distributions.truncated import truncated_multinomial
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -98,7 +98,7 @@ def test_three_categories_random_half_space(known):
 def test_three_categories_identity(known):
     _recovers(
         probs=ch.tensor([0.2, 0.3, 0.5]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -111,7 +111,7 @@ def test_ten_categories_identity(known):
     probs = ch.linspace(1.0, 2.0, 10)
     _recovers(
         probs=probs / probs.sum(),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,

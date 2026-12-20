@@ -4,6 +4,7 @@
 import pytest
 import torch as ch
 
+from delphi import training
 from delphi.algorithms import phases
 from delphi.base import errors
 from delphi.distributions.truncated import (
@@ -11,7 +12,6 @@ from delphi.distributions.truncated import (
     truncated_exponential,
 )
 from delphi.projection_sets import projection_set
-import delphi.training
 from delphi.utils import constants
 
 
@@ -120,7 +120,7 @@ def test_additive_phases_can_converge_after_the_inner_iteration_limit():
     assert isinstance(model.trainer.phase_policy, phases.WideningSublevel)
     assert model.procedure.series("radius") == [0.5, 1.5]
     assert model.procedure.iterations == 8
-    assert model.procedure.final.limit == delphi.training.Limit.ITERATIONS
+    assert model.procedure.final.limit == training.Limit.ITERATIONS
     assert model.procedure.stop_reason == "phase_loss_converged"
     assert model.converged_
 

@@ -37,8 +37,8 @@ from typing import Optional
 
 import torch as ch
 
+from delphi import training
 from delphi.algorithms import convergence
-import delphi.training
 
 
 @dataclasses.dataclass(frozen=True)
@@ -129,9 +129,7 @@ class MultiplierSearch:
         self.last = self._solve(self.multiplier)
         return self.last
 
-    def evaluate(
-        self, run: delphi.training.RunResult
-    ) -> Optional[convergence.Convergence]:
+    def evaluate(self, run: training.RunResult) -> Optional[convergence.Convergence]:
         """Fold the phase's solve into the bracket and test the search.
 
         Call once per phase, after ``solve``.
@@ -176,7 +174,7 @@ class MultiplierSearch:
             self.high = fit
         return None
 
-    def settled(self, run: delphi.training.RunResult) -> Optional[str]:
+    def settled(self, run: training.RunResult) -> Optional[str]:
         """Return None: another multiplier can always narrow the bracket."""
         return None
 
@@ -220,7 +218,7 @@ class MultiplierSearch:
         return self.high
 
     def _met(
-        self, value: float, tolerance: float, run: delphi.training.RunResult
+        self, value: float, tolerance: float, run: training.RunResult
     ) -> convergence.Convergence:
         """Return the search's convergence record."""
         return convergence.Convergence(

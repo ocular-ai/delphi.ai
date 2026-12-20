@@ -21,20 +21,18 @@ import torch.distributions.transforms
 import torch.utils.data
 
 from delphi import callbacks as callbacks_module
+from delphi import oracle, trainer, truncation_set
 from delphi.base import errors, papers
 from delphi.configs import base as base_configs
 from delphi.configs import optimizers
 from delphi.configs.distributions.truncated import exponential_family
 from delphi.distributions.truncated import distributions, losses, summary
-from delphi.models.statistical import StatisticalModel
+from delphi.models import statistical
 from delphi.optim import newton
-import delphi.oracle
 from delphi.probability.exponential_family import exponential_family_distribution
 from delphi.projection_sets import domain, projection_set, sublevel
 from delphi.sampling import rng
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transformed
-import delphi.trainer
-import delphi.truncation_set
 from delphi.utils import constants, datasets, helpers
 
 # Called as dist(theta, dims) in losses.py on every step.
@@ -91,7 +89,7 @@ _ConfigT = TypeVar(
 
 
 class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instance-attributes
-    StatisticalModel[_ConfigT],
+    statistical.StatisticalModel[_ConfigT],
     distributions.Distribution[_ConfigT],
     Generic[_ConfigT],
     abc.ABC,
@@ -192,7 +190,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.logger = logging.getLogger(type(self).__module__)
         self.phi = phi
         self.learns_truncation_set = phi is None
-        self.truncation_set_: Optional[delphi.oracle.Oracle] = None
+        self.truncation_set_: Optional[oracle.Oracle] = None
         if alpha is not None and not 0.0 < alpha < 1.0:
             raise ValueError(
                 "alpha is the survival probability and must lie in (0, 1); got "
@@ -217,8 +215,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # Attributes initialized during fit.
         self.train_loader_: Optional[torch.utils.data.DataLoader] = None
         self.val_loader_: Optional[torch.utils.data.DataLoader] = None
-        self.trainer: Optional[delphi.trainer.Trainer] = None
-        self.procedure: Optional[delphi.trainer.ProcedureResult] = None
+        self.trainer: Optional[trainer.Trainer] = None
+        self.procedure: Optional[trainer.ProcedureResult] = None
         self.n_samples_: Optional[int] = None
         self._emp_theta: Optional[ch.Tensor] = None
         # The projection's level, set once the start point is final.
@@ -414,7 +412,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             )
             rho = self.hyperparameters.truncation_set_rho
             overrides = None
-        self.truncation_set_ = delphi.truncation_set.learn_truncation_set(
+        self.truncation_set_ = truncation_set.learn_truncation_set(
             S,
             unlabeled,
             basis,
@@ -479,7 +477,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         return None
 
-    def post_warm_start_hook(self, result: delphi.trainer.RunResult) -> None:
+    def post_warm_start_hook(self, result: trainer.RunResult) -> None:
         """Start the procedure from the warm start's estimate; see ``_estimates``."""
         # The config requires record_params_every >= 1, so there are iterates.
         start = _required(self._estimates(result)[1], "the warm start's estimate")
@@ -500,7 +498,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     project_initial = False
 
-    def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: trainer.ProcedureResult) -> None:
         """Take the estimates from the last phase."""
         super().adopt(procedure)
         final = procedure.final
@@ -509,7 +507,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.ema_params, self.avg_params = self._estimates(final)
 
     def _estimates(
-        self, run: delphi.trainer.RunResult
+        self, run: trainer.RunResult
     ) -> tuple[Optional[ch.Tensor], Optional[ch.Tensor]]:
         """Return a run's (ema, avg) iterates, or its last for both.
 

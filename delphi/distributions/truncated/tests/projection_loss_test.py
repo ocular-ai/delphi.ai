@@ -8,6 +8,7 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal,
     known_truncated_multivariate_normal_known_covariance,
@@ -45,7 +46,6 @@ from delphi.distributions.truncated import (
     truncated_weibull,
     truncated_wishart,
 )
-import delphi.oracle
 from delphi.probability.exponential_family import (
     beta_prime,
     inverse_gaussian,
@@ -294,7 +294,7 @@ def test_matches_the_full_sample_nll(family):
     ch.manual_seed(0)
     sample = target().sample([1000]).reshape(1000, -1)
     model = build(
-        delphi.oracle.Identity(),
+        oracle.Identity(),
         hyperparameters={
             "iterations": 1,
             "max_phases": 1,

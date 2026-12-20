@@ -6,11 +6,11 @@ from typing import Optional
 import torch as ch
 import torch.utils.data
 
+from delphi import trainer as trainer_lib
 from delphi.algorithms import convergence
-from delphi.algorithms.plan import TrainingPlan
-from delphi.algorithms.tests.quadratic import Quadratic
+from delphi.algorithms import plan as plan_lib
+from delphi.algorithms.tests import quadratic
 from delphi.projection_sets import projection_set
-import delphi.trainer
 from delphi.utils import constants
 
 
@@ -45,15 +45,15 @@ class Scripted:
 
 
 def _fit(policy: Scripted, **settings):
-    model = Quadratic(**settings)
+    model = quadratic.Quadratic(**settings)
     model.criterion = lambda pred, targ: (pred - targ).square().mean()
-    plan = TrainingPlan(model)
+    plan = plan_lib.TrainingPlan(model)
     plan.phase_policy = lambda: policy  # type: ignore[method-assign]
     loader: torch.utils.data.DataLoader = torch.utils.data.DataLoader(
         ch.zeros(4, 1),  # type: ignore[arg-type]
         batch_size=2,
     )
-    trainer = delphi.trainer.Trainer(plan)
+    trainer = trainer_lib.Trainer(plan)
     return trainer, trainer.run(loader, loader)
 
 

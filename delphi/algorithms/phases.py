@@ -10,11 +10,10 @@ trains once; ``WideningSublevel`` retrains on a wider sublevel set.
 import dataclasses
 from typing import Optional, Protocol, cast
 
-from delphi.algorithms import convergence
-from delphi.algorithms.projector import Projectable
-from delphi.base.errors import InvalidArgumentValueError
+from delphi import training
+from delphi.algorithms import convergence, projector
+from delphi.base import errors
 from delphi.configs.models import psgd
-import delphi.training
 from delphi.utils import constants
 
 _RELATIVE_FLOOR = 1e-10
@@ -25,9 +24,7 @@ class PhasePolicy(Protocol):
 
     name: str
 
-    def evaluate(
-        self, run: delphi.training.RunResult
-    ) -> Optional[convergence.Convergence]:
+    def evaluate(self, run: training.RunResult) -> Optional[convergence.Convergence]:
         """Report the criterion the finished phase met, if any.
 
         Call once per phase, in order.
@@ -40,7 +37,7 @@ class PhasePolicy(Protocol):
             convergence, or None.
         """
 
-    def settled(self, run: delphi.training.RunResult) -> Optional[str]:
+    def settled(self, run: training.RunResult) -> Optional[str]:
         """Say why no further phase can change the problem.
 
         Args:
@@ -59,13 +56,11 @@ class SinglePhase:
 
     name = "SinglePhase"
 
-    def evaluate(
-        self, run: delphi.training.RunResult
-    ) -> Optional[convergence.Convergence]:
+    def evaluate(self, run: training.RunResult) -> Optional[convergence.Convergence]:
         """Return None: one phase has nothing to compare with."""
         return None
 
-    def settled(self, run: delphi.training.RunResult) -> Optional[str]:
+    def settled(self, run: training.RunResult) -> Optional[str]:
         """Return the single-phase reason."""
         return constants.ProcedureStop.SINGLE
 
@@ -99,7 +94,7 @@ class WideningSublevel:
 
     def __init__(  # pylint: disable=too-many-arguments
         self,
-        target: Projectable,
+        target: projector.Projectable,
         *,
         schedule: str = "auto",
         max_radius: float = 50.0,
@@ -127,14 +122,14 @@ class WideningSublevel:
         self._rate = rate
         self._tolerances = tolerances or Tolerances()
         self._builtin = builtin
-        self._previous: Optional[delphi.training.RunResult] = None
+        self._previous: Optional[training.RunResult] = None
 
     @classmethod
     def from_options(
         cls,
         options: psgd.WideningSublevelOptions,
         hp: psgd.PSGDModelConfig,
-        target: Projectable,
+        target: projector.Projectable,
     ) -> "WideningSublevel":
         """Build the policy from its config section.
 
@@ -172,7 +167,7 @@ class WideningSublevel:
             builtin=hp.projection_set == "default",
         )
 
-    def _stalled(self, run: delphi.training.RunResult) -> Optional[str]:
+    def _stalled(self, run: training.RunResult) -> Optional[str]:
         """Return why widening cannot help this phase's set, if so."""
         if not run.metrics.get("projection_enabled", False):
             return constants.ProcedureStop.INACTIVE
@@ -188,9 +183,7 @@ class WideningSublevel:
             return constants.ProcedureStop.INACTIVE
         return None
 
-    def evaluate(
-        self, run: delphi.training.RunResult
-    ) -> Optional[convergence.Convergence]:
+    def evaluate(self, run: training.RunResult) -> Optional[convergence.Convergence]:
         """Compare this phase's best loss with the previous phase's.
 
         Args:
@@ -235,7 +228,7 @@ class WideningSublevel:
             )
         return None
 
-    def settled(self, run: delphi.training.RunResult) -> Optional[str]:
+    def settled(self, run: training.RunResult) -> Optional[str]:
         """Return why the radius cannot widen, or None.
 
         Args:
@@ -268,7 +261,7 @@ class WideningSublevel:
             else radius * self._rate
         )
         if widened <= radius:
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "A multiplicative projection schedule needs a positive radius."
             )
         self._target.radius = min(widened, self._max_radius)
@@ -278,7 +271,7 @@ def _met(
     criterion: constants.ProcedureStop,
     value: float,
     tolerance: float,
-    run: delphi.training.RunResult,
+    run: training.RunResult,
     converged: bool,
 ) -> convergence.Convergence:
     """Record a phase criterion as a ``Convergence``."""
@@ -312,6 +305,8 @@ def from_config(hp: object, target: object) -> PhasePolicy:
     options = getattr(hp, "phases", None)
     if not isinstance(options, psgd.WideningSublevelOptions):
         return SinglePhase()
-    if not isinstance(target, Projectable) or not isinstance(hp, psgd.PSGDModelConfig):
+    if not isinstance(target, projector.Projectable) or not isinstance(
+        hp, psgd.PSGDModelConfig
+    ):
         return SinglePhase()
     return WideningSublevel.from_options(options, hp, target)

@@ -27,14 +27,14 @@ from typing import ClassVar, Optional
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
-import delphi.oracle
 from delphi.pu_learning import constrained_regression_set
-import delphi.torchnomials.polynomial
+from delphi.torchnomials import polynomial as polynomial_lib
 
 
 class TruncationDetector:
@@ -55,7 +55,7 @@ class TruncationDetector:
 
     def __init__(
         self,
-        polynomial: delphi.torchnomials.polynomial.Polynomial,
+        polynomial: polynomial_lib.Polynomial,
         *,
         beta: float,
         hyperparameters: base.Hyperparameters = None,
@@ -84,7 +84,7 @@ class TruncationDetector:
         )
         self.generator = generator
         self.truncated_: Optional[bool] = None
-        self.truncation_set_: Optional[delphi.oracle.Oracle] = None
+        self.truncation_set_: Optional[oracle.Oracle] = None
         self.reference_mass_: Optional[float] = None
 
     def fit(

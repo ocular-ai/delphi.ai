@@ -6,10 +6,10 @@ import torch
 
 from delphi.base import errors
 from delphi.configs.models import statistical as statistical_configs
-from delphi.models.statistical import StatisticalModel
+from delphi.models import statistical
 
 
-class _Model(StatisticalModel[statistical_configs.StatisticalModelConfig]):
+class _Model(statistical.StatisticalModel[statistical_configs.StatisticalModelConfig]):
     """A statistical model that inherits hessian without supplying it."""
 
     defaults = statistical_configs.StatisticalModelConfig

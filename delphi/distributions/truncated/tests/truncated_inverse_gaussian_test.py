@@ -7,9 +7,9 @@ from typing import Any, Optional
 import pytest
 import torch as ch
 
+from delphi import oracle
 from delphi.distributions.truncated import truncated_inverse_gaussian
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
 from delphi.probability.exponential_family import inverse_gaussian
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -115,7 +115,7 @@ def test_one_dimension_identity(known):
     _recovers(
         loc=ch.tensor([1.0]),
         concentration=ch.tensor([2.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -127,7 +127,7 @@ def test_ten_dimensions_identity(known):
     _recovers(
         loc=ch.linspace(0.5, 2.0, 10),
         concentration=ch.linspace(1.0, 5.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,

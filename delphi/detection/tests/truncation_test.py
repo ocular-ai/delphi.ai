@@ -12,7 +12,7 @@ from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
 from delphi.configs.stats import linear
-import delphi.detection.truncation
+from delphi.detection import truncation
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial
 
 BETA = 0.2
@@ -52,14 +52,12 @@ def _detect(
     phi: Callable[[ch.Tensor], ch.Tensor],
     basis: polynomial.Polynomial,
     seed: int = 0,
-) -> delphi.detection.truncation.TruncationDetector:
+) -> truncation.TruncationDetector:
     """Test 5000 samples from the distribution truncated to phi."""
     ch.manual_seed(seed)
     population = distribution.sample((50000,))
     sample = population[phi(population)][:5000]
-    return delphi.detection.truncation.TruncationDetector(basis, beta=BETA).fit(
-        sample, distribution
-    )
+    return truncation.TruncationDetector(basis, beta=BETA).fit(sample, distribution)
 
 
 # Over seeds 0 to 2 the learned set's mass was 1.0 untruncated, and 0.673 to
@@ -87,15 +85,15 @@ def test_detects_truncation(distribution, phi, basis, truncated):
 
 def test_beta_outside_the_unit_interval_raises():
     with pytest.raises(ValueError, match="beta"):
-        delphi.detection.truncation.TruncationDetector(_gaussian_basis(), beta=1.0)
+        truncation.TruncationDetector(_gaussian_basis(), beta=1.0)
 
 
 def test_a_config_instance_is_copied_at_construction():
     given = constrained_regression_set_configs.ConstrainedRegressionSetConfig(rounds=1)
-    detector = delphi.detection.truncation.TruncationDetector(
+    detector = truncation.TruncationDetector(
         _gaussian_basis(), beta=BETA, hyperparameters=given
     )
-    from_dict = delphi.detection.truncation.TruncationDetector(
+    from_dict = truncation.TruncationDetector(
         _gaussian_basis(), beta=BETA, hyperparameters={"rounds": 1}
     )
     assert detector.hyperparameters == from_dict.hyperparameters
@@ -106,6 +104,6 @@ def test_another_config_raises_at_construction():
     with pytest.raises(
         errors.InvalidArgumentTypeError, match="ConstrainedRegressionSetConfig"
     ):
-        delphi.detection.truncation.TruncationDetector(
+        truncation.TruncationDetector(
             _gaussian_basis(), beta=BETA, hyperparameters=linear.LassoConfig()
         )

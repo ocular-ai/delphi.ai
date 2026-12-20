@@ -21,16 +21,15 @@ import torch.nn.functional
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
 from delphi.stats import linear_model
-from delphi.stats.truncated import losses, sampling
-from delphi.stats.truncated.truncated_classification import (
-    TruncatedClassification,
-)
+from delphi.stats.truncated import losses, sampling, truncated_classification
 
 
 # Over all of delphi/, astroid fails to infer the subscripted base, so pylint
 # sees super() as empty; the file alone lints clean.
 class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
-    TruncatedClassification[classification.TruncatedMultinomialLogisticRegressionConfig]
+    truncated_classification.TruncatedClassification[
+        classification.TruncatedMultinomialLogisticRegressionConfig
+    ]
 ):
     """Truncated multinomial logistic regression over labels 0, ..., K - 1.
 
@@ -54,7 +53,7 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
     @staticmethod
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Raise unless y holds every label 0, ..., K - 1, in one column."""
-        TruncatedClassification._check_inputs(X, y)
+        truncated_classification.TruncatedClassification._check_inputs(X, y)
         integral = not y.is_floating_point() or bool((y == y.round()).all())
         if y.size(1) != 1 or not integral or y.min() < 0:
             raise ValueError("expected labels in {0, ..., K - 1} shaped (n, 1).")

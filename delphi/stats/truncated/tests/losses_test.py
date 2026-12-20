@@ -17,7 +17,7 @@ import torch.autograd.functional
 import torch.distributions
 import torch.nn.functional
 
-import delphi.oracle
+from delphi import oracle
 from delphi.stats.truncated import losses, sampling
 from delphi.stats.truncated.tests import classification
 
@@ -295,9 +295,7 @@ def _closed_form_ce(pred: ch.Tensor, targ: ch.Tensor) -> ch.Tensor:
 def test_truncated_ce_without_truncation_is_the_cross_entropy():
     ch.manual_seed(0)
     pred = _LOGITS.clone().requires_grad_()
-    loss = losses.TruncatedCE.apply(
-        pred, _LABELS, delphi.oracle.Identity(), _GUMBEL_SAMPLER
-    )
+    loss = losses.TruncatedCE.apply(pred, _LABELS, oracle.Identity(), _GUMBEL_SAMPLER)
     loss.sum().backward()
     expected = torch.nn.functional.cross_entropy(
         _LOGITS, _LABELS.flatten(), reduction="none"

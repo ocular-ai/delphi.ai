@@ -6,10 +6,10 @@ from typing import Optional, cast
 
 import torch as ch
 
-from delphi.projection_sets.projection_set import ProjectionSet
+from delphi.projection_sets import projection_set
 
 
-class UnknownVarianceSet(ProjectionSet):
+class UnknownVarianceSet(projection_set.ProjectionSet):
     """The projection set D of a learned noise variance.
 
     It bounds the noise variance relative to the start's residual variance

@@ -82,10 +82,15 @@ just test <changed test files> -m "not slow"
 
 ## Imports
 
-- Use `import x` for packages and modules.
-- Use `from x import y` to import a specific name from a module.
-- Use `from x import y as z` only when two modules named `y` would conflict, or
-  when `y` is inconveniently long.
+Follow the [Google style guide's import rules](https://google.github.io/styleguide/pyguide.html#22-imports).
+
+- Import packages and modules only, never classes, functions or constants.
+  Only `typing`, `collections.abc` and `typing_extensions` are exempt.
+- Use `import x` for a top-level package or module, and `from x import y`
+  for a module `y` in package `x`.
+- Use `from x import y as z` only when `y` clashes with another name in the
+  file, or when `y` is inconveniently long. Use `import y as z` only for a
+  standard abbreviation such as `import torch as ch`.
 - Never use relative imports; always use the full package path.
 - Separate import groups with a blank line: standard library first, then
   third-party packages, then first-party (`delphi`) imports.
@@ -108,7 +113,7 @@ from delphi.utils import helpers
 
 # wrong
 from . import helpers
-from delphi.utils.helpers import *
+from delphi.utils.helpers import vech
 from typing import Iterable
 ```
 
@@ -170,14 +175,16 @@ from typing import Iterable
   ```
 
 - **Top-level `delphi` modules** (e.g. `trainer`, `oracle`): use
-  `import delphi.X` and reference as `delphi.X.Y`.
+  `from delphi import X` and reference as `X.Y`. When `X` clashes with a
+  local name, such as a `trainer` argument, alias it as `X_lib`.
 
   ```python
   # correct
-  import delphi.trainer
-  delphi.trainer.Trainer(...)
+  from delphi import trainer
+  trainer.Trainer(...)
 
   # wrong
+  import delphi.trainer
   from delphi.trainer import Trainer
   ```
 
@@ -195,8 +202,8 @@ from typing import Iterable
 - **Tensors**: construct them with `ch.tensor(...)` or `torch.tensor(...)`,
   not `Tensor(...)`.
 
-- **Exception**: `from delphi.X import Y` is acceptable when `Y` is used
-  directly as a base class in a class definition.
+- **Base classes and errors** follow the same rule: import the module and
+  write `class Foo(delphi.DelphiModel)` or `raise errors.EstimationError`.
 
 
 ## Naming
@@ -379,7 +386,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from delphi.statistical_model import StatisticalModel
+    from delphi.models import statistical
 ```
 
 ## Exceptions

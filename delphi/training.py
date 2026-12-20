@@ -12,7 +12,7 @@ import warnings
 import torch as ch
 
 from delphi.algorithms import convergence as criteria
-from delphi.base.errors import InvalidArgumentValueError
+from delphi.base import errors
 from delphi.configs import base
 from delphi.utils import constants
 
@@ -72,14 +72,14 @@ class StepResult:
             if loss is not None and (
                 not isinstance(loss, ch.Tensor) or loss.ndim or loss.requires_grad
             ):
-                raise InvalidArgumentValueError(
+                raise errors.InvalidArgumentValueError(
                     "Step loss must be a detached scalar tensor."
                 )
         if self.loss is None and self.losses:
             # The record is frozen, so the derived total is set through object.
             object.__setattr__(self, "loss", ch.stack(list(self.losses.values())).sum())
         if any(type(count) is not int or count < 0 for count in self.updates.values()):
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 "Update counts must be nonnegative integers."
             )
 

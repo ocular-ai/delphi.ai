@@ -9,11 +9,11 @@ from typing import Optional
 
 import pydantic
 
-from delphi.configs.models.psgd import PSGDModelConfig
-from delphi.configs.stats.linear import LinearModelConfig
+from delphi.configs.models import psgd
+from delphi.configs.stats import linear
 
 
-class TruncatedLinearModelConfig(LinearModelConfig, PSGDModelConfig):
+class TruncatedLinearModelConfig(linear.LinearModelConfig, psgd.PSGDModelConfig):
     """Shared configuration for the truncated delphi.stats linear models.
 
     Separate from LinearModelConfig because alpha describes a truncation set,

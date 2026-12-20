@@ -25,13 +25,11 @@ from typing import TYPE_CHECKING, Any, Optional, Protocol, Union
 from cox.store import Store
 from tqdm import tqdm
 
-from delphi.base.errors import InvalidArgumentTypeError, InvalidArgumentValueError
+from delphi.base import errors
 from delphi.utils import constants, helpers
 
 if TYPE_CHECKING:
-    import delphi.delphi
-    import delphi.trainer
-    import delphi.training
+    from delphi import training
 
 EVENTS: tuple[str, ...] = (
     "on_fit_start",
@@ -73,7 +71,7 @@ class PhaseStartEvent:
         stage: The stage, whose ``warm_start`` flag marks the warm start.
     """
 
-    stage: delphi.training.Stage
+    stage: training.Stage
 
 
 @dataclasses.dataclass(frozen=True)
@@ -185,18 +183,14 @@ class Callback(Protocol):
     ) -> None: ...
     def on_validation_end(self, trainer, model, event: ValidationEndEvent) -> None: ...
     def on_epoch_end(self, trainer, model, event: EpochEndEvent) -> None: ...
-    def on_phase_end(
-        self, trainer, model, event: delphi.training.RunResult
-    ) -> None: ...
-    def on_fit_end(
-        self, trainer, model, event: delphi.training.ProcedureResult
-    ) -> None: ...
+    def on_phase_end(self, trainer, model, event: training.RunResult) -> None: ...
+    def on_fit_end(self, trainer, model, event: training.ProcedureResult) -> None: ...
     def on_exception(self, trainer, model, event: ExceptionEvent) -> None: ...
 
 
 def _check_event(name: str) -> None:
     if name not in EVENTS:
-        raise InvalidArgumentValueError(
+        raise errors.InvalidArgumentValueError(
             f"unknown callback event {name!r}; events are {', '.join(EVENTS)}."
         )
 
@@ -223,24 +217,26 @@ def add_callbacks(handlers: Handlers, callbacks: Optional[Callbacks]) -> None:
                 functions = [functions]
             for function in functions:
                 if not callable(function):
-                    raise InvalidArgumentTypeError(
+                    raise errors.InvalidArgumentTypeError(
                         f"callback for {name} must be callable; got {function!r}."
                     )
                 handlers.setdefault(name, []).append(function)
         return
     if isinstance(callbacks, (str, bytes)) or not isinstance(callbacks, Sequence):
-        raise InvalidArgumentTypeError(
+        raise errors.InvalidArgumentTypeError(
             "callbacks must be a mapping or a sequence of objects."
         )
     for callback in callbacks:
         names = [name for name in dir(callback) if name.startswith("on_")]
         if not names:
-            raise InvalidArgumentValueError(f"{callback!r} has no on_* event method.")
+            raise errors.InvalidArgumentValueError(
+                f"{callback!r} has no on_* event method."
+            )
         for name in names:
             _check_event(name)
             method = getattr(callback, name)
             if not callable(method):
-                raise InvalidArgumentTypeError(
+                raise errors.InvalidArgumentTypeError(
                     f"{type(callback).__name__}.{name} must be callable."
                 )
             handlers.setdefault(name, []).append(method)
@@ -325,7 +321,7 @@ class StoreCallback:
         self._owned = store is None
         if store is None:
             if path is None:
-                raise InvalidArgumentValueError("store needs a path or a store.")
+                raise errors.InvalidArgumentValueError("store needs a path or a store.")
             store = Store(path, exp_id=exp_id)
         self.store = store
         self._logs_ready = False
@@ -415,13 +411,13 @@ def resolve_named(entries: Sequence[Union[str, Mapping[str, Any]]]) -> list[obje
         options = {"name": entry} if isinstance(entry, str) else dict(entry)
         name = options.pop("name", None)
         if name not in BUILTINS:
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 f"unknown callback {name!r}; built-ins are {', '.join(BUILTINS)}."
             )
         try:
             built.append(BUILTINS[name](**options))
         except TypeError as e:
-            raise InvalidArgumentValueError(f"callback {name!r}: {e}") from None
+            raise errors.InvalidArgumentValueError(f"callback {name!r}: {e}") from None
     return built
 
 
@@ -437,6 +433,6 @@ def check_named(entries: Sequence[Union[str, Mapping[str, Any]]]) -> None:
     for entry in entries:
         name = entry if isinstance(entry, str) else entry.get("name")
         if name not in BUILTINS:
-            raise InvalidArgumentValueError(
+            raise errors.InvalidArgumentValueError(
                 f"unknown callback {name!r}; built-ins are {', '.join(BUILTINS)}."
             )

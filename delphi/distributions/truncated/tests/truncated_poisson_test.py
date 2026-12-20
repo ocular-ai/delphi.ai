@@ -8,9 +8,9 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi import oracle
 from delphi.distributions.truncated import truncated_poisson
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -139,7 +139,7 @@ def test_five_dimensions_random_polytope(known):
 def test_one_dimension_identity(known):
     _recovers(
         rate=ch.tensor([1.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -151,7 +151,7 @@ def test_one_dimension_identity(known):
 def test_ten_dimensions_identity(known):
     _recovers(
         rate=ch.linspace(1.0, 3.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
