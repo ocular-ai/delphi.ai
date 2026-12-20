@@ -285,7 +285,7 @@ def test_the_tqdm_setting_still_shows_progress(capsys):
     assert "Epoch 1" in capsys.readouterr().err
 
 
-def test_dispatch_installs_nothing_without_a_listener():
+def test_dispatch_calls_nobody_without_a_listener():
     hooks: dict = {}
     for name, listeners in [("none", None), ("update", {"on_update": [print]})]:
         model = Mean(_SETTINGS)
@@ -293,8 +293,8 @@ def test_dispatch_installs_nothing_without_a_listener():
         trainer.run(_loader(), None)
         hooks[name] = trainer
     assert hooks["none"]._handlers == {}  # pylint: disable=protected-access
-    assert not hooks["none"]._hooked  # pylint: disable=protected-access
-    assert hooks["update"]._hooked  # pylint: disable=protected-access
+    # The hook also advances the schedule, so it counts updates regardless.
+    assert hooks["none"]._role_updates == hooks["update"]._role_updates  # pylint: disable=protected-access
 
 
 def test_record_times_gives_one_wall_time_per_committed_update():

@@ -186,6 +186,15 @@ class Projector:
                 self._distance += distance
         return projected
 
+    def state_dict(self) -> dict:
+        """Return the projection counts a resumed run continues from."""
+        return {"projections": self._projections, "distance": self._distance}
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore the projection counts saved by ``state_dict``."""
+        self._projections = state.get("projections", 0)
+        self._distance = state.get("distance", 0.0)
+
     def metrics(self) -> dict:
         """Return the counts and radius of the run so far."""
         return {

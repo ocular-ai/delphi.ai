@@ -33,6 +33,31 @@ class Algorithm:
         self.stage = stage
         self.hp = stage.config
         self.model = model
+        if model.owns_updates:
+            model.prepare_owned_updates(self.hp, stage.warm_start)
+
+    def state_dict(self) -> dict:
+        """Return what a resume needs beyond the model and its optimizers.
+
+        Returns:
+            Tensors and numbers; empty for an algorithm without state.
+        """
+        return {}
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore what ``state_dict`` returned.
+
+        Args:
+            state: The saved state.
+        """
+
+    def at_boundary(self) -> bool:
+        """Return whether the algorithm holds no partial update.
+
+        A checkpoint is valid only when it does, as accumulation between
+        two updates cannot be resumed.
+        """
+        return True
 
     def step(self, batch: object) -> delphi.training.StepResult:
         """Perform one logical update of a self-contained solver.

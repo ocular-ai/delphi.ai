@@ -104,7 +104,19 @@ class CheckpointKey(StrEnum):
     RANDOM_STATES = "random_states"
     TRAINING_STATE = "training_state"
     BEST_LOSS = "best_loss"
+    OPTIMIZERS = "optimizers"
+    SCHEDULERS = "schedulers"
+    ALGORITHM = "algorithm"
+    ITERATIONS = "iterations"
+    BATCH_IN_EPOCH = "batch_in_epoch"
+    PHASE = "phase"
+    PROGRESS = "progress"
+    BEST_MODEL = "best_model"
 
 
 # The model generator's key in a checkpoint's random-state sub-dict.
 GENERATOR_STATE = "generator"
+# The default torch generator, seeded from the model's for the run.
+GLOBAL_STATE = "global"
+# The global generator as the epoch under way began, so a resume replays it.
+EPOCH_STATE = "epoch"
