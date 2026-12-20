@@ -189,6 +189,21 @@ class Algorithm:
         """
         return type(self).__name__
 
+    @classmethod
+    def summary_rows(
+        cls, procedure: delphi.training.ProcedureResult
+    ) -> list[tuple[str, str]]:
+        """Return report rows specific to this algorithm.
+
+        Args:
+            procedure: A procedure this algorithm ran.
+
+        Returns:
+            Label and value pairs, after the rows every algorithm shares.
+        """
+        del procedure
+        return []
+
     def run_metrics(self) -> dict:
         """Return the model's observations for the completed run."""
         return self.model.run_metrics()

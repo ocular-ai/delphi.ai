@@ -348,7 +348,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
 
     def _summary_procedure(self) -> list[tuple[str, str]]:
         procedure = linear_model.require_fitted(self.procedure, "procedure")
-        rows = algorithm_summary.optimization(procedure)
+        trainer = linear_model.require_fitted(self.trainer, "trainer")
+        rows = algorithm_summary.optimization(procedure, trainer.plan.algorithm)
         if self.refinement is not None:
             rows.append(
                 (

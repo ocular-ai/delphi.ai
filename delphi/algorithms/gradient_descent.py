@@ -266,6 +266,23 @@ class GradientDescent(base.Algorithm):
             parts.append(policy.name)
         return " + ".join(parts)
 
+    @classmethod
+    def summary_rows(
+        cls, procedure: delphi.training.ProcedureResult
+    ) -> list[tuple[str, str]]:
+        """Report the projections across the phases, when the config has any."""
+        if "projections" not in procedure.final.metrics:
+            return []
+        if not procedure.final.metrics["projection_enabled"]:
+            return [("projections", "disabled")]
+        count = sum(procedure.series("projections"))
+        mean = sum(procedure.series("projection_distance")) / max(count, 1)
+        updates = sum(run.updates.get("optimizer", 0) for run in procedure.phases)
+        share = 100.0 * count / max(updates, 1)
+        return [
+            ("projections", f"{count} ({share:.1f}% of steps), mean move {mean:.4f}")
+        ]
+
     def run_metrics(self) -> dict:
         """Add the projector's counts for a config with projection fields."""
         metrics = super().run_metrics()

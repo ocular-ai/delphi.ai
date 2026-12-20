@@ -5,18 +5,23 @@ from typing import Optional, Union
 
 import torch as ch
 
+from delphi.algorithms import base
 import delphi.training
 from delphi.utils import constants
 
 
-def optimization(procedure: delphi.training.ProcedureResult) -> list[tuple[str, str]]:
+def optimization(
+    procedure: delphi.training.ProcedureResult, algorithm: type[base.Algorithm]
+) -> list[tuple[str, str]]:
     """Return the rows describing how a procedure's descent went.
 
     Args:
         procedure: Completed warm start and main phases.
+        algorithm: The class that ran them; its ``summary_rows`` follow the
+            rows every algorithm shares.
 
     Returns:
-        Rows for the common optimization report.
+        Rows for the optimization report.
     """
     final = procedure.final
     config = final.config
@@ -52,18 +57,7 @@ def optimization(procedure: delphi.training.ProcedureResult) -> list[tuple[str, 
         )
     if len(final.grad_norms):
         rows.append(("final gradient norm", f"{float(final.grad_norms[-1]):.4e}"))
-    if "projections" not in final.metrics:
-        return rows
-    if final.metrics["projection_enabled"]:
-        count = sum(procedure.series("projections"))
-        mean = sum(procedure.series("projection_distance")) / max(count, 1)
-        updates = sum(run.updates.get("optimizer", 0) for run in procedure.phases)
-        share = 100.0 * count / max(updates, 1)
-        rows.append(
-            ("projections", f"{count} ({share:.1f}% of steps), mean move {mean:.4f}")
-        )
-    else:
-        rows.append(("projections", "disabled"))
+    rows.extend(algorithm.summary_rows(procedure))
     return rows
 
 

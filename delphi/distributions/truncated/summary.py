@@ -35,7 +35,12 @@ def render(model) -> str:
         str(model),
         [
             ("Model and data", _data(model)),
-            ("Optimization", algorithm_summary.optimization(model.procedure)),
+            (
+                "Optimization",
+                algorithm_summary.optimization(
+                    model.procedure, model.trainer.plan.algorithm
+                ),
+            ),
             ("Estimates", _estimates(model)),
             (
                 "Truncation and curvature at the averaged estimate",
