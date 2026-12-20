@@ -3,6 +3,7 @@
 
 from collections.abc import Iterable, Mapping
 import copy
+import itertools
 import logging
 import os
 from time import perf_counter, time
@@ -11,6 +12,7 @@ import warnings
 
 from cox.store import Store
 import torch as ch
+import torch.optim.lr_scheduler
 import torch.utils.data
 
 from delphi import callbacks as callbacks_module
@@ -27,6 +29,38 @@ from delphi.utils import constants, helpers
 RunResult = delphi.training.RunResult
 ProcedureResult = delphi.training.ProcedureResult
 Stage = delphi.training.Stage
+
+
+# The run's state a checkpoint carries so a resumed run's record matches an
+# uninterrupted one.
+_PROGRESS_FIELDS = (
+    "train_losses",
+    "val_losses",
+    "epoch_train_losses",
+    "epoch_val_losses",
+    "param_history",
+    "val_param_history_indices",
+    "grad_norms",
+    "_update_times",
+    "_ema_sum",
+    "_ema_steps",
+    "_best_loss_index",
+    "_best_param_index",
+    "_updates",
+    "_role_updates",
+)
+
+
+class _Hooks:
+    """The handles of the hooks a stage installs, removed together."""
+
+    def __init__(self, handles: list):
+        self._handles = handles
+
+    def remove(self) -> None:
+        """Remove every hook."""
+        for handle in self._handles:
+            handle.remove()
 
 
 class Trainer:  # pylint: disable=too-many-instance-attributes
@@ -157,6 +191,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self._hooked = False
         self._update_times: list[float] = []
         self._commit_started: Optional[float] = None
+        # Training batches taken in the epoch under way, which a resume skips.
+        self._epoch_batches = 0
+        self._skip_batches = 0
+        self._epoch_rng: Optional[ch.Tensor] = None
+        self._resume_rng: Optional[tuple[ch.Tensor, ch.Tensor]] = None
+        self._in_epoch = False
+        self._in_step = False
 
         self.t_start: float = 0.0
         self.t_end: Optional[float] = None
@@ -330,33 +371,65 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         """Return the seconds since the current run began."""
         return time() - self.t_start
 
-    def _emit_update(self, role: str, metrics: Mapping[str, float]) -> None:
-        """Pass one committed update of a role to the ``on_update`` callbacks."""
+    def _count_update(self, role: str) -> int:
+        """Count one committed update of a role and return its 1-based index."""
         index = self._role_updates.get(role, 0) + 1
         self._role_updates[role] = index
+        return index
+
+    def _emit_update(
+        self, role: str, metrics: Optional[Mapping[str, float]] = None
+    ) -> None:
+        """Count one committed update of a role and pass it to ``on_update``.
+
+        Args:
+            role: The optimizer's role, or the counted name of a solver.
+            metrics: The step's metrics; None reads the model's own.
+        """
+        index = self._count_update(role)
+        handlers = self._handlers.get("on_update", ())
+        if not handlers:
+            return
+        if metrics is None:
+            metrics = self.model.batch_metrics()
         event = callbacks_module.UpdateEvent(role, index, self.iterations + 1, metrics)
-        for function in self._handlers["on_update"]:
+        for function in handlers:
             function(self, self.model, event)
 
-    def _watch_updates(self):
-        """Emit ``on_update`` from the optimizer's step, after its other hooks.
+    def _watch_updates(self) -> Optional[_Hooks]:
+        """Follow each optimizer's steps: emit its update, then advance its schedule.
+
+        A hook runs only when its optimizer actually steps, so a skipped
+        update, such as a scaler's overflow, advances nothing. The hook of a
+        role counts and emits that role's updates, and then steps its
+        scheduler; a metric-based scheduler waits for validation instead.
 
         Returns:
-            The hook's handle, or None when nothing listens or the algorithm
-            has no optimizer, whose updates ``train_step`` then counts.
+            The hooks' handle, or None when the stage has no optimizer, whose
+            updates ``train_step`` then counts from the step result.
         """
         self._hooked = False
-        if "on_update" not in self._handlers:
-            return None
-        optimizer = getattr(self._algorithm, "optimizer", None)
-        if optimizer is None:
+        optimizers = self.model.optimizers
+        if not optimizers or not (
+            self.model.owns_updates or hasattr(self._algorithm, "optimizer")
+        ):
             return None
         self._hooked = True
 
-        def after_step(_optimizer, _args, _kwargs) -> None:
-            self._emit_update("main", self.model.batch_metrics())
+        def watch(role: str, optimizer: ch.optim.Optimizer):
+            def after_step(_optimizer, _args, _kwargs) -> None:
+                self._emit_update(role)
+                schedule = self.model.schedules.get(role)
+                if schedule is not None and not isinstance(
+                    schedule, ch.optim.lr_scheduler.ReduceLROnPlateau
+                ):
+                    schedule.step()
 
-        return optimizer.register_step_post_hook(after_step)
+            return optimizer.register_step_post_hook(after_step)
+
+        return _Hooks(
+            [watch(role, optimizer) for role, optimizer in optimizers.items()]
+        )
 
     def _train_phases(
         self,
@@ -436,12 +509,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         )
 
         if checkpoint:
-            self.epoch = checkpoint.get(constants.CheckpointKey.EPOCH, 0)
-            if val_loader is not None:
-                with ch.no_grad():
-                    self.model.eval()
-                    self.run_epoch(val_loader)
-                self.model.train()
+            self._resume(checkpoint, val_loader)
 
         while True:
             self.epoch += 1
@@ -524,11 +592,15 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         loss_ = helpers.AverageMeter()
         metric_meters: dict[str, helpers.AverageMeter] = {}
 
-        batches = (None,) if loader is None else loader
+        batches: Iterable = (None,) if loader is None else loader
+        training = self.model.training
+        if training:
+            batches = self._begin_training_epoch(batches)
         loss: Optional[ch.Tensor] = None
         for batch in batches:
             if self.model.training:
                 loss = self.train_step(batch)
+                self._epoch_batches += 1
                 metrics = self._last_step.metrics
                 if loss is not None:
                     loss_.update(loss.item())
@@ -553,25 +625,54 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 if self.should_stop():
                     break
                 self._validate(val_loader)
+        if training:
+            self._epoch_batches, self._in_epoch = 0, False
         self._log_epoch_summary(mode, loss_, metric_meters)
         self.model.post_epoch_hook(self.epoch, self.model.training, loss)
         return loss_.avg if loss_.count else None, {
             name: meter.avg for name, meter in metric_meters.items()
         }
 
+    def _begin_training_epoch(self, batches: Iterable) -> Iterable:
+        """Start counting an epoch's batches, skipping those a resume took.
+
+        The skipped batches are drawn again under the epoch's first random
+        state, so a loader's own draws replay; the run's state then returns
+        to where the checkpoint left it.
+        """
+        skip, self._skip_batches = self._skip_batches, 0
+        self._epoch_batches, self._in_epoch = skip, True
+        self._epoch_rng = ch.random.get_rng_state()
+        if not skip:
+            return batches
+        resumed, self._resume_rng = self._resume_rng, None
+        if resumed is None:
+            return itertools.islice(batches, skip, None)
+        epoch_start, current = resumed
+        ch.random.set_rng_state(epoch_start)
+        iterator = iter(batches)
+        for _ in itertools.islice(iterator, skip):
+            pass
+        ch.random.set_rng_state(current)
+        return iterator
+
     def train_step(self, batch: Optional[Iterable]) -> Optional[ch.Tensor]:
         """Execute one logical step and record only completed updates."""
         timing = self.settings.record_times
         if timing and self._commit_started is None:
             self._commit_started = perf_counter()
-        result = self.algorithm.step(batch)
+        self._in_step = True
+        try:
+            result = self.algorithm.step(batch)
+        finally:
+            self._in_step = False
         self._last_step = result
         if timing and any(result.updates.values()):
             committed = sum(result.updates.values())
             elapsed = perf_counter() - (self._commit_started or 0.0)
             self._update_times.extend([elapsed / committed] * committed)
             self._commit_started = None
-        if "on_update" in self._handlers and not self._hooked:
+        if not self._hooked:
             for name, count in result.updates.items():
                 for _ in range(count):
                     self._emit_update(name, result.metrics)
@@ -579,7 +680,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             self._updates[name] = self._updates.get(name, 0) + count
         if result.loss is not None and any(result.updates.values()):
             self.train_losses.append(result.loss)
-        if result.updates.get("optimizer", 0):
+        if any(
+            count
+            for name, count in result.updates.items()
+            if name == "optimizer" or name in self.model.optimizers
+        ):
             self._record_step()
         self.iterations += 1
         return result.loss
@@ -793,38 +898,140 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 self.algorithm.after_validation(loss)
         return loss, metrics
 
-    def _save_periodic_checkpoint(self) -> None:
-        """Write a full training checkpoint to disk for resumability.
+    def checkpoint_state(self) -> dict:
+        """Return a checkpoint a later run resumes from, bit for bit.
 
-        Saves model weights, optimizer state, scheduler state, epoch
-        counter, and the model's generator state.  Written to
-        ``checkpoint_dir`` as ``CKPT_NAME_LATEST``; a no-op without it.
+        Holds the weights, every optimizer and scheduler by role, the
+        algorithm's and the model's own state, the progress counters and
+        histories, the best model, the random states (``model.generator``
+        and the global generator it seeded), the phase, and the position in
+        the epoch (``batch_in_epoch``: training batches already taken). A
+        resumed run skips them, so the loader must replay the same epoch
+        order, for instance by being seeded.
+
+        Valid at an epoch end and at an interval validation, not inside an
+        update or between the batches of an accumulated one.
+
+        Returns:
+            The checkpoint, to pass as ``checkpoint`` to ``run``.
+
+        Raises:
+            InvalidArgumentValueError: Without a running stage, inside an
+                update, mid-accumulation, or after an epoch's last batch
+                before its end.
+        """
+        if self._stage is None or self._algorithm is None:
+            raise InvalidArgumentValueError("Checkpoint while a stage is running.")
+        if self._in_step or not self._algorithm.at_boundary():
+            raise InvalidArgumentValueError(
+                "Checkpoint between updates: this one is inside an update or "
+                "between the batches of an accumulated one."
+            )
+        if (
+            self._in_epoch
+            and self.num_batches is not None
+            and self._epoch_batches >= self.num_batches
+        ):
+            raise InvalidArgumentValueError(
+                "Checkpoint at the epoch's end, not after its last batch."
+            )
+        keys = constants.CheckpointKey
+        best = self._best_model_state
+        if isinstance(best, str):
+            best = ch.load(best, weights_only=True)
+        states: dict[str, Optional[ch.Tensor]] = {
+            constants.GLOBAL_STATE: ch.random.get_rng_state()
+        }
+        if self._in_epoch:
+            states[constants.EPOCH_STATE] = self._epoch_rng
+        if self.model.generator is not None:
+            states[constants.GENERATOR_STATE] = self.model.generator.get_state()
+        return {
+            keys.MODEL: copy.deepcopy(self.model.state_dict()),
+            keys.OPTIMIZERS: {
+                role: copy.deepcopy(optimizer.state_dict())
+                for role, optimizer in self.model.optimizers.items()
+            },
+            keys.SCHEDULERS: {
+                role: copy.deepcopy(schedule.state_dict())
+                for role, schedule in self.model.schedules.items()
+                if schedule is not None
+            },
+            keys.ALGORITHM: copy.deepcopy(self._algorithm.state_dict()),
+            keys.TRAINING_STATE: copy.deepcopy(self.model.training_state()),
+            keys.EPOCH: self.epoch - int(self._in_epoch),
+            keys.ITERATIONS: self.iterations,
+            keys.BATCH_IN_EPOCH: self._epoch_batches,
+            keys.PHASE: self._stage.name,
+            keys.PROGRESS: copy.deepcopy(
+                {name: getattr(self, name) for name in _PROGRESS_FIELDS}
+            ),
+            keys.BEST_MODEL: copy.deepcopy(best),
+            keys.RANDOM_STATES: states,
+        }
+
+    def _resume(
+        self, checkpoint: dict, val_loader: Optional[torch.utils.data.DataLoader]
+    ) -> None:
+        """Restore the stage's state from a checkpoint, before its first epoch.
+
+        A checkpoint from before roles carries the epoch, weights and
+        optimizer alone; it restores those and runs one validation pass.
+
+        Raises:
+            ValueError: If the checkpoint was saved in another phase.
+        """
+        keys = constants.CheckpointKey
+        phase = checkpoint.get(keys.PHASE)
+        if self._stage is not None and phase not in (None, self._stage.name):
+            raise ValueError(
+                f"the checkpoint was saved in {phase!r}; a resume begins in "
+                f"the phase it was saved in, not in {self._stage.name!r}."
+            )
+        self.model._load_checkpoint(checkpoint)  # pylint: disable=protected-access
+        self.epoch = checkpoint.get(keys.EPOCH, 0)
+        if keys.PROGRESS not in checkpoint:
+            if val_loader is not None:
+                with ch.no_grad():
+                    self.model.eval()
+                    self.run_epoch(val_loader)
+                self.model.train()
+            return
+        self.algorithm.load_state_dict(checkpoint.get(keys.ALGORITHM) or {})
+        self.iterations = checkpoint[keys.ITERATIONS]
+        self._skip_batches = checkpoint[keys.BATCH_IN_EPOCH]
+        for name, value in copy.deepcopy(checkpoint[keys.PROGRESS]).items():
+            setattr(self, name, value)
+        self._restore_best(checkpoint.get(keys.BEST_MODEL))
+        states = checkpoint.get(keys.RANDOM_STATES) or {}
+        current = states.get(constants.GLOBAL_STATE)
+        if current is None:
+            return
+        if self._skip_batches:
+            self._resume_rng = (states[constants.EPOCH_STATE], current)
+        else:
+            ch.random.set_rng_state(current)
+
+    def _restore_best(self, state: Optional[dict]) -> None:
+        """Take back the best model state, on disk when a directory is set."""
+        self._best_model_state = state
+        ckpt_dir = self.settings.checkpoint_dir
+        if state is not None and ckpt_dir is not None:
+            path = os.path.join(ckpt_dir, constants.CKPT_NAME_BEST)
+            ch.save(state, path)
+            self._best_model_state = path
+
+    def _save_periodic_checkpoint(self) -> None:
+        """Write ``checkpoint_state`` to ``checkpoint_dir`` for resuming.
+
+        Written as ``CKPT_NAME_LATEST`` after an epoch; a no-op without the
+        directory.
         """
         ckpt_dir = self.settings.checkpoint_dir
         if ckpt_dir is None:
             return
-
-        checkpoint = {
-            constants.CheckpointKey.EPOCH: self.epoch,
-            constants.CheckpointKey.MODEL: self.model.state_dict(),
-            constants.CheckpointKey.OPTIMIZER: (
-                self.model.optimizer.state_dict()
-                if self.model.optimizer is not None
-                else None
-            ),
-            constants.CheckpointKey.SCHEDULER: (
-                self.model.schedule.state_dict()
-                if self.model.schedule is not None
-                else None
-            ),
-            constants.CheckpointKey.RANDOM_STATES: (
-                {}
-                if self.model.generator is None
-                else {constants.GENERATOR_STATE: self.model.generator.get_state()}
-            ),
-        }
         ckpt_path = os.path.join(ckpt_dir, constants.CKPT_NAME_LATEST)
-        ch.save(checkpoint, ckpt_path)
+        ch.save(self.checkpoint_state(), ckpt_path)
         self.logger.info(f"Saved checkpoint at epoch {self.epoch} to {ckpt_path}.")
 
     def _finish_run(self, stage: Stage) -> RunResult:

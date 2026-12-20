@@ -2,6 +2,7 @@
 """Gradient updates with closures or accumulation and mixed precision."""
 
 from collections.abc import Callable
+import copy
 from typing import Optional
 
 import torch as ch
@@ -35,7 +36,7 @@ class GradientDescent(base.Algorithm):
         self._accum_step = 0
         self.scaler = ch.cuda.amp.GradScaler() if self.hp.use_amp else None
         _, self.schedule = model.make_optimizer_and_schedule(
-            stage.checkpoint, warm_start=stage.warm_start, hp=self.hp
+            warm_start=stage.warm_start, hp=self.hp
         )
         model.validate_before_training()
         self.optimizer = model.required_optimizer
@@ -68,14 +69,6 @@ class GradientDescent(base.Algorithm):
             # PyTorch types closures as returning float. Delphi returns a scalar tensor.
             loss = self.optimizer.step(self._closure(batch))  # type: ignore[assignment, arg-type]
             updated = True
-        if (
-            updated
-            and self.schedule is not None
-            and not isinstance(
-                self.schedule, torch.optim.lr_scheduler.ReduceLROnPlateau
-            )
-        ):
-            self.schedule.step()
         metrics = self.model.batch_metrics()
         stopped = None
         if updated:
@@ -168,8 +161,38 @@ class GradientDescent(base.Algorithm):
         Args:
             loss: Mean loss across the validation batches.
         """
-        if isinstance(self.schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
-            self.schedule.step(loss)
+        for schedule in self.model.schedules.values():
+            if isinstance(schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
+                schedule.step(loss)
+
+    def state_dict(self) -> dict:
+        """Return the scaler and the stopping criteria's running state."""
+        return {
+            "scaler": None if self.scaler is None else self.scaler.state_dict(),
+            "criteria": [
+                {
+                    name: copy.deepcopy(value)
+                    for name, value in vars(criterion).items()
+                    if name.startswith("_")
+                    and name != "_pending"
+                    and not callable(value)
+                }
+                for criterion in self.criteria
+            ],
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore the scaler and the criteria's running state."""
+        if self.scaler is not None and state.get("scaler") is not None:
+            self.scaler.load_state_dict(state["scaler"])
+        for criterion, saved in zip(
+            self.criteria, state.get("criteria", ()), strict=True
+        ):
+            vars(criterion).update(copy.deepcopy(saved))
+
+    def at_boundary(self) -> bool:
+        """Return whether no gradient is accumulating toward an update."""
+        return self._accum_step == 0
 
     def _clip(self) -> None:
         limit = self.hp.max_grad_norm

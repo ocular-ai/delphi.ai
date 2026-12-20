@@ -245,6 +245,15 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         dual = float(self._y @ dual_point - dual_point.pow(2).sum() / 2) / n
         self.gap_ = max(self.objective_ - dual, 0.0)
 
+    def training_state(self) -> dict:
+        """Return FISTA's iterate, extrapolated point and momentum."""
+        return {"c": self._c, "z": self._z, "t": self._fista_t}
+
+    def load_training_state(self, state: dict) -> None:
+        """Take back what ``training_state`` returned, and re-measure it."""
+        self._c, self._z, self._fista_t = state["c"], state["z"], state["t"]
+        self._measure()
+
     def train_batch(self, batch: object) -> delphi.training.StepResult:
         """Take one FISTA step, restarting its extrapolation when it goes uphill.
 

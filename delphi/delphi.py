@@ -734,28 +734,95 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             milestones=[warmup_steps],
         )
 
+    def prepare_owned_updates(
+        self, hp: base.DelphiConfig, warm_start: bool = False
+    ) -> None:
+        """Build the optimizers of a model that drives its own updates.
+
+        The model has them when it overrides ``configure_optimizers`` or its
+        config names optimizers; a solver with neither builds none. Called
+        by ``Algorithm`` for a model with ``owns_updates``.
+
+        Args:
+            hp: Active stage settings.
+            warm_start: Whether the run is the warm start.
+        """
+        overridden = type(self).configure_optimizers is not (
+            DelphiModel.configure_optimizers
+        )
+        if overridden or {"optimizer", "optimizers"} & hp.model_fields_set:
+            self.make_optimizer_and_schedule(warm_start=warm_start, hp=hp)
+
+    def training_state(self) -> dict:
+        """Return state beyond ``state_dict`` that a resume needs.
+
+        A solver that keeps its iterate in plain attributes returns it here,
+        with tensors and numbers only, and takes it back in
+        ``load_training_state``.
+
+        Returns:
+            The state; empty when the parameters and optimizers hold it all.
+        """
+        return {}
+
+    def load_training_state(self, state: dict) -> None:  # pylint: disable=unused-argument
+        """Restore what ``training_state`` returned.
+
+        Args:
+            state: The saved state.
+        """
+
     def _load_checkpoint(self, checkpoint: dict) -> None:
-        """Restore the weights, optimizer, scheduler and generator from checkpoint."""
-        if constants.CheckpointKey.MODEL in checkpoint:
-            self.load_state_dict(checkpoint[constants.CheckpointKey.MODEL])
+        """Restore weights, optimizers, schedulers and the generator.
 
-        if (
-            constants.CheckpointKey.OPTIMIZER in checkpoint
-            and self.optimizer is not None
+        Reads the roles of ``optimizers`` and ``schedulers``. A checkpoint
+        from before roles, with a single ``optimizer`` and ``scheduler``,
+        restores the ``"main"`` role and warns.
+
+        Args:
+            checkpoint: A checkpoint written by ``Trainer.checkpoint_state``.
+
+        Raises:
+            ValueError: If the checkpoint's optimizer roles differ from the
+                model's.
+        """
+        keys = constants.CheckpointKey
+        if keys.MODEL in checkpoint:
+            self.load_state_dict(checkpoint[keys.MODEL])
+
+        optimizers = checkpoint.get(keys.OPTIMIZERS)
+        schedulers = checkpoint.get(keys.SCHEDULERS) or {}
+        if optimizers is None and (
+            checkpoint.get(keys.OPTIMIZER) is not None
+            or checkpoint.get(keys.SCHEDULER) is not None
         ):
-            self.optimizer.load_state_dict(
-                checkpoint[constants.CheckpointKey.OPTIMIZER]
+            warnings.warn(
+                "A checkpoint with a single optimizer and scheduler is "
+                "deprecated; it restores the 'main' role. Save again to "
+                "write every role.",
+                DeprecationWarning,
+                stacklevel=3,
             )
+            optimizers = {optimizers_configs.MAIN_ROLE: checkpoint[keys.OPTIMIZER]}
+            schedulers = {optimizers_configs.MAIN_ROLE: checkpoint.get(keys.SCHEDULER)}
+        if optimizers is not None:
+            if optimizers.keys() != self.optimizers.keys():
+                raise ValueError(
+                    f"the checkpoint has optimizers {sorted(optimizers)} but "
+                    f"the model has {sorted(self.optimizers)}."
+                )
+            for role, state in optimizers.items():
+                if state is not None:
+                    self.optimizers[role].load_state_dict(state)
+            for role, state in schedulers.items():
+                if state is not None and self.schedules.get(role) is not None:
+                    self.schedules[role].load_state_dict(state)  # type: ignore[union-attr]
 
-        if (
-            constants.CheckpointKey.SCHEDULER in checkpoint
-            and self.schedule is not None
-        ):
-            self.schedule.load_state_dict(checkpoint[constants.CheckpointKey.SCHEDULER])
-
-        states = checkpoint.get(constants.CheckpointKey.RANDOM_STATES) or {}
+        states = checkpoint.get(keys.RANDOM_STATES) or {}
         if self.generator is not None and constants.GENERATOR_STATE in states:
             self.generator.set_state(states[constants.GENERATOR_STATE])
+        if checkpoint.get(keys.TRAINING_STATE):
+            self.load_training_state(checkpoint[keys.TRAINING_STATE])
 
     def validate_before_training(self) -> None:
         """Validate that the model is ready to train.

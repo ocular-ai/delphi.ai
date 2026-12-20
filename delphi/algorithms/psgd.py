@@ -180,6 +180,18 @@ class PSGD(GradientDescent):
             return False
         return super().converged(result, reason)
 
+    def state_dict(self) -> dict:
+        return {
+            **super().state_dict(),
+            "projections": self._projections,
+            "distance": self._distance,
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        super().load_state_dict(state)
+        self._projections = state.get("projections", 0)
+        self._distance = state.get("distance", 0.0)
+
     def run_metrics(self) -> dict:
         return {
             **super().run_metrics(),
