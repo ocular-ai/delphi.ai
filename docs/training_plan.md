@@ -1,17 +1,40 @@
 # Delphi training and estimator design
 
-**Design proposal for review.** The baseline is [Delphi PR #93][pr] at
-[`d58b2d1`][base]. Examples below describe the proposed API. The checkout
-containing this document may be on another branch. Inspect the baseline
-with `git show d58b2d1:delphi/trainer.py` and the other paths listed below.
+**Design rationale, implemented on [Delphi PR #93][pr].** The baseline the
+plan was written against is [`d58b2d1`][base]; inspect it with
+`git show d58b2d1:delphi/trainer.py` and the other paths listed below. The
+examples describe the API as designed, and the code is the source of truth
+where they differ: see
+[Deviations from the plan as implemented](#deviations-from-the-plan-as-implemented).
+The README's Architecture section documents the implemented API.
 
-This document lands on #93; the implementation does not. #93 introduces
-`TrainingPlan`, `RunSettings` and the README sections describing them,
-which this plan would replace, so those sections are marked provisional.
-The implementation follows as its own stacked series, starting after #96
-merges, because #95, #96, #99 and #100 edit the same trainer, config and
-estimator files (see
-[Implementation sequence](#implementation-sequence-and-acceptance-checks)).
+The implementation is on #93, built in the order of the
+[implementation sequence](#implementation-sequence-and-acceptance-checks).
+The plan stays as the reasoning behind that design, and its review
+questions record the alternatives considered.
+
+## Deviations from the plan as implemented
+
+- **Truncated linear regression's default phase policy** is
+  `widening_sublevel` with every tolerance off, which preserves the
+  baseline's `psgd` with the `auto` schedule.
+- **`PhasePolicy` has a third method**, `settled(run)`, which says why no
+  further phase can change the problem, beside `evaluate` and
+  `prepare_next`.
+- **Phase criteria reuse `ProcedureStop` string values** cast to
+  `StopCriterion`. Follow-up: widen the enum to name them.
+- **`grad_tol` still defaults to 0**, so `early_stopping=True` adds no
+  gradient test unless `grad_tol` is set or `gradient_norm` is listed in
+  `stop`.
+- **A patience stop is a non-converged `Convergence`**: it ends the run
+  without certifying convergence.
+- **Resume works only within the first phase** and restores only the CPU
+  random state, with the model's generator; CUDA state is not restored.
+- **Constrained regression's first solve counts toward `max_solves`.**
+- **`GradientDescent` still reports `updates={"optimizer": n}`**, while
+  `on_update` uses the role `"main"`.
+- **Not done:** the adversarial port (step 6) and extracting the lasso's
+  `fit_constrained` bisection.
 
 ## What the design must make easy
 
