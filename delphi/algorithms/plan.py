@@ -8,7 +8,6 @@ from delphi.base.errors import InvalidArgumentValueError
 from delphi.configs import base as configs
 import delphi.delphi
 import delphi.training
-from delphi.utils import constants
 
 
 class TrainingPlan:

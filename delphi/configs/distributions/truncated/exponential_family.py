@@ -130,8 +130,7 @@ class TruncatedExponentialFamilyDistributionConfig(PSGDModelConfig):
             return super().legacy_phases(algorithm, schedule)
         if schedule not in (None, "fixed", "auto"):
             raise ValueError(
-                "Use phases with widening_sublevel for an expanding "
-                "distribution fit."
+                "Use phases with widening_sublevel for an expanding distribution fit."
             )
         return SinglePhaseOptions()
 

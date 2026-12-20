@@ -31,7 +31,6 @@ def _run(
         ema_steps=0,
         iterations=7,
         epochs=1,
-        stop_reason=None,
         seconds=0.0,
         metrics={"projections": projections, "projection_enabled": enabled},
     )

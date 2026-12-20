@@ -49,7 +49,10 @@ def _fit(policy: Scripted, **settings):
     model.criterion = lambda pred, targ: (pred - targ).square().mean()
     plan = TrainingPlan(model)
     plan.phase_policy = lambda: policy  # type: ignore[method-assign]
-    loader = torch.utils.data.DataLoader(ch.zeros(4, 1), batch_size=2)
+    loader: torch.utils.data.DataLoader = torch.utils.data.DataLoader(
+        ch.zeros(4, 1),  # type: ignore[arg-type]
+        batch_size=2,
+    )
     trainer = delphi.trainer.Trainer(plan)
     return trainer, trainer.run(loader, loader)
 

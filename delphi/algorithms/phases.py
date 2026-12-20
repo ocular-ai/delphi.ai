@@ -104,7 +104,7 @@ class WideningSublevel:
         schedule: str = "auto",
         max_radius: float = 50.0,
         rate: float = 1.5,
-        tolerances: Tolerances = Tolerances(),
+        tolerances: Optional[Tolerances] = None,
         builtin: bool = True,
     ):
         """Set the schedule and limits.
@@ -125,7 +125,7 @@ class WideningSublevel:
         self._schedule = schedule
         self._max_radius = max_radius
         self._rate = rate
-        self._tolerances = tolerances
+        self._tolerances = tolerances or Tolerances()
         self._builtin = builtin
         self._previous: Optional[delphi.training.RunResult] = None
 
@@ -299,8 +299,6 @@ def from_config(hp: object, target: object) -> PhasePolicy:
     options = getattr(hp, "phases", None)
     if not isinstance(options, psgd.WideningSublevelOptions):
         return SinglePhase()
-    if not isinstance(target, Projectable) or not isinstance(
-        hp, psgd.PSGDModelConfig
-    ):
+    if not isinstance(target, Projectable) or not isinstance(hp, psgd.PSGDModelConfig):
         return SinglePhase()
     return WideningSublevel.from_options(options, hp, target)

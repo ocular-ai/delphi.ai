@@ -193,7 +193,7 @@ class ProcedureResult:
 
     converged: bool = False
     # The criterion the last phase met, set by the phase policy.
-    phase_convergence: Optional[convergence.Convergence] = None
+    phase_convergence: Optional[criteria.Convergence] = None
     # Set when max_phases ended the procedure.
     limit: Optional[Limit] = None
 
