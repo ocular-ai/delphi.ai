@@ -66,10 +66,8 @@ def test_off_by_default_outside_the_families_that_need_it():
     model = truncated_inverse_gaussian.TruncatedInverseGaussian(
         _phi, hyperparameters={"precondition": False}
     )
-    assert not model.hyperparameters.precondition
-    assert truncated_inverse_gaussian.TruncatedInverseGaussian(
-        _phi
-    ).hyperparameters.precondition
+    assert not model.hp.precondition
+    assert truncated_inverse_gaussian.TruncatedInverseGaussian(_phi).hp.precondition
 
 
 def _gaussian_step(samples, precondition):

@@ -204,7 +204,7 @@ def test_a_config_instance_fits_like_its_dict_and_stays_unchanged():
         ).fit(positive[_disc(positive)], [_normal()])
 
     from_instance = fit(given)
-    assert from_instance.hyperparameters == given
+    assert from_instance.hp == given
     assert from_instance.reference_mass_ == fit(overrides).reference_mass_
     assert given == constrained_regression_set_configs.ConstrainedRegressionSetConfig(
         **overrides

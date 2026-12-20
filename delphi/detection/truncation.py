@@ -78,7 +78,7 @@ class TruncationDetector:
             raise ValueError(f"beta must lie in (0, 1); got {beta}.")
         self.polynomial = polynomial
         self.beta = beta
-        self.hyperparameters = base.resolve(
+        self.hp = base.resolve(
             constrained_regression_set_configs.ConstrainedRegressionSetConfig,
             hyperparameters,
         )
@@ -101,7 +101,7 @@ class TruncationDetector:
         """
         learned = constrained_regression_set.ConstrainedRegressionSet(
             self.polynomial,
-            hyperparameters=self.hyperparameters,
+            hyperparameters=self.hp,
             generator=self.generator,
         ).fit(sample, [reference])
         mass = learned.reference_mass_[0]

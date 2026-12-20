@@ -52,13 +52,13 @@ def test_leaves_the_truncation_and_settings_alone():
     model.fit(sample.S)
     assert model.phi is _phi
     assert model.criterion_params[0] is _phi
-    assert model.hyperparameters.iterations == 1
+    assert model.hp.iterations == 1
     assert model.procedure.warm_start.iterations == 1000
 
 
 def test_families_without_a_closed_form_warm_start_by_default():
     model = truncated_chi2.TruncatedChi2(_phi)
-    assert model.hyperparameters.warm_start_iterations == 1000
+    assert model.hp.warm_start_iterations == 1000
     sample = _sample()
     off = truncated_chi2.TruncatedChi2(
         _phi,

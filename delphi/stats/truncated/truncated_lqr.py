@@ -55,36 +55,36 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             generator: The source of the regressions' randomness; None draws
                 from torch's default generator.
         """
-        self.hyperparameters = base.resolve(lqr.TruncatedLQRConfig, hyperparameters)
+        self.hp = base.resolve(lqr.TruncatedLQRConfig, hyperparameters)
         assert m >= d, f"m must be greater than or equal to d; d: {d} and m: {m}"
         assert (
-            self.hyperparameters.target_thickness != float("inf")
-            or self.hyperparameters.num_traj_phase_one != float("inf")
-            or self.hyperparameters.T_phase_one != float("inf")
+            self.hp.target_thickness != float("inf")
+            or self.hp.num_traj_phase_one != float("inf")
+            or self.hp.T_phase_one != float("inf")
         ), (
             "all stopping conditions are inf, need to provide at least one stopping "
             "variable: (T, num_traj, target_thickness), that isn't infinity"
         )
         assert (
-            self.hyperparameters.target_thickness != float("inf")
-            or self.hyperparameters.num_traj_phase_two != float("inf")
-            or self.hyperparameters.T_phase_two != float("inf")
+            self.hp.target_thickness != float("inf")
+            or self.hp.num_traj_phase_two != float("inf")
+            or self.hp.T_phase_two != float("inf")
         ), (
             "all stopping conditions are inf, need to provide at least one stopping "
             "variable: (T, num_traj, target_thickness), that isn't infinity"
         )
         assert (
-            self.hyperparameters.target_thickness != float("inf")
-            or self.hyperparameters.num_traj_gen_samples_B != float("inf")
-            or self.hyperparameters.T_gen_samples_B != float("inf")
+            self.hp.target_thickness != float("inf")
+            or self.hp.num_traj_gen_samples_B != float("inf")
+            or self.hp.T_gen_samples_B != float("inf")
         ), (
             "all stopping conditions are inf, need to provide at least one stopping "
             "variable: (T, num_traj, target_thickness), that isn't infinity"
         )
         assert (
-            self.hyperparameters.target_thickness != float("inf")
-            or self.hyperparameters.num_traj_gen_samples_A != float("inf")
-            or self.hyperparameters.T_gen_samples_A != float("inf")
+            self.hp.target_thickness != float("inf")
+            or self.hp.num_traj_gen_samples_A != float("inf")
+            or self.hp.T_gen_samples_A != float("inf")
         ), (
             "all stopping conditions are inf, need to provide at least one stopping "
             "variable: (T, num_traj, target_thickness), that isn't infinity"
@@ -94,7 +94,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         self.d, self.m = d, m  # pylint: disable=invalid-name
         self.generator = generator
 
-        self.c = (self.hyperparameters.R - 3 * (self.m**0.5)) / self.hyperparameters.U_B  # pylint: disable=invalid-name
+        self.c = (self.hp.R - 3 * (self.m**0.5)) / self.hp.U_B  # pylint: disable=invalid-name
         logger.info("c: %s", self.c)
 
     def _lds_hyperparameters(self) -> dict:
@@ -107,7 +107,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         # exclude_unset, and the field filter, keep this config's generic
         # defaults from overriding the dynamical-system ones, which differ
         # deliberately: shuffle is False and constant is True there.
-        settings = self.hyperparameters.model_dump(exclude_unset=True)
+        settings = self.hp.model_dump(exclude_unset=True)
         fields = set(regression.TruncatedLinearDynamicalSystemConfig.model_fields)
         return {key: value for key, value in settings.items() if key in fields}
 
@@ -135,10 +135,9 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         covariate_matrix = ch.zeros([self.d, self.d])
 
         while (
-            num_trajectories < self.hyperparameters.num_traj_phase_one
-            and X.size(0) < self.hyperparameters.T_phase_one
-            and helpers.calc_thickness(covariate_matrix)
-            < self.hyperparameters.target_thickness
+            num_trajectories < self.hp.num_traj_phase_one
+            and X.size(0) < self.hp.T_phase_one
+            and helpers.calc_thickness(covariate_matrix) < self.hp.target_thickness
         ):
             sample = self.gen_data(x_t, u_t=ch.zeros((1, self.m)))
             total_samples += 1
@@ -156,8 +155,8 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
 
         self.trunc_lds_phase_one = (
             truncated_linear_regression.TruncatedLinearRegression(  # pylint: disable=attribute-defined-outside-init
-                self.hyperparameters.phi,
-                self.hyperparameters.alpha,
+                self.hp.phi,
+                self.hp.alpha,
                 noise_var=self.gen_data.noise_var,
                 dependent=True,
                 generator=self.generator,
@@ -183,10 +182,9 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         covariate_matrix = ch.zeros([self.m, self.m])
 
         while (
-            total_samples < self.hyperparameters.num_traj_phase_two
-            and U.size(0) < self.hyperparameters.T_phase_two
-            and helpers.calc_thickness(covariate_matrix)
-            < self.hyperparameters.target_thickness
+            total_samples < self.hp.num_traj_phase_two
+            and U.size(0) < self.hp.T_phase_two
+            and helpers.calc_thickness(covariate_matrix) < self.hp.target_thickness
         ):
             u = (self.c * id_[index])[None, ...]
             sample = self.gen_data(xt, u_t=u)
@@ -203,8 +201,8 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
 
         self.trunc_lds_phase_two = (
             truncated_linear_regression.TruncatedLinearRegression(  # pylint: disable=attribute-defined-outside-init
-                self.hyperparameters.phi,
-                self.hyperparameters.alpha,
+                self.hp.phi,
+                self.hp.alpha,
                 noise_var=self.gen_data.noise_var,
                 dependent=True,
                 generator=self.generator,
@@ -258,23 +256,20 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         covariate_matrix = ch.zeros([self.d + self.m, self.d + self.m])
 
         xt = ch.zeros((1, self.d))
-        target = (
-            1 / (self.hyperparameters.eps2**2) - 1 / (self.hyperparameters.eps1**2)
-        ) * 4
+        target = (1 / (self.hp.eps2**2) - 1 / (self.hp.eps1**2)) * 4
         target_mat = ch.zeros([self.d + self.m, self.d + self.m])
         np.fill_diagonal(target_mat.numpy(), [0] * self.d + [target] * self.m)
 
         while (
-            traj < self.hyperparameters.num_traj_gen_samples_B
-            and X.size(0) < self.hyperparameters.T_gen_samples_B
-            and helpers.calc_thickness(covariate_matrix)
-            < self.hyperparameters.target_thickness
+            traj < self.hp.num_traj_gen_samples_B
+            and X.size(0) < self.hp.T_gen_samples_B
+            and helpers.calc_thickness(covariate_matrix) < self.hp.target_thickness
         ):
             traj += 1
             xt = ch.zeros((1, self.d))
             responsive = True
             while responsive:
-                ut = (self.hyperparameters.gamma * id_[index])[None, ...]
+                ut = (self.hp.gamma * id_[index])[None, ...]
                 sample = self.gen_data(xt, u_t=ut)
                 total_samples += 1
                 if sample is not None:
@@ -330,10 +325,9 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
 
         # Break based on the number of samples collected or number of trajectories.
         while (
-            traj < self.hyperparameters.num_traj_gen_samples_A
-            and X.size(0) < self.hyperparameters.T_gen_samples_A
-            and helpers.calc_thickness(covariate_matrix)
-            < self.hyperparameters.target_thickness
+            traj < self.hp.num_traj_gen_samples_A
+            and X.size(0) < self.hp.T_gen_samples_A
+            and helpers.calc_thickness(covariate_matrix) < self.hp.target_thickness
         ):
             xt = ch.zeros(1, self.d)
             traj += 1
@@ -341,7 +335,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             responsive = True
             while responsive:
                 ut = self.calculate_u_t_two(
-                    self.A_hat_, self.B_hat_, self.hyperparameters.gamma * id_[index]
+                    self.A_hat_, self.B_hat_, self.hp.gamma * id_[index]
                 )
                 sample = self.gen_data(xt, u_t=ut)
                 if sample is not None:
@@ -370,9 +364,7 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
                         xu = ch.cat([xt, ut], dim=1)
                         covariate_matrix += xu.T @ xu
                         xt = yt
-                        if sample[0].norm() <= self.hyperparameters.R + 3 * np.sqrt(
-                            self.d
-                        ):
+                        if sample[0].norm() <= self.hp.R + 3 * np.sqrt(self.d):
                             break
                     else:
                         responsive = False
@@ -388,9 +380,9 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
         """Run the warm start phase of the algorithm."""
         logger.info("begin warm start...")
         repeat = (
-            int(-2 * np.log2(self.hyperparameters.delta))
-            if self.hyperparameters.repeat is None
-            else self.hyperparameters.repeat
+            int(-2 * np.log2(self.hp.delta))
+            if self.hp.repeat is None
+            else self.hp.repeat
         )
 
         assert repeat >= 1, (
@@ -411,8 +403,8 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
 
             self.trunc_lds_phase_three = (
                 truncated_linear_regression.TruncatedLinearRegression(  # pylint: disable=attribute-defined-outside-init
-                    self.hyperparameters.phi,
-                    self.hyperparameters.alpha,
+                    self.hp.phi,
+                    self.hp.alpha,
                     noise_var=self.gen_data.noise_var,
                     emp_weight=coef_concat,
                     dependent=True,
@@ -430,8 +422,8 @@ class TruncatedLQR:  # pylint: disable=too-many-instance-attributes
             A_results = ch.cat([A_results, A_[None, ...]])
             B_results = ch.cat([B_results, B_[None, ...]])
 
-        self.A_ = self.find_max(A_results, self.hyperparameters.eps2)
-        self.B_ = self.find_max(B_results, self.hyperparameters.eps2)
+        self.A_ = self.find_max(A_results, self.hp.eps2)
+        self.B_ = self.find_max(B_results, self.hp.eps2)
 
     @property
     def A_hat_(self):  # pylint: disable=invalid-name

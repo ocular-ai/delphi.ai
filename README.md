@@ -759,7 +759,7 @@ convergence.
 
 Pass one dictionary or a typed config as `hyperparameters=` to the
 estimator. Explicit settings take priority over the estimator's defaults.
-Unknown keys produce a warning and are ignored. `model.hyperparameters` holds
+Unknown keys produce a warning and are ignored. `model.hp` holds
 the resolved config; the trainer never swaps it out.
 
 ```python

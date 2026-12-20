@@ -93,7 +93,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         """
         self.polynomial = polynomial
         self.generator = generator
-        self.hyperparameters = base.resolve(
+        self.hp = base.resolve(
             constrained_regression_set.ConstrainedRegressionSetConfig,
             hyperparameters,
         )
@@ -140,9 +140,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             order = ch.randperm(positive.size(0), generator=self.generator).to(
                 positive.device
             )
-            split = max(
-                1, int(self.hyperparameters.holdout_fraction * positive.size(0))
-            )
+            split = max(1, int(self.hp.holdout_fraction * positive.size(0)))
             holdout, train = positive[order[:split]], positive[order[split:]]
             if train.size(0) == 0:
                 raise ValueError(
@@ -168,12 +166,11 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         """Run Iterative-Constrained-Regression; return each round's set."""
         hypotheses: list[oracle.PolynomialThreshold] = []
         current = oracle.Intersection(hypotheses)
-        for _ in range(self.hyperparameters.rounds):
+        for _ in range(self.hp.rounds):
             inside = positive[current(positive)]
             if hypotheses and (
                 inside.size(0) == 0
-                or _fraction(current(self._draw(reference)))
-                <= self.hyperparameters.gamma
+                or _fraction(current(self._draw(reference))) <= self.hp.gamma
             ):
                 break
             hypotheses.append(self._boosted(inside, reference, current))
@@ -193,27 +190,25 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
                 rejection.rejection_sample(
                     reference,
                     phi,
-                    self.hyperparameters.reference_samples or positive.size(0),
+                    self.hp.reference_samples or positive.size(0),
                     generator=self.generator,
                 )[0],
             )
-            for _ in range(self.hyperparameters.repetitions)
+            for _ in range(self.hp.repetitions)
         ]
         # Every fit holds 1 - sqrt(rho) of the positives, so the one holding
         # the fewest fresh reference draws is the tightest.
         fresh, _ = rejection.rejection_sample(
             reference,
             phi,
-            self.hyperparameters.evaluation_samples,
+            self.hp.evaluation_samples,
             generator=self.generator,
         )
         return min(fits, key=lambda fit: int(fit(fresh).sum()))
 
     def _draw(self, reference: torch.distributions.Distribution) -> ch.Tensor:
         """Return ``evaluation_samples`` fresh draws from reference."""
-        return rng.sample(
-            reference, (self.hyperparameters.evaluation_samples,), self.generator
-        )
+        return rng.sample(reference, (self.hp.evaluation_samples,), self.generator)
 
     def _fit_set(
         self, positive: ch.Tensor, reference: ch.Tensor
@@ -225,7 +220,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         basis = hypothesis.polynomial
         basis.coefficients = (
             constrained_regression.ConstrainedRegression(
-                hyperparameters=self.hyperparameters.model_dump(
+                hyperparameters=self.hp.model_dump(
                     include=set(
                         constrained_regression.ConstrainedRegression.defaults.model_fields
                     ),
@@ -236,7 +231,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
             .fit(basis.basis(positive), basis.basis(reference))
             .coef_
         )
-        hypothesis.threshold = 1.0 - math.sqrt(self.hyperparameters.rho)
+        hypothesis.threshold = 1.0 - math.sqrt(self.hp.rho)
         return hypothesis
 
     def _keep(
@@ -244,16 +239,12 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
     ) -> tuple[int, ...]:
         """Return the references whose set holds enough of the holdout."""
         misses = [1.0 - _fraction(learned(holdout)) for learned in sets]
-        kept = tuple(
-            i
-            for i, miss in enumerate(misses)
-            if miss <= self.hyperparameters.holdout_miss
-        )
+        kept = tuple(i for i, miss in enumerate(misses) if miss <= self.hp.holdout_miss)
         if kept:
             return kept
         warnings.warn(
             "every reference's set missed more than "
-            f"{self.hyperparameters.holdout_miss} of the held-out "
+            f"{self.hp.holdout_miss} of the held-out "
             f"positives; keeping the one missing {min(misses):.3f}.",
             stacklevel=3,
         )

@@ -196,6 +196,6 @@ def test_constrained_learner_leaves_a_config_instance_unchanged():
     assert isinstance(
         from_instance, constrained_regression_set.ConstrainedRegressionSet
     )
-    assert from_instance.hyperparameters == config_class(**overrides, rho=1e-3)
+    assert from_instance.hp == config_class(**overrides, rho=1e-3)
     assert from_instance.reference_mass_ == learn(overrides).reference_mass_
     assert given == config_class(**overrides)

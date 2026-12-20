@@ -104,17 +104,15 @@ class TruncatedLassoRegression(
         self._l1_given = l1 is not None
         self.intercept_column = 1.0
         self._lr_given = "lr" in (
-            self.hyperparameters.optimizer_sections[
-                optimizers.MAIN_ROLE
-            ].model_fields_set
+            self.hp.optimizer_sections[optimizers.MAIN_ROLE].model_fields_set
         )
         self.sampler = sampler or sampling.GaussianRejectionSampler(
-            self.hyperparameters.num_samples, self.hyperparameters.min_accepted
+            self.hp.num_samples, self.hp.min_accepted
         )
         self.criterion = losses.TruncatedGaussianNLL.apply
 
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
-        return [self.latent_phi, 1.0, self.sampler, self.hyperparameters.eps]
+        return [self.latent_phi, 1.0, self.sampler, self.hp.eps]
 
     def fit(
         self,
@@ -146,15 +144,11 @@ class TruncatedLassoRegression(
         Args:
             design: The design matrix in the descent's coordinates.
         """
-        steps = self.hyperparameters.iterations
+        steps = self.hp.iterations
         if steps is None:
             n = design.size(0)
-            batch = (
-                n
-                if self.hyperparameters.batch_size == -1
-                else self.hyperparameters.batch_size
-            )
-            steps = cast(int, self.hyperparameters.epochs) * math.ceil(n / batch)
+            batch = n if self.hp.batch_size == -1 else self.hp.batch_size
+            steps = cast(int, self.hp.epochs) * math.ceil(n / batch)
         energy = float(design.pow(2).sum(1).mean())
         return STEP_SCALE / (energy * math.sqrt(steps / design.size(1)))
 
@@ -181,15 +175,11 @@ class TruncatedLassoRegression(
             y: Targets, shaped (n, 1).
         """
         if not self._lr_given:
-            self.hyperparameters.options_as(
-                optimizers.LearningRateOptions
-            ).lr = self._default_step(X)
-        if self.emp_weight is None:
-            radius = (
-                self.default_radius()
-                if self.hyperparameters.radius is None
-                else self.hyperparameters.radius
+            self.hp.options_as(optimizers.LearningRateOptions).lr = self._default_step(
+                X
             )
+        if self.emp_weight is None:
+            radius = self.default_radius() if self.hp.radius is None else self.hp.radius
             covariates = X[:, :-1] if self.fit_intercept else X
             start = lasso.Lasso(fit_intercept=self.fit_intercept).fit_constrained(
                 covariates, y[:, 0], radius * math.sqrt(X.size(0))

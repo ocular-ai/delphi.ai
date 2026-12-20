@@ -103,7 +103,7 @@ class StatisticalModel(
             ValueError: If the model trains more than one parameter tensor.
         """
         self.refinement = None
-        main = self.hyperparameters
+        main = self.hp
         if main.newton_steps == 0:
             return None
         if self.procedure is None:
@@ -147,7 +147,7 @@ class StatisticalModel(
             hess = self.hessian(param.detach())
             flat = grad.reshape(-1, 1).to(hess.dtype)
             step = ch.linalg.solve(hess, flat)  # pylint: disable=not-callable
-            if self.hyperparameters.newton_damped:
+            if self.hp.newton_damped:
                 step = step / (1.0 + float((flat * step).sum().clamp_min(0.0).sqrt()))
             return step.reshape(grad.shape).to(grad.dtype)
 

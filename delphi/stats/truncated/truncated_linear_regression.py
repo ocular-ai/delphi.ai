@@ -173,17 +173,15 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         self._aware_pairs = 0
         self._oblivious_pairs = 0
         self.sampler = sampler or sampling.GaussianRejectionSampler(
-            self.hyperparameters.num_samples, self.hyperparameters.min_accepted
+            self.hp.num_samples, self.hp.min_accepted
         )
         self._untruncated_moments = sampling.UntruncatedGaussianMoments()
-        draws = self.hyperparameters.information_samples
+        draws = self.hp.information_samples
         self._information_sampler = sampling.GaussianRejectionSampler(draws, draws)
         if dependent:
-            lds = cast(
-                regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
-            )
+            lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             known = cast(float, alpha)
-            self.hyperparameters.options_as(optimizers.LearningRateOptions).lr = (
+            self.hp.options_as(optimizers.LearningRateOptions).lr = (
                 2 / known
             ) ** lds.c_eta
             self.survival_threshold = lds.c_s * (math.sqrt(math.log(1 / known)) + 1)
@@ -193,15 +191,13 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
 
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
         if self.dependent:
-            lds = cast(
-                regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
-            )
+            lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             gamma = (cast(float, self.alpha) / 2.0) ** lds.c_gamma
             # Enough draws that each of the n tests errs with probability 1 / n^2.
             draws = max(math.ceil(4.0 / gamma * math.log(X.size(0))), 1)
             test = sampling.GaussianRejectionSampler(draws, min_accepted=0)
             return [self.latent_phi, gamma, test]
-        return [self.latent_phi, self.noise_var, self.sampler, self.hyperparameters.eps]
+        return [self.latent_phi, self.noise_var, self.sampler, self.hp.eps]
 
     def fit(
         self,
@@ -226,9 +222,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         self.response_scale = 1.0
         if self.dependent:
             self._check_inputs(X, y)
-            lds = cast(
-                regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
-            )
+            lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             self._warmup_size = int(lds.warm_start_fraction * X.size(0))
             if self._warmup_size <= X.size(1) + int(self.fit_intercept):
                 raise ValueError(
@@ -351,9 +345,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             return grad
         flat = self._preconditioner @ grad.reshape(-1).to(self._preconditioner.dtype)
         step = flat.reshape(grad.shape).to(grad.dtype)
-        hp = cast(
-            regression.TruncatedUnknownVarianceRegressionConfig, self.hyperparameters
-        )
+        hp = cast(regression.TruncatedUnknownVarianceRegressionConfig, self.hp)
         scale = ch.ones_like(step)
         scale[-1] = hp.variance_lr_scale
         return step * scale
@@ -421,7 +413,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             self.latent_phi,
             noise_var,
             self.sampler,
-            self.hyperparameters.eps,
+            self.hp.eps,
         ).mean()
 
     def forward(self, X: ch.Tensor):  # pylint: disable=invalid-name
@@ -453,18 +445,12 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Check the unconstrained iterate when optional projection is off."""
         super().step_post_hook(optimizer, args, kwargs)
-        if (
-            not self.hyperparameters.project
-            or self.hyperparameters.projection_set == "none"
-        ):
+        if not self.hp.project or self.hp.projection_set == "none":
             self._check_precision(self.weight)
 
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
         """Check custom projections before committing a learned precision."""
-        if (
-            self.noise_var is not None
-            or self.hyperparameters.projection_set == "default"
-        ):
+        if self.noise_var is not None or self.hp.projection_set == "default":
             super().project_parameters(project)
             return
         projected = project(self.weight)
@@ -553,12 +539,12 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             )
         anchor = self.emp_start
         if (
-            self.hyperparameters.weight_bound is not None
-            and float(anchor.norm()) > self.hyperparameters.weight_bound
+            self.hp.weight_bound is not None
+            and float(anchor.norm()) > self.hp.weight_bound
         ):
             raise ValueError(
                 f"emp_weight has norm {float(anchor.norm()):.4f} in the scaled "
-                f"coordinates, outside weight_bound {self.hyperparameters.weight_bound}."
+                f"coordinates, outside weight_bound {self.hp.weight_bound}."
             )
         if self.noise_var is None:
             residual_var = self._residual_var(anchor)
@@ -566,7 +552,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 residual_var,
                 radius,
                 ch.cat([anchor / residual_var, 1.0 / residual_var[None]]),
-                self.hyperparameters.weight_bound,
+                self.hp.weight_bound,
             )
         variance = float(linear_model.require_fitted(self.noise_var, "noise_var"))
         projection = residual.ResidualSpectralSet(
@@ -575,14 +561,12 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             variance,
             radius,
             anchor,
-            self.hyperparameters.weight_bound,
-            bisection_steps=self.hyperparameters.bisection_steps,
-            max_quadratic_entries=self.hyperparameters.max_quadratic_entries,
+            self.hp.weight_bound,
+            bisection_steps=self.hp.bisection_steps,
+            max_quadratic_entries=self.hp.max_quadratic_entries,
         )
         while not projection.contains(anchor):
-            projection.radius = (
-                cast(float, projection.radius) * self.hyperparameters.rate
-            )
+            projection.radius = cast(float, projection.radius) * self.hp.rate
             self.logger.warning(
                 f"emp_weight lies outside D_{{r,B}}; r -> {projection.radius:.4f}."
             )

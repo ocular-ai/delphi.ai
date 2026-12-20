@@ -200,7 +200,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.d, self.k = X.size(1), y.size(1)
         self.covariate_scale = 1.0
         X = self.design_matrix(X)  # pylint: disable=invalid-name
-        if self.hyperparameters.scale_covariates:
+        if self.hp.scale_covariates:
             # Daskalakis et al. (2020), (4.1): ||x||_2 <= 1 once divided by
             # B sqrt(d), with B the largest entry, the intercept's 1 included.
             self.covariate_scale = float(X.abs().max()) * math.sqrt(X.size(1))
@@ -209,7 +209,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self._calc_emp_model(X, y)
         self.criterion_params = self.criterion_parameters(X, y)
         self.projection_set, self.radius = None, None
-        train_loader, val_loader = self._loaders(X, y, self.hyperparameters)
+        train_loader, val_loader = self._loaders(X, y, self.hp)
         self._train_loader = train_loader
         self._run_trainer(train_loader, val_loader, callbacks=callbacks)
         return self
@@ -257,11 +257,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
 
     def default_projection_set(self) -> projection_set.ProjectionSet:
         """Construct the default set from the observed design and targets."""
-        radius = (
-            self.default_radius()
-            if self.hyperparameters.radius is None
-            else self.hyperparameters.radius
-        )
+        radius = self.default_radius() if self.hp.radius is None else self.hp.radius
         X, y = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         return self._constrained_projection_set(X, y, radius)
 

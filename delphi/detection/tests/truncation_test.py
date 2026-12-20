@@ -96,8 +96,8 @@ def test_a_config_instance_is_copied_at_construction():
     from_dict = truncation.TruncationDetector(
         _gaussian_basis(), beta=BETA, hyperparameters={"rounds": 1}
     )
-    assert detector.hyperparameters == from_dict.hyperparameters
-    assert detector.hyperparameters is not given
+    assert detector.hp == from_dict.hp
+    assert detector.hp is not given
 
 
 def test_another_config_raises_at_construction():

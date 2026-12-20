@@ -82,7 +82,7 @@ def test_l1_fields_reach_each_solve(monkeypatch):
     fit = l1_regression.L1Regression.fit
 
     def recording_fit(self, *args):
-        seen.append(self.hyperparameters.tolerance)
+        seen.append(self.hp.tolerance)
         return fit(self, *args)
 
     monkeypatch.setattr(l1_regression.L1Regression, "fit", recording_fit)

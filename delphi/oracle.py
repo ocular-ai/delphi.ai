@@ -273,9 +273,7 @@ class PolynomialThreshold(Oracle):  # pylint: disable=too-few-public-methods
                 mapping or a config.
         """
         self.polynomial = polynomial
-        self.hyperparameters = base.resolve(
-            l1_regression.L1Regression.defaults, hyperparameters
-        )
+        self.hp = base.resolve(l1_regression.L1Regression.defaults, hyperparameters)
         self.threshold: Optional[float] = None
         self.regression: Optional[l1_regression.L1Regression] = None
 
@@ -304,9 +302,9 @@ class PolynomialThreshold(Oracle):  # pylint: disable=too-few-public-methods
         # basis, so solve in one orthonormal under the weighted sample.
         _, factor = ch.linalg.qr(design * weights.sqrt()[:, None])  # pylint: disable=not-callable
         orthonormal = ch.linalg.solve_triangular(factor, design, upper=True, left=False)  # pylint: disable=not-callable
-        self.regression = l1_regression.L1Regression(
-            hyperparameters=self.hyperparameters
-        ).fit(orthonormal, target, weights)
+        self.regression = l1_regression.L1Regression(hyperparameters=self.hp).fit(
+            orthonormal, target, weights
+        )
         if not self.regression.converged_:
             warnings.warn(
                 "the L1 regression stopped without converging (duality gap "

@@ -83,7 +83,7 @@ def test_arguments_select_the_estimator(phi, covariance_matrix, estimator):
     model = _model(phi, covariance_matrix)
     assert type(model.estimator_) is estimator
     expected = _UNKNOWN_HYPERPARAMETERS if phi is None else _KNOWN_HYPERPARAMETERS
-    assert model.estimator_.hyperparameters.iterations == expected["iterations"]
+    assert model.estimator_.hp.iterations == expected["iterations"]
 
 
 @pytest.mark.parametrize(
@@ -207,9 +207,9 @@ def test_a_config_instance_reaches_the_estimator_as_a_copy():
     model = truncated_multivariate_normal.TruncatedMultivariateNormal(
         phi=_half_plane, hyperparameters=given
     )
-    expected = _model(_half_plane, None).estimator_.hyperparameters
-    assert model.estimator_.hyperparameters == expected
-    assert model.estimator_.hyperparameters is not given
+    expected = _model(_half_plane, None).estimator_.hp
+    assert model.estimator_.hp == expected
+    assert model.estimator_.hp is not given
 
 
 def test_the_other_estimators_config_raises():

@@ -68,9 +68,7 @@ class TruncatedBinaryRegression(
         if floor >= 0.5:
             return math.inf, -math.inf
         reach = -float(self.noise.icdf(ch.tensor(floor, dtype=ch.float64)))
-        grid = ch.linspace(
-            -reach, reach, self.hyperparameters.latent_grid_size, dtype=ch.float64
-        )
+        grid = ch.linspace(-reach, reach, self.hp.latent_grid_size, dtype=ch.float64)
         feasible = (self._label_mass(grid[:, None]).min(1).values >= floor).nonzero()
         if feasible.numel() == 0:
             return math.inf, -math.inf

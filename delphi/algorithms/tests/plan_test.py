@@ -18,7 +18,7 @@ def test_plan_runs_gradient_descent_and_a_policy_per_procedure():
     plan = plan_lib.TrainingPlan(model)
     assert plan.algorithm is gradient_descent.GradientDescent
     assert plan.main.optimizer.name == constants.OptimizerType.ADAM
-    assert plan.main is not model.hyperparameters
+    assert plan.main is not model.hp
     assert plan.phase_policy() is not plan.phase_policy()
 
 
@@ -43,7 +43,7 @@ def test_plan_runs_gradient_descent_and_a_policy_per_procedure():
 def test_the_legacy_algorithm_translates_with_a_warning(legacy, project, policy):
     with pytest.warns(DeprecationWarning):
         model = quadratic.Quadratic(project=True, **legacy)
-    config = model.hyperparameters
+    config = model.hp
     assert config.project is project
     assert config.phases.name == policy
     assert config.algorithm is None
@@ -60,7 +60,7 @@ def test_the_legacy_schedule_selects_the_widening_schedule(
 ):
     with pytest.warns(DeprecationWarning):
         model = quadratic.Quadratic(algorithm=algorithm, projection_schedule=schedule)
-    options = model.hyperparameters.phases
+    options = model.hp.phases
     assert options.schedule == schedule
     policy = plan_lib.TrainingPlan(model).phase_policy()
     assert isinstance(policy, phases.WideningSublevel)
@@ -74,7 +74,7 @@ def test_a_phases_section_replaces_the_legacy_fields():
             "schedule": constants.WideningSchedule.GEOMETRIC,
         }
     )
-    assert model.hyperparameters.phases.schedule == constants.WideningSchedule.GEOMETRIC
+    assert model.hp.phases.schedule == constants.WideningSchedule.GEOMETRIC
     with pytest.raises(ValueError, match="not both"):
         quadratic.Quadratic(
             phases={"name": _POLICY.SINGLE}, projection_schedule="additive"

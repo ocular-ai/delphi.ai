@@ -33,7 +33,7 @@ class Quadratic(delphi.DelphiModel[QuadraticConfig]):
         self.radius: Optional[float] = None
 
     def stage(self, **options: Any) -> training.Stage:
-        return training.Stage(config=self.hyperparameters, **options)
+        return training.Stage(config=self.hp, **options)
 
     def forward(self, x: ch.Tensor) -> ch.Tensor:
         return self.weight.expand(x.size(0), 1)

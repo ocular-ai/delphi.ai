@@ -132,7 +132,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             ch.cat([reference / math.sqrt(m), positive / math.sqrt(n)]),
             full_matrices=False,
         )
-        kept = scales > self.hyperparameters.rank_tolerance * scales[0]
+        kept = scales > self.hp.rank_tolerance * scales[0]
         self._to_orthonormal = directions[kept].T / scales[kept]
         self._features = ch.cat([reference, positive]) @ self._to_orthonormal
         self._targets = ch.cat(
@@ -147,10 +147,10 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             None,
             None,
             callbacks=callbacks,
-            config=self.hyperparameters.model_copy(
+            config=self.hp.model_copy(
                 update={
                     "iterations": 1,
-                    "max_phases": self.hyperparameters.max_solves,
+                    "max_phases": self.hp.max_solves,
                 }
             ),
         )
@@ -166,9 +166,9 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         """Return the multiplier search the trainer runs, one solve a phase."""
         self._search = multiplier_search.MultiplierSearch(
             self._solve,
-            rho=self.hyperparameters.rho,
+            rho=self.hp.rho,
             dimension=self._features.size(1),
-            tolerance=self.hyperparameters.multiplier_tolerance,
+            tolerance=self.hp.multiplier_tolerance,
         )
         return self._search
 
@@ -226,7 +226,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             ]
         )
         regression = l1_regression.L1Regression(
-            hyperparameters=self.hyperparameters.l1.model_copy(
+            hyperparameters=self.hp.l1.model_copy(
                 # The outer fit's observers do not watch the inner solves.
                 update={"callbacks": [], "tqdm": False}
             )

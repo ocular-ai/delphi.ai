@@ -176,7 +176,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         Args:
             hyperparameters: Overrides of the ``defaults`` config's fields,
                 as a mapping or a config instance (see ``base.resolve``),
-                stored as ``self.hyperparameters``; None keeps every default.
+                stored as ``self.hp``; None keeps every default.
             generator: The source of the model's randomness; None draws from
                 torch's default generator, so a fit is then reproducible
                 only under ``torch.manual_seed``.
@@ -186,12 +186,12 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 a mapping, nor a config ``base.resolve`` accepts.
         """
         super().__init__()
-        self.hyperparameters: base.ConfigT = base.resolve(
+        self.hp: base.ConfigT = base.resolve(
             self.defaults, hyperparameters
         ).training_config()
         if (
             self.defaults.model_fields["dtype"].default == "float64"
-            and self.hyperparameters.dtype == "float32"
+            and self.hp.dtype == "float32"
         ):
             warnings.warn(
                 f"{type(self).__name__} runs in float64 by default; in float32 "
@@ -227,7 +227,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
     @property
     def dtype(self) -> ch.dtype:
         """The floating dtype the config's ``dtype`` names."""
-        return getattr(ch, self.hyperparameters.dtype)
+        return getattr(ch, self.hp.dtype)
 
     @property
     def converged_(self) -> bool:
@@ -374,7 +374,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 configured optimizer unused, or a scheduler cannot be built.
         """
         if hp is None:
-            hp = self.hyperparameters
+            hp = self.hp
         main = hp.optimizer_sections.get(optimizers_configs.MAIN_ROLE)
         if (
             warm_start
@@ -421,7 +421,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     def _stage_config(self) -> base.DelphiConfig:
         """Return the config of the stage being built, else the model's."""
-        return self._stage if self._stage is not None else self.hyperparameters
+        return self._stage if self._stage is not None else self.hp
 
     def _reject_unused_options(self, hp: base.DelphiConfig) -> None:
         """Reject explicit optimizer options that no optimizer was built from.
@@ -514,7 +514,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     def _adopt_registered_schemas(self) -> None:
         """Validate each section against the schema registered for its method."""
-        for role, section in self.hyperparameters.optimizer_sections.items():
+        for role, section in self.hp.optimizer_sections.items():
             try:
                 entry = self._optimizer_entry(section.name)
             except ValueError:
@@ -524,9 +524,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                     section.model_dump(exclude_unset=True)
                 )
                 if role == optimizers_configs.MAIN_ROLE:
-                    object.__setattr__(self.hyperparameters, "optimizer", section)
-                elif self.hyperparameters.optimizers is not None:
-                    self.hyperparameters.optimizers[role] = section  # type: ignore[assignment]
+                    object.__setattr__(self.hp, "optimizer", section)
+                elif self.hp.optimizers is not None:
+                    self.hp.optimizers[role] = section  # type: ignore[assignment]
 
     def _model_method(self, name: str) -> Callable:
         """Return the model's method name, which an optimizer needs.
@@ -548,7 +548,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     def _get_optimizer_type(self) -> str:
         """Return the main optimizer's method name from hyperparameters."""
-        return next(iter(self.hyperparameters.optimizer_sections.values())).name
+        return next(iter(self.hp.optimizer_sections.values())).name
 
     @property
     def required_criterion(self) -> Callable:

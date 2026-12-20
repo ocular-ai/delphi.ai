@@ -96,19 +96,15 @@ class Truncated(torch.distributions.Distribution):
         self._family_args = args
         self._family_kwargs = kwargs
         self.sampler = sampler
-        self.hyperparameters: SamplerConfig = base.resolve(
-            SAMPLER_CONFIGS[sampler], hyperparameters
-        )
+        self.hp: SamplerConfig = base.resolve(SAMPLER_CONFIGS[sampler], hyperparameters)
         self.phi = phi or self._in_box
         self.generator = generator
         self._mass: Optional[float] = None
         if isinstance(
-            self.hyperparameters,
+            self.hp,
             inverse_transform_configs.InverseTransformSamplingConfig,
         ):
-            self._mass = float(
-                inverse_transform.box_mass(self.untruncated(), self.hyperparameters)
-            )
+            self._mass = float(inverse_transform.box_mass(self.untruncated(), self.hp))
 
     @property
     def mass(self) -> Optional[float]:
@@ -204,18 +200,18 @@ class Truncated(torch.distributions.Distribution):
 
     def _rejection_config(self) -> rejection_configs.RejectionSamplingConfig:
         """Return the rejection config, the default under another sampler."""
-        if isinstance(self.hyperparameters, rejection_configs.RejectionSamplingConfig):
-            return self.hyperparameters
+        if isinstance(self.hp, rejection_configs.RejectionSamplingConfig):
+            return self.hp
         return rejection_configs.RejectionSamplingConfig()
 
     def _box(self) -> inverse_transform_configs.InverseTransformSamplingConfig:
         """Return the inverse-transform box."""
         if not isinstance(
-            self.hyperparameters,
+            self.hp,
             inverse_transform_configs.InverseTransformSamplingConfig,
         ):
             raise TypeError("inverse transform sampling needs its sampler config.")
-        return self.hyperparameters
+        return self.hp
 
     def _in_box(self, x: ch.Tensor) -> ch.Tensor:
         """Return whether each sample lies in the inverse-transform box."""

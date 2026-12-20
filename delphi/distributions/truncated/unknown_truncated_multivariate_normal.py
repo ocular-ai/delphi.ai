@@ -203,8 +203,8 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self._rows = train.data
         self.train_loader_ = datasets.batch_loader(
             train,
-            self.hyperparameters.batch_size or len(train),
-            self.hyperparameters.shuffle,
+            self.hp.batch_size or len(train),
+            self.hp.shuffle,
             self.generator,
         )
         self.val_loader_ = None
@@ -232,21 +232,21 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         more terms than samples adds more noise than the extra degree removes
         bias; the default stays within one term per sample.
         """
-        if self.hyperparameters.degree is None:
+        if self.hp.degree is None:
             return polynomial.largest_degree(
                 self.dims,
-                self.hyperparameters.max_terms or num_samples,
-                self.hyperparameters.max_degree,
+                self.hp.max_terms or num_samples,
+                self.hp.max_degree,
             )
-        terms = polynomial.num_terms(self.hyperparameters.degree, self.dims)
+        terms = polynomial.num_terms(self.hp.degree, self.dims)
         if terms > num_samples:
             warnings.warn(
-                f"a degree-{self.hyperparameters.degree} basis has {terms} terms, more than the "
+                f"a degree-{self.hp.degree} basis has {terms} terms, more than the "
                 f"{num_samples} samples that estimate them; its sampling noise "
                 "may outweigh the bias the degree removes.",
                 stacklevel=3,
             )
-        return self.hyperparameters.degree
+        return self.hp.degree
 
     def _split(self, S: ch.Tensor) -> tuple[ch.Tensor, ch.Tensor, ch.Tensor]:  # pylint: disable=invalid-name
         """Shuffle S into the expansion's, the descent's and the validation set.
@@ -256,9 +256,9 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         at the points the descent evaluates it.
         """
         shuffled = S[ch.randperm(S.size(0), generator=self.generator).to(S.device)]
-        num_val = int(self.hyperparameters.val * S.size(0))
+        num_val = int(self.hp.val * S.size(0))
         train = shuffled[num_val:]
-        num_hermite = int(self.hyperparameters.hermite_fraction * train.size(0))
+        num_hermite = int(self.hp.hermite_fraction * train.size(0))
         return train[:num_hermite], train[num_hermite:], shuffled[:num_val]
 
     def _make_dataset(
@@ -287,11 +287,9 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         """
         alpha = self.alpha if self.alpha is not None else DEFAULT_ALPHA
         log_inverse = math.log(1.0 / alpha)
-        self._min_precision = self.hyperparameters.min_precision or alpha**2 / 4.0
-        self._max_precision = (
-            self.hyperparameters.max_precision or 2.0 * log_inverse + 2.0
-        )
-        self._loc_radius = self.hyperparameters.loc_radius or math.sqrt(
+        self._min_precision = self.hp.min_precision or alpha**2 / 4.0
+        self._max_precision = self.hp.max_precision or 2.0 * log_inverse + 2.0
+        self._loc_radius = self.hp.loc_radius or math.sqrt(
             self._largest_precision()
         ) * (2.0 * math.sqrt(2.0 * log_inverse) + 1.0)
 

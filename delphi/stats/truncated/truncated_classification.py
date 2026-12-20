@@ -97,14 +97,12 @@ class TruncatedClassification(
             hyperparameters=hyperparameters,
             generator=generator,
         )
-        self.sampler = sampler or type(self).default_sampler(
-            self.hyperparameters.num_samples
-        )
+        self.sampler = sampler or type(self).default_sampler(self.hp.num_samples)
         self.criterion = self.loss_function.apply
         self._batch_accuracy: Optional[float] = None
 
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
-        return [self.phi, self.sampler, self.hyperparameters.eps]
+        return [self.phi, self.sampler, self.hp.eps]
 
     def forward(self, X: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
         """Return the loss's latent means for each row of the design matrix."""
@@ -227,7 +225,7 @@ class TruncatedClassification(
                     "no R_alpha holds emp_weight: phi leaves a label no mass "
                     "at its latent means."
                 )
-            radius = min(radius * self.hyperparameters.rate, _MAX_START_RADIUS)
+            radius = min(radius * self.hp.rate, _MAX_START_RADIUS)
             projection.radius = radius
             self.logger.warning(f"emp_weight lies outside R_alpha; r -> {radius:.4f}.")
         return projection

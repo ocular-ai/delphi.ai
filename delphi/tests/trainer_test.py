@@ -114,7 +114,7 @@ def test_the_warm_start_trains_its_own_criterion_and_hands_over_its_record():
     # The phases went back to the model's own criterion and settings.
     assert _estimate(result.final.avg_params) == pytest.approx(_TARGET, abs=0.05)
     assert result.final.iterations == 100
-    assert model.hyperparameters.iterations == 100
+    assert model.hp.iterations == 100
 
 
 def test_the_warm_start_stops_on_its_own_criteria():

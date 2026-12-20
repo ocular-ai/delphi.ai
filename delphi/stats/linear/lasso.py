@@ -166,7 +166,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         low, high = math.log(_PENALTY_RANGE * largest), math.log(largest)
         feasible: Optional[tuple[float, ch.Tensor]] = None
         start: Optional[ch.Tensor] = None
-        for _ in range(self.hyperparameters.bisection_steps):
+        for _ in range(self.hp.bisection_steps):
             self.l1 = math.exp((low + high) / 2.0)
             start = self._optimize(start, X.dtype).coef_
             if self._residual_norm() <= bound:
@@ -257,7 +257,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         stop, reason = super().should_stop()
         if stop:
             return stop, reason
-        done = self._fista.converged(self.hyperparameters.tolerance)
+        done = self._fista.converged(self.hp.tolerance)
         return done, "duality_gap" if done else None
 
     def evaluate(self) -> dict:

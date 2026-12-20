@@ -82,7 +82,7 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
             emp_weight: Optional empirical weight initialization.
             fit_intercept: Whether to fit an intercept.
             hyperparameters: Hyperparameter dict, validated and stored as
-                ``self.hyperparameters`` via the subclass ``defaults`` config.
+                ``self.hp`` via the subclass ``defaults`` config.
             generator: The source of the model's randomness; see
                 ``DelphiModel``.
         """

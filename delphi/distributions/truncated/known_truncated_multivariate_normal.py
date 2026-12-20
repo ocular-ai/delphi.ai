@@ -64,7 +64,7 @@ class KnownTruncationMultivariateNormal(
         super().__init__(
             phi, alpha, hyperparameters=hyperparameters, generator=generator
         )
-        self.eigenvalue_lower_bound = self.hyperparameters.eigenvalue_lower_bound
+        self.eigenvalue_lower_bound = self.hp.eigenvalue_lower_bound
 
         # Attributes set during _calc_emp_model.
         self.emp_T: Optional[ch.Tensor] = None
@@ -118,7 +118,7 @@ class KnownTruncationMultivariateNormal(
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
         """Keep the precision negative definite after a custom projection."""
         super().project_parameters(project)
-        if self.hyperparameters.projection_set != "default":
+        if self.hp.projection_set != "default":
             matrix = helpers.unvech(self.T.detach(), self.dims)
             self.T.copy_(
                 helpers.vech(
@@ -136,10 +136,10 @@ class KnownTruncationMultivariateNormal(
 
     def parameter_groups(self):
         """Return parameter groups, optionally with separate LR for covariance."""
-        if self.hyperparameters.covariance_matrix_lr is not None:
+        if self.hp.covariance_matrix_lr is not None:
             return [
-                {"params": [self.T], "lr": self.hyperparameters.covariance_matrix_lr},
-                {"params": [self.v], "lr": self.hyperparameters.optimizer.lr},
+                {"params": [self.T], "lr": self.hp.covariance_matrix_lr},
+                {"params": [self.v], "lr": self.hp.optimizer.lr},
             ]
         return self.parameters()
 

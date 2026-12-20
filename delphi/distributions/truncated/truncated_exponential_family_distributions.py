@@ -313,17 +313,17 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             raise TypeError(f"S is type: {type(S)}. expected type torch.Tensor.")
         self._check_shape(S)
         self.dims = S.size(1)
-        if self.hyperparameters.batch_size > self.hyperparameters.num_samples:
+        if self.hp.batch_size > self.hp.num_samples:
             raise ValueError(
-                f"batch size ({self.hyperparameters.batch_size}) must be smaller than "
-                f"or equal to the number of samples ({self.hyperparameters.num_samples})."
+                f"batch size ({self.hp.batch_size}) must be smaller than "
+                f"or equal to the number of samples ({self.hp.num_samples})."
             )
 
         self.dist, self.calc_suff_stat = self._build_distribution()
         if self.learns_truncation_set:
             S = self._learn_truncation_set(S)  # pylint: disable=invalid-name
             self._check_shape(S)
-        self._draws = self.hyperparameters.num_samples
+        self._draws = self.hp.num_samples
         self._bind_criterion()
         self.warm_start_criterion = functools.partial(
             losses.ExponentialFamilyDistributionNLL.apply,
@@ -333,7 +333,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.warm_start_hessian = self._untruncated_hessian
 
         self.train_loader_, self.val_loader_ = datasets.make_train_and_val_distr(
-            self.hyperparameters,
+            self.hp,
             S,
             datasets.TruncatedExponentialDistributionDataset,
             {"calc_suff_stat": self.calc_suff_stat},
@@ -378,7 +378,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         degree = self._truncation_set_degree(S.size(1))
         self.train_loader_, self.val_loader_ = datasets.make_train_and_val_distr(
-            self.hyperparameters,
+            self.hp,
             S,
             datasets.TruncatedExponentialDistributionDataset,
             {"calc_suff_stat": self.calc_suff_stat},
@@ -398,25 +398,25 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         reference = _flatten_draws(reference, self.generator)
         unlabeled: Union[ch.Tensor, torch.distributions.Distribution]
-        if self.hyperparameters.truncation_set_learner == "constrained":
+        if self.hp.truncation_set_learner == "constrained":
             unlabeled = reference
-            rho = self.hyperparameters.truncation_set_tolerance
+            rho = self.hp.truncation_set_tolerance
             overrides = {
-                "reference_samples": self.hyperparameters.truncation_set_num_samples,
+                "reference_samples": self.hp.truncation_set_num_samples,
             }
         else:
             unlabeled = rng.sample(
                 reference,
-                (self.hyperparameters.truncation_set_num_samples or S.size(0),),
+                (self.hp.truncation_set_num_samples or S.size(0),),
                 self.generator,
             )
-            rho = self.hyperparameters.truncation_set_rho
+            rho = self.hp.truncation_set_rho
             overrides = None
         self.truncation_set_ = truncation_set.learn_truncation_set(
             S,
             unlabeled,
             basis,
-            learner=self.hyperparameters.truncation_set_learner,
+            learner=self.hp.truncation_set_learner,
             rho=rho,
             hyperparameters=overrides,
             generator=self.generator,
@@ -428,8 +428,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     def _truncation_set_degree(self, width: int) -> int:
         """Return the configured degree, or the default for this width."""
-        if self.hyperparameters.truncation_set_degree is not None:
-            return self.hyperparameters.truncation_set_degree
+        if self.hp.truncation_set_degree is not None:
+            return self.hp.truncation_set_degree
         return polynomial.largest_degree(
             width, TRUNCATION_SET_MAX_TERMS, DEFAULT_TRUNCATION_SET_DEGREE
         )
@@ -491,7 +491,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             self.emp_theta,
             self._projection_loss(),
             self._initial_radius(),
-            self.hyperparameters.projection_bisections,
+            self.hp.projection_bisections,
         )
         self.nll_init = sublevel_set.level
         return sublevel_set
@@ -584,7 +584,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             self._distribution_without_arg_checks,
             self.calc_suff_stat,
             self._draws,
-            self.hyperparameters.eps,
+            self.hp.eps,
         ]
 
     def decrement_tolerance(self) -> float:
@@ -598,7 +598,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         rises to it.
         """
         k, n = self.theta.numel(), len(self._train_dataset)
-        newton = self.hyperparameters.optimizer
+        newton = self.hp.optimizer
         if not isinstance(newton, optimizers.NewtonOptions):
             newton = optimizers.NewtonOptions()
         tolerance = newton.tolerance_scale * k / n
@@ -614,7 +614,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     @property
     def _max_draws(self) -> int:
         """The cap on the draws, ``max_draws`` per training sample."""
-        return math.ceil(self.hyperparameters.max_draws * len(self._train_dataset))
+        return math.ceil(self.hp.max_draws * len(self._train_dataset))
 
     def _double_draws_at_noise_floor(self, decrement_squared: float) -> None:
         """Double the draws, up to their cap, once the decrement reaches noise.
@@ -649,7 +649,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         if (
             warm_start
             or isinstance(self.optimizer, newton.Newton)
-            or not self.hyperparameters.precondition
+            or not self.hp.precondition
         ):
             return super()._choose_schedule_hessian(warm_start)
         factor = ch.linalg.cholesky(self._empirical_hessian())  # pylint: disable=not-callable
@@ -703,11 +703,11 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             An explicit ``min_radius``, else ``log(1 / alpha)`` when alpha is
             known, else the ``min_radius`` default.
         """
-        if "min_radius" in self.hyperparameters.model_fields_set:
-            return self.hyperparameters.min_radius
+        if "min_radius" in self.hp.model_fields_set:
+            return self.hp.min_radius
         if self.alpha is not None:
             return math.log(1.0 / self.alpha)
-        return self.hyperparameters.min_radius
+        return self.hp.min_radius
 
     @property
     def nll_threshold(self) -> float:
@@ -841,7 +841,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self._domain_set = domain.DomainSet(
             self.theta.detach().clone(),
             self._constraints,
-            self.hyperparameters.boundary_bisections,
+            self.hp.boundary_bisections,
         )
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
@@ -857,7 +857,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
         """Project the joint natural parameters, preserving their domain."""
         projected = project(self.theta)
-        if self.hyperparameters.projection_set != "default":
+        if self.hp.projection_set != "default":
             projected = _required(self._domain_set, "the step's domain set").project(
                 projected
             )

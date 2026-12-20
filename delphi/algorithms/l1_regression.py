@@ -161,7 +161,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         stop, reason = super().should_stop()
         if stop:
             return stop, reason
-        done = self._interior_point.converged(self.hyperparameters.tolerance)
+        done = self._interior_point.converged(self.hp.tolerance)
         return done, "duality_gap" if done else None
 
     def evaluate(self) -> dict:

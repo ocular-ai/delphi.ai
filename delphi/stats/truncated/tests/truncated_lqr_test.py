@@ -129,8 +129,8 @@ def test_a_config_instance_configures_like_its_dict():
     from_dict = truncated_lqr.TruncatedLQR(
         None, 2, 2, hyperparameters=_LQR_HYPERPARAMETERS
     )
-    assert model.hyperparameters == from_dict.hyperparameters
-    assert model.hyperparameters is not given
+    assert model.hp == from_dict.hp
+    assert model.hp is not given
     # pylint: disable-next=protected-access
     assert model._lds_hyperparameters() == from_dict._lds_hyperparameters()
 

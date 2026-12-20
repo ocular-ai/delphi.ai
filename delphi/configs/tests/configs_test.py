@@ -32,7 +32,7 @@ _DELPHI_ROOT = pathlib.Path(delphi.__file__).parent
 def test_every_hyperparameter_delphi_reads_is_declared() -> None:
     """No hyperparameter access in delphi.delphi falls through undeclared."""
     source = (_DELPHI_ROOT / "delphi.py").read_text()
-    read = set(re.findall(r"self\.hyperparameters\.([A-Za-z_0-9]+)", source))
+    read = set(re.findall(r"self\.hp\.([A-Za-z_0-9]+)", source))
     # model_dump and friends are pydantic's API, not hyperparameters.
     read = {name for name in read if not name.startswith("model_")}
     undeclared = read - set(base.DelphiConfig.model_fields) - {"optimizer_sections"}
@@ -42,7 +42,7 @@ def test_every_hyperparameter_delphi_reads_is_declared() -> None:
 def test_no_defensive_hyperparameter_reads_remain() -> None:
     """delphi.delphi reads declared attributes, not getattr with a fallback."""
     source = (_DELPHI_ROOT / "delphi.py").read_text()
-    assert "getattr(self.hyperparameters" not in source
+    assert "getattr(self.hp" not in source
     assert "_get_arg(" not in source
 
 

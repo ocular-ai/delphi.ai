@@ -183,8 +183,8 @@ def test_a_config_instance_configures_like_its_dict() -> None:
     )
     model = Model(given)
     same = Model({"optimizer": {"name": "sgd", "lr": 0.5}, "epochs": 3})
-    assert model.hyperparameters == same.hyperparameters
-    model.hyperparameters.options_as(optimizers.SGDOptions).lr = 0.1
+    assert model.hp == same.hp
+    model.hp.options_as(optimizers.SGDOptions).lr = 0.1
     assert given.options_as(optimizers.SGDOptions).lr == 0.5
 
 
@@ -221,12 +221,12 @@ def test_newton_reads_the_model_curvature() -> None:
 
 def test_newton_training_defaults_fill_only_unset_fields() -> None:
     given = {"optimizer": {"name": "newton", "max_iter": 12}, "iterations": 7}
-    hyperparameters = Model(given).hyperparameters
+    hyperparameters = Model(given).hp
     assert hyperparameters.batch_size == -1
     assert hyperparameters.optimizer_sections["main"].scheduler is None
     assert hyperparameters.iterations == 7
     assert "batch_size" not in hyperparameters.model_fields_set
-    assert Model({"optimizer": "newton"}).hyperparameters.iterations == 30
+    assert Model({"optimizer": "newton"}).hp.iterations == 30
 
 
 def test_newton_training_defaults_leave_the_callers_config_alone() -> None:
@@ -237,7 +237,7 @@ def test_newton_training_defaults_leave_the_callers_config_alone() -> None:
 
 def test_sgd_keeps_the_model_defaults() -> None:
     default = regression.TruncatedRegressionConfig()
-    assert Model({}).hyperparameters.batch_size == default.batch_size
+    assert Model({}).hp.batch_size == default.batch_size
 
 
 class Scalars(delphi.DelphiModel[base.DelphiConfig]):
@@ -414,7 +414,7 @@ def test_building_optimizers_leaves_the_config_and_later_fits_unchanged() -> Non
     before = {"optimizer": {"name": "sgd", "scheduler": "cosine"}, "epochs": 3}
     first = Scalars(given)
     first.make_optimizer_and_schedule()
-    first.hyperparameters.options_as(optimizers.SGDOptions).lr = 9.0
+    first.hp.options_as(optimizers.SGDOptions).lr = 9.0
     second = Scalars(given)
     optimizer, _ = second.make_optimizer_and_schedule()
     assert optimizer is not None

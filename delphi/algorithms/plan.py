@@ -40,7 +40,7 @@ class TrainingPlan:
         """
         self.model = model
         self.main: configs.DelphiConfig = (
-            config if config is not None else model.hyperparameters
+            config if config is not None else model.hp
         ).model_copy()
         if self.main.iterations is None and self.main.epochs is None:
             raise errors.InvalidArgumentValueError(
