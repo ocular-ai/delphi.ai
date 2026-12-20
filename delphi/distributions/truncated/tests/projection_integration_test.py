@@ -4,7 +4,7 @@
 import pytest
 import torch as ch
 
-from delphi.algorithms import progressive_sublevel
+from delphi.algorithms import phases
 from delphi.base import errors
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal,
@@ -116,7 +116,7 @@ def test_additive_phases_can_converge_after_the_inner_iteration_limit():
         phase_loss_tol=100.0,
         max_phases=4,
     )
-    assert isinstance(model.trainer.algorithm, progressive_sublevel.ProgressiveSublevel)
+    assert isinstance(model.trainer.phase_policy, phases.WideningSublevel)
     assert model.procedure.series("radius") == [0.5, 1.5]
     assert model.procedure.iterations == 8
     assert model.procedure.final.stop_reason == constants.StopReason.MAX_ITERATIONS
@@ -139,8 +139,9 @@ def test_expanding_schedule_ends_at_cap_without_claiming_convergence():
 
 def test_selecting_psgd_keeps_one_fixed_set():
     model = _fit(algorithm="psgd")
-    assert model.procedure.final.config.projection_schedule == "fixed"
+    assert model.procedure.final.config.phases.name == "single"
+    assert isinstance(model.trainer.phase_policy, phases.SinglePhase)
     assert len(model.procedure.phases) == 1
-    assert model.procedure.stop_reason == constants.ProcedureStop.FIXED
-    with pytest.raises(ValueError, match="progressive_sublevel"):
+    assert model.procedure.stop_reason == constants.ProcedureStop.SINGLE
+    with pytest.raises(ValueError, match="widening_sublevel"):
         _fit(algorithm="psgd", projection_schedule="additive")

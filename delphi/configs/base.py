@@ -189,7 +189,7 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
     and every read had to go through ``getattr(..., default)``.
     """
 
-    algorithm: constants.AlgorithmType = constants.AlgorithmType.GRADIENT
+    algorithm: Optional[constants.AlgorithmType] = None
 
     @pydantic.model_validator(mode="after")
     def validate_training(self) -> DelphiConfig:
@@ -200,10 +200,17 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
                 or accumulation, or both an iteration and an epoch budget.
         """
         self.resolve_optimizers()
-        if self.algorithm not in self.supported_algorithms:
-            raise ValueError(
-                f"{self.algorithm} is unsupported for {type(self).__name__}."
+        if self.algorithm is not None:
+            if self.algorithm not in self.supported_algorithms:
+                raise ValueError(
+                    f"{self.algorithm} is unsupported for {type(self).__name__}."
+                )
+            warnings.warn(
+                "algorithm is deprecated; use project and phases.",
+                DeprecationWarning,
+                stacklevel=2,
             )
+        self.resolve_legacy()
         closure_methods = (
             constants.OptimizerType.NEWTON,
             constants.OptimizerType.LBFGS,
@@ -227,6 +234,9 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
     supported_algorithms: ClassVar[tuple[constants.AlgorithmType, ...]] = (
         constants.AlgorithmType.GRADIENT,
     )
+
+    def resolve_legacy(self) -> None:
+        """Translate deprecated fields to their replacements; none by default."""
 
     def training_config(self: ConfigT) -> ConfigT:
         """Fill only omitted training fields, preserving explicit choices and their provenance.
