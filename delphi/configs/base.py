@@ -15,7 +15,7 @@ import warnings
 import pydantic
 
 from delphi.base import errors
-from delphi.configs import optimizers
+from delphi.configs import optimizers, stopping
 from delphi.configs.dataset import DatasetConfig
 from delphi.configs.optimizers import OptimizerConfig
 from delphi.utils import constants
@@ -84,13 +84,18 @@ class TrainerConfig(WarmStartConfig):
         avg_burn_in: Fraction of recorded iterates discarded before
             averaging, so the average covers only the tail of the run.
         tol: Convergence tolerance.
-        early_stopping: Enable early stopping based on loss_tol / patience.
+        early_stopping: Run the default early-stopping criteria: the
+            optimizer's gradient-norm or loss-change test, ``loss_tol`` and
+            ``patience``. Convergence tests such as Newton's always run.
         disable_no_grad: Disable torch.no_grad during validation.
         val_interval: Step frequency for mid-epoch validation; None disables it.
         patience: Early-stopping patience in epochs without improvement.
-        grad_tol: Gradient norm threshold for stopping.
-        grad_tol_window: Window size for smoothed gradient norm stopping check.
+        grad_tol: Threshold of the default ``GradientNorm`` criterion; 0
+            leaves it out.
+        grad_tol_window: Window of the default ``GradientNorm`` criterion.
         loss_tol: Epoch-level loss improvement tolerance for early stopping.
+        stop: Explicit stopping criteria, replacing the optimizer's defaults.
+            They run regardless of ``early_stopping``; the first met stops.
         log_every: Logging frequency in steps.
         max_grad_norm: Maximum gradient norm for clipping; None disables it.
         tqdm: Enable tqdm progress bars.
@@ -129,6 +134,7 @@ class TrainerConfig(WarmStartConfig):
     grad_tol: float = pydantic.Field(default=0.0, ge=0.0)
     grad_tol_window: int = pydantic.Field(default=1, ge=1)
     loss_tol: Optional[float] = None
+    stop: Optional[list[stopping.Stop]] = None
     log_every: int = pydantic.Field(default=50, ge=1)
     max_grad_norm: Optional[float] = None
     tqdm: bool = False
@@ -143,6 +149,14 @@ class TrainerConfig(WarmStartConfig):
     callbacks: list[Union[str, dict[str, Any]]] = pydantic.Field(default_factory=list)
     record_times: bool = False
     validation_pass: Literal["epoch", "interval"] = "epoch"
+
+    @pydantic.field_validator("stop", mode="before")
+    @classmethod
+    def expand_criterion_names(cls, value: Any) -> Any:
+        """Let a bare criterion name stand for its default section."""
+        if isinstance(value, (list, tuple)):
+            return [stopping.named(item) for item in value]
+        return value
 
     @pydantic.field_validator("callbacks")
     @classmethod

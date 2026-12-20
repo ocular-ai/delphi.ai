@@ -718,7 +718,7 @@ procedure = model.procedure
 run = procedure.final
 print(run.config.model_dump())
 print(run.algorithm, run.iterations, run.updates)
-print(run.stop_reason, run.model_stop_reason)
+print(run.limit, run.convergence)
 print(procedure.stop_reason, procedure.converged)
 ```
 
@@ -728,7 +728,8 @@ Only the trainer loops over epochs and batches. It invokes
 `algorithm.step(batch)` once per training batch, or once per epoch with
 `None` for a self-contained solver. One iteration is one call. A
 `StepResult` contains an optional detached scalar loss, scalar metrics,
-nonnegative update counts by name and an optional stop reason.
+nonnegative update counts by name and an optional stop reason (a
+`Convergence` or a model's message).
 
 For example, four batches with `accumulate_grad_batches=2` give four
 iterations and two optimizer updates. Only completed optimizer updates
@@ -741,8 +742,8 @@ does not add a zero to the loss history.
 | Boundary | Owner | Rule |
 | --- | --- | --- |
 | Batch | Trainer | Stop at `iterations` before checking other step criteria. An epoch budget is the alternative. |
-| Update | Algorithm | Honor an explicit step reason. With early stopping enabled, compare the mean of the last `grad_tol_window` gradient norms with `grad_tol`. Then check the model's completion signal. |
-| Newton update | GradientDescent | Compare the squared decrement with the Newton `tolerance` option or the model's threshold captured before the update. A repaired curvature solve cannot certify convergence. This test is independent of `early_stopping`. |
+| Update | GradientDescent | Apply the optimizer's criteria to the committed update's metrics; the first met stops. Defaults: `GradientNorm` (SGD, Adam; `grad_tol`, `grad_tol_window`) and `LossChange` (LBFGS) run only with `early_stopping=True`; `Decrement` (Newton, the `tolerance` option or the model's threshold read before the update) always runs and ignores a repaired solve. An explicit `stop` list replaces the defaults and always runs. |
+| Update | Algorithm | Honor an explicit step reason, then check the model's completion signal. |
 | Epoch | Algorithm | With `early_stopping=True`, compare consecutive training loss means with `loss_tol` and count validation epochs without a new best against `patience`. |
 | Epoch | Trainer | Keep the first recorded stop reason, otherwise stop at `epochs` when configured. Validation passes consume no training budget. |
 | Phase | Trainer and algorithm | The trainer enforces `max_phases` first. Otherwise the algorithm decides whether to finish or change the problem and run another phase. |
@@ -752,9 +753,10 @@ other's default. Setting both to positive values is an error. A validation
 pass records one mean over its batches. Only end-of-epoch validation
 advances patience and the plateau scheduler.
 
-`run.stop_reason` explains why a stage ended. `run.model_stop_reason`
-holds a detailed decision such as the measured Newton decrement and
-threshold. `procedure.stop_reason` explains why no further phase ran.
+`run.limit` is the budget a stage reached and `run.convergence` the
+criterion it met, with the measured value and threshold; both are set when
+they coincide. `run.stop_reason` and `run.model_stop_reason` remain as
+deprecated read-only views of them. `procedure.stop_reason` explains why no further phase ran.
 Budget exhaustion alone never certifies convergence. For example, two
 phases may each reach their iteration limit and still satisfy a tolerance
 on the change between their best validation losses. Check

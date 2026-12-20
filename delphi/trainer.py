@@ -15,6 +15,7 @@ import torch.utils.data
 
 from delphi import callbacks as callbacks_module
 from delphi.algorithms import base as algorithms
+from delphi.algorithms import convergence as criteria
 from delphi.algorithms.plan import TrainingPlan
 from delphi.base.errors import InvalidArgumentValueError
 import delphi.delphi
@@ -165,8 +166,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         # Either a state_dict (in-memory) or a filesystem path (disk) to the
         # best checkpoint; None when neither saving mode is active.
         self._best_model_state: Optional[Union[dict, str]] = None
-        self.stop_reason: Optional[constants.StopReason] = None
-        self.model_stop_reason: Optional[delphi.delphi.ModelStopReason] = None
+        self.limit: Optional[delphi.training.Limit] = None
+        self.convergence: Optional[criteria.Convergence] = None
         # Size of the training dataset; set by train_model for ELBO scaling etc.
         self.dataset_size: Optional[int] = None
 
@@ -458,16 +459,15 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
             val_loss, val_metrics = self._val_epoch(val_loader)
 
-            if self.stop_reason is None:
-                self.stop_reason = self.algorithm.after_epoch(
+            if self.limit is None and self.convergence is None:
+                self.convergence = self.algorithm.after_epoch(
                     self.epoch_train_losses, self.epoch_val_losses
                 )
-            if (
-                self.stop_reason is None
-                and self.settings.epochs is not None
-                and self.epoch >= self.settings.epochs
-            ):
-                self.stop_reason = constants.StopReason.MAX_EPOCHS
+                if (
+                    self.settings.epochs is not None
+                    and self.epoch >= self.settings.epochs
+                ):
+                    self.limit = delphi.training.Limit.EPOCHS
 
             self._emit(
                 "on_epoch_end",
@@ -487,7 +487,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             ):
                 self._save_periodic_checkpoint()
 
-            if self.stop_reason is not None:
+            if self.limit is not None or self.convergence is not None:
                 self.t_end = time()
                 self.procedure_duration = self.t_end - self.t_start
                 self.logger.info(
@@ -550,8 +550,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                     metric_meters[name] = helpers.AverageMeter()
                 metric_meters[name].update(float(value))
             if self.model.training:
-                stop, self.stop_reason = self.should_stop()
-                if stop:
+                if self.should_stop():
                     break
                 self._validate(val_loader)
         self._log_epoch_summary(mode, loss_, metric_meters)
@@ -646,29 +645,41 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         return loss.detach()
 
     def _stop_description(self) -> str:
-        """Return the stop reason, with the model's own when it stopped."""
-        if self.model_stop_reason is None:
-            return str(self.stop_reason)
-        return f"{self.stop_reason} ({self.model_stop_reason})"
+        """Return the budget reached and the criterion met, as recorded."""
+        parts = []
+        if self.limit is not None:
+            parts.append(f"limit {self.limit}")
+        if self.convergence is not None:
+            parts.append(str(self.convergence))
+        return ", ".join(parts)
 
-    def should_stop(self) -> tuple[bool, Optional[constants.StopReason]]:
-        """Check the hard iteration limit and the algorithm's step decision.
+    def should_stop(self) -> bool:
+        """Check the iteration budget and the algorithm's step decision.
+
+        Records the budget reached in ``limit`` and the criterion met in
+        ``convergence``; both when they coincide on this step.
 
         Returns:
-            Whether to stop this run and the reason recorded in its history.
+            Whether to stop this run.
         """
         if (
             self.settings.iterations is not None
             and self.iterations >= self.settings.iterations
         ):
-            return True, constants.StopReason.MAX_ITERATIONS
-        decision = self.algorithm.after_step(self._last_step, self.grad_norms)
-        if decision is None:
-            return False, None
-        if isinstance(decision, constants.StopReason):
-            return True, decision
-        self.model_stop_reason = decision
-        return True, constants.StopReason.MODEL_STOP
+            self.limit = delphi.training.Limit.ITERATIONS
+        decision = self.algorithm.after_step(self._last_step)
+        if isinstance(decision, criteria.Convergence):
+            self.convergence = decision
+        elif decision is not None:
+            self.convergence = criteria.Convergence(
+                True,
+                criteria.StopCriterion.MODEL,
+                0.0,
+                0.0,
+                self.iterations,
+                message=str(decision),
+            )
+        return self.limit is not None or self.convergence is not None
 
     def _validate(self, val_loader: Optional[torch.utils.data.DataLoader]) -> None:
         """Run mid-epoch validation if the configured interval has been reached.
@@ -842,12 +853,12 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             ema_steps=self._ema_steps,
             iterations=self.iterations,
             epochs=self.epoch,
-            stop_reason=self.stop_reason,
             seconds=time() - self.t_start,
             metrics=dict(self.algorithm.run_metrics()),
             updates=dict(self._updates),
             update_times=ch.tensor(self._update_times, dtype=ch.float64),
-            model_stop_reason=self.model_stop_reason,
+            limit=self.limit,
+            convergence=self.convergence,
         )
 
     def restore_best_weights(self) -> None:

@@ -1,29 +1,26 @@
 # Author: pstefanou12@
 """Stopping rules shared by learning procedures."""
 
+from delphi.algorithms import convergence
 from delphi.algorithms.base import Algorithm
 from delphi.algorithms.tests.quadratic import Quadratic
 import delphi.training
-from delphi.utils import constants
 
 
-def test_step_signal_and_gradient_window_require_distinct_evidence():
-    model = Quadratic(early_stopping=True, grad_tol=0.1, grad_tol_window=2)
+def test_step_reason_comes_first_and_a_skipped_update_is_not_checked():
+    model = Quadratic()
     algorithm = Algorithm(model.stage(), model)
     updated = delphi.training.StepResult(updates={"optimizer": 1})
     assert (
-        algorithm.after_step(delphi.training.StepResult(stop_reason="done"), [])
-        == "done"
+        algorithm.after_step(delphi.training.StepResult(stop_reason="done")) == "done"
     )
-    assert (
-        algorithm.after_step(
-            delphi.training.StepResult(updates={"optimizer": 0}), [0, 0]
-        )
-        is None
-    )
-    assert algorithm.after_step(updated, [0]) is None
-    assert algorithm.after_step(updated, [1, 0]) is None
-    assert algorithm.after_step(updated, [1, 0, 0]) == constants.StopReason.GRAD_TOL
+    assert algorithm.after_step(updated) is None
+    model.should_stop = lambda: (True, None)
+    skipped = delphi.training.StepResult(updates={"optimizer": 0})
+    assert algorithm.after_step(skipped) is None
+    assert algorithm.after_step(updated) == "model_stop"
+    model.should_stop = lambda: (True, "gap")
+    assert algorithm.after_step(updated) == "gap"
 
 
 def test_epoch_stopping_is_opt_in():
@@ -31,16 +28,21 @@ def test_epoch_stopping_is_opt_in():
         model = Quadratic(early_stopping=enabled, loss_tol=0.01, patience=2)
         algorithm = Algorithm(model.stage(), model)
         assert algorithm.after_epoch([1], [1, 2]) is None
-        assert algorithm.after_epoch([1, 1], []) == (
-            constants.StopReason.LOSS_TOL if enabled else None
-        )
-        assert algorithm.after_epoch([], [1, 2, 3]) == (
-            constants.StopReason.EARLY_STOP if enabled else None
-        )
+        loss = algorithm.after_epoch([1, 1], [])
+        patience = algorithm.after_epoch([], [1, 2, 3])
+        if not enabled:
+            assert loss is None and patience is None
+            continue
+        assert loss.criterion is convergence.StopCriterion.EPOCH_LOSS_CHANGE
+        assert loss.converged
+        assert patience.criterion is convergence.StopCriterion.PATIENCE
+        assert not patience.converged
 
 
 def test_validation_patience_counts_epochs_since_the_last_best():
     model = Quadratic(early_stopping=True, patience=2)
     algorithm = Algorithm(model.stage(), model)
     assert algorithm.after_epoch([], [3, 1, 2]) is None
-    assert algorithm.after_epoch([], [3, 1, 2, 1]) == constants.StopReason.EARLY_STOP
+    stopped = algorithm.after_epoch([], [3, 1, 2, 1])
+    assert stopped.criterion is convergence.StopCriterion.PATIENCE
+    assert stopped.steps == 4

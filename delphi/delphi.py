@@ -36,13 +36,16 @@ class OptimizerEntry:
             ``(model, params)``; returns the optimizer.
         schema: Options validated for the method; None for a factory that
             takes none.
-        stop: Names of the default stopping criteria. Data only until the
-            algorithms read it.
+        stop: Names of the default stopping criteria.
+        metrics: Names of the measurements the optimizer exports each update,
+            beyond the algorithm's ``grad_norm`` and ``loss``. A criterion
+            reading another name fails before training.
     """
 
     factory: Callable
     schema: Optional[type[optimizers_configs.OptimizerOptions]] = None
     stop: tuple[str, ...] = ()
+    metrics: tuple[str, ...] = ()
 
 
 def _torch_factory(target: type) -> Callable:
@@ -81,7 +84,10 @@ OPTIMIZERS: dict[str, OptimizerEntry] = {
         ("loss_change",),
     ),
     constants.OptimizerType.NEWTON: OptimizerEntry(
-        _newton_factory, optimizers_configs.NewtonOptions, ("decrement",)
+        _newton_factory,
+        optimizers_configs.NewtonOptions,
+        ("decrement",),
+        newton.Newton.metric_names,
     ),
 }
 # Each torch class paired with the options of its section.
@@ -225,7 +231,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     @property
     def converged_(self) -> bool:
-        """Whether the last fit stopped on a criterion rather than its budget."""
+        """Whether the last fit's final phase met a convergence criterion."""
         return self.procedure is not None and self.procedure.converged
 
     def parameter_groups(self) -> list[dict]:
@@ -457,6 +463,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         factory: Callable,
         schema: Optional[type[optimizers_configs.OptimizerOptions]] = None,
         stop: tuple[str, ...] = (),
+        metrics: tuple[str, ...] = (),
     ) -> None:
         """Register an optimizer selectable by name.
 
@@ -469,12 +476,15 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             schema: Options of the method, validated when the model is built;
                 None accepts ``lr``, ``weight_decay`` and any further key.
             stop: Names of the method's default stopping criteria.
+            metrics: Names of the measurements the optimizer exports.
         """
         # Write into this class's own registry, creating it on first use, so
         # the entry does not leak to sibling classes or up to the base.
         if "_OPTIMIZER_REGISTRY" not in cls.__dict__:
             cls._OPTIMIZER_REGISTRY = {}
-        cls._OPTIMIZER_REGISTRY[name.lower()] = OptimizerEntry(factory, schema, stop)
+        cls._OPTIMIZER_REGISTRY[name.lower()] = OptimizerEntry(
+            factory, schema, stop, metrics
+        )
 
     def _optimizer_entry(self, name: str) -> "OptimizerEntry":
         """Return the entry registered for name, searching base classes.
@@ -954,7 +964,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 provides a tolerance for this criterion.
         """
         raise errors.InvalidArgumentValueError(
-            "Set newton_tolerance or supply decrement_tolerance() on the model."
+            "Set the Newton option tolerance or supply decrement_tolerance() on the model."
         )
 
     def prepare_batch(self, batch: Any) -> None:
