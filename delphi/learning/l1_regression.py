@@ -6,19 +6,12 @@ its own level ``tau_i``. At the default ``tau = 1/2`` it is half of ``|r|``,
 so the problem is least absolute deviations; at ``tau = 1`` it is the hinge
 ``max(r, 0)``.
 
-Solved as a linear program by the Frisch-Newton interior point method
-(Portnoy and Koenker, 1997), with Mehrotra's predictor-corrector. Weights
-fold into the rows, as ``w rho_tau(r) = rho_tau(w r)`` for ``w >= 0``. The
-primal is ``min sum_i tau_i u_i + (1 - tau_i) v_i`` over ``u, v >= 0`` with
-``X c + u - v = y``. Its dual, shifted by ``1 - tau`` into the unit box, is
-
-    max_a  y^T a   s.t.  X^T a = sum_i (1 - tau_i) x_i,   0 <= a <= 1,
-
-whose equality multiplier is c; at ``tau = 1/2`` the right-hand side is
-``X^T 1 / 2``. Every Newton step solves one p x p system ``X^T D X``, so the
-cost is ``O(n p^2)`` per step over a few tens of steps, and the duality gap
-certifies the solution. The trainer runs the steps: each is one of
-``L1Regression``'s own updates, with no optimizer.
+Solved as a linear program by the primal-dual interior point method of
+``delphi.algorithms.interior_point``, whose duality gap certifies the
+solution. Weights fold into the rows, as ``w rho_tau(r) = rho_tau(w r)`` for
+``w >= 0``. The trainer runs the steps: each is one of ``L1Regression``'s
+own updates, with no optimizer. ``L1Regression`` is the problem definition:
+it validates and weights the rows, and reports the result.
 """
 
 from typing import Optional
@@ -26,24 +19,13 @@ from typing import Optional
 import torch as ch
 
 from delphi import callbacks as callbacks_module
+from delphi.algorithms import interior_point
 from delphi.configs import base
 from delphi.configs.learning import l1_regression as l1_regression_configs
 import delphi.delphi
 from delphi.delphi import DelphiModel
 import delphi.trainer
 import delphi.training
-
-# The fraction of the distance to the boundary a step may cover.
-STEP_FRACTION = 0.99995
-
-
-def _step_length(value: ch.Tensor, direction: ch.Tensor) -> float:
-    """Return the largest step in (0, 1] keeping ``value + t direction > 0``."""
-    shrinking = direction < 0
-    if not bool(shrinking.any()):
-        return 1.0
-    limit = float((-value[shrinking] / direction[shrinking]).min())
-    return min(1.0, STEP_FRACTION * limit)
 
 
 class L1Regression(  # pylint: disable=too-many-instance-attributes
@@ -63,6 +45,8 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         objective_: ``sum_i 2 w_i rho_{tau_i}(y_i - a_i^T c)`` at the current
             iterate, which is ``sum_i w_i |y_i - a_i^T c|`` at ``tau = 1/2``.
         gap_: The duality gap, relative to ``1 + objective_``.
+        primal_residual_: The relative primal residual at the iterate.
+        dual_residual_: The relative dual residual at the iterate.
         procedure: The trainer's record of the fit.
     """
 
@@ -79,12 +63,13 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         self.coef_: Optional[ch.Tensor] = None
         self.objective_ = float("inf")
         self.gap_ = float("inf")
+        self.primal_residual_ = float("inf")
+        self.dual_residual_ = float("inf")
         self._dtype = ch.float32
-        # The rows with the weights folded in and their levels, the dual's
-        # right-hand side, and the iterate (a, c, z, v): the rows set by fit,
-        # the rest by pre_phase_hook.
-        self._X = self._y = self._tau = self._b = ch.zeros(0)  # pylint: disable=invalid-name
-        self._a = self._c = self._z = self._v = ch.zeros(0)
+        # The rows with the weights folded in and their levels, set by fit;
+        # the solver, set by pre_phase_hook.
+        self._X = self._y = self._tau = ch.zeros(0)  # pylint: disable=invalid-name
+        self._solver: Optional[interior_point.QuantileInteriorPoint] = None
 
     def fit(
         self,
@@ -135,66 +120,27 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
     def adopt(self, procedure: delphi.trainer.ProcedureResult) -> None:
         """Report the iterate in the dtype of the features."""
         super().adopt(procedure)
-        self.coef_ = self._c.to(self._dtype)
+        self.coef_ = self._interior_point.coef.to(self._dtype)
+
+    @property
+    def _interior_point(self) -> interior_point.QuantileInteriorPoint:
+        """Return the solver, which pre_phase_hook creates."""
+        if self._solver is None:
+            raise ValueError("fit the regression before reading its solver.")
+        return self._solver
 
     def pre_phase_hook(self) -> None:
-        """Start the iterate: a = 1/2, c by least squares.
+        """Start the interior point solver on the weighted rows."""
+        self._solver = interior_point.QuantileInteriorPoint(self._X, self._y, self._tau)
+        self._solver.start()
+        self._sync()
 
-        The start is dual feasible only at ``tau = 1/2``; elsewhere the
-        Newton steps also close the primal residual.
-        """
-        X, y = self._X, self._y  # pylint: disable=invalid-name
-        self._b = (1.0 - self._tau) @ X
-        self._a = ch.full_like(y, 0.5)
-        self._c = ch.linalg.lstsq(X, y).solution  # pylint: disable=not-callable
-        residual = y - X @ self._c
-        shift = float(residual.abs().mean()) + 1.0
-        self._z = (-residual).clamp_min(0.0) + shift
-        self._v = residual.clamp_min(0.0) + shift
-        self._measure()
-
-    def _residuals(self) -> tuple[ch.Tensor, ch.Tensor]:
-        """Return the primal and dual residuals at the iterate."""
-        X, y = self._X, self._y  # pylint: disable=invalid-name
-        primal = self._b - X.T @ self._a
-        dual = y - X @ self._c + self._z - self._v
-        return primal, dual
-
-    def _measure(self) -> None:
-        """Set the objective and the relative duality gap at the iterate."""
-        residual = self._y - self._X @ self._c
-        self.objective_ = float(
-            (2.0 * self._tau * residual.clamp_min(0.0)).sum()
-            + (2.0 * (1.0 - self._tau) * (-residual).clamp_min(0.0)).sum()
-        )
-        complementarity = float(self._a @ self._z + (1.0 - self._a) @ self._v)
-        self.gap_ = complementarity / (1.0 + self.objective_)
-
-    def _newton(
-        self,
-        residuals: tuple[ch.Tensor, ch.Tensor],
-        r_lower: ch.Tensor,
-        r_upper: ch.Tensor,
-        scaling: ch.Tensor,
-    ) -> tuple[ch.Tensor, ch.Tensor, ch.Tensor, ch.Tensor]:
-        """Solve the Newton system for (da, dc, dz, dv)."""
-        r_primal, r_dual = residuals
-        X, a = self._X, self._a  # pylint: disable=invalid-name
-        s = 1.0 - a
-        q = r_dual + r_lower / a - r_upper / s
-        system = X.T @ (scaling[:, None] * X)
-        dc = ch.linalg.solve(system, X.T @ (scaling * q) - r_primal)  # pylint: disable=not-callable
-        da = scaling * (q - X @ dc)
-        return da, dc, (r_lower - self._z * da) / a, (r_upper + self._v * da) / s
-
-    def _steps(
-        self, da: ch.Tensor, dz: ch.Tensor, dv: ch.Tensor
-    ) -> tuple[float, float]:
-        """Return the primal and dual step lengths that keep the iterate interior."""
-        a, s = self._a, 1.0 - self._a
-        primal = min(_step_length(a, da), _step_length(s, -da))
-        dual = min(_step_length(self._z, dz), _step_length(self._v, dv))
-        return primal, dual
+    def _sync(self) -> None:
+        """Copy the solver's objective, gap and residuals."""
+        solver = self._interior_point
+        self.objective_ = solver.objective
+        self.gap_ = solver.gap
+        self.primal_residual_, self.dual_residual_ = solver.residuals()
 
     def train_batch(self, batch: object) -> delphi.training.StepResult:
         """Take one predictor-corrector Newton step.
@@ -205,32 +151,8 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         Returns:
             The objective after the step, in the step result.
         """
-        a, z, v = self._a, self._z, self._v
-        s = 1.0 - a
-        residuals = self._residuals()
-        mu = float(a @ z + s @ v) / (2 * a.numel())
-        scaling = 1.0 / (z / a + v / s)
-
-        # Predictor: the affine-scaling step, aiming at zero complementarity.
-        da, dc, dz, dv = self._newton(residuals, -a * z, -s * v, scaling)
-        primal, dual = self._steps(da, dz, dv)
-        mu_affine = float(
-            (a + primal * da) @ (z + dual * dz) + (s - primal * da) @ (v + dual * dv)
-        ) / (2 * a.numel())
-        sigma = (mu_affine / mu) ** 3
-
-        # Corrector: center, and cancel the predictor's second-order terms.
-        r_lower = sigma * mu - a * z - da * dz
-        r_upper = sigma * mu - s * v + da * dv
-        da, dc, dz, dv = self._newton(residuals, r_lower, r_upper, scaling)
-        primal, dual = self._steps(da, dz, dv)
-        self._a = a + primal * da
-        self._c, self._z, self._v = (
-            self._c + dual * dc,
-            z + dual * dz,
-            v + dual * dv,
-        )
-        self._measure()
+        self._interior_point.step()
+        self._sync()
         return delphi.training.StepResult(
             loss=ch.tensor(self.objective_), updates={"solver": 1}
         )
@@ -242,13 +164,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         stop, reason = super().should_stop()
         if stop:
             return stop, reason
-        tolerance = self.hyperparameters.tolerance
-        primal, dual = self._residuals()
-        done = (
-            self.gap_ < tolerance
-            and float(primal.norm()) <= tolerance * (1.0 + float(self._b.norm()))
-            and float(dual.norm()) <= tolerance * (1.0 + float(self._y.norm()))
-        )
+        done = self._interior_point.converged(self.hyperparameters.tolerance)
         return done, "duality_gap" if done else None
 
     def evaluate(self) -> dict:
@@ -256,5 +172,10 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         return {"loss": ch.tensor(self.objective_)}
 
     def run_metrics(self) -> dict:
-        """Return the objective and the duality gap the run ended at."""
-        return {"objective": self.objective_, "gap": self.gap_}
+        """Return the objective, gap and residuals the run ended at."""
+        return {
+            "objective": self.objective_,
+            "gap": self.gap_,
+            "primal_residual": self.primal_residual_,
+            "dual_residual": self.dual_residual_,
+        }

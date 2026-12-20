@@ -290,12 +290,17 @@ def from_config(hp: object, target: object) -> PhasePolicy:
     Args:
         hp: Resolved config. One without a widening section selects
             ``SinglePhase``.
-        target: The model. A widening section needs it to expose a radius;
-            a model that does not has nothing to widen and trains once.
+        target: The model. One with a ``make_phase_policy`` method builds
+            its own, such as a search that is its problem. A widening
+            section needs it to expose a radius; a model that does not has
+            nothing to widen and trains once.
 
     Returns:
         A new policy, holding the state of one procedure.
     """
+    factory = getattr(target, "make_phase_policy", None)
+    if callable(factory):
+        return factory()
     options = getattr(hp, "phases", None)
     if not isinstance(options, psgd.WideningSublevelOptions):
         return SinglePhase()

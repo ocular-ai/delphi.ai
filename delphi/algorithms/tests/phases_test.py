@@ -158,3 +158,9 @@ def test_geometric_widening_needs_a_positive_radius():
     policy, _ = _policy(radius=0.0, schedule="geometric")
     with pytest.raises(InvalidArgumentValueError, match="positive radius"):
         policy.prepare_next()
+
+
+def test_a_model_supplies_its_own_policy():
+    policy = phases.SinglePhase()
+    target = SimpleNamespace(make_phase_policy=lambda: policy)
+    assert phases.from_config(SimpleNamespace(), target) is policy
