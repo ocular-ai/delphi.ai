@@ -17,8 +17,8 @@ import warnings
 import torch as ch
 import torch.distributions
 
+from delphi.algorithms import l1_regression
 from delphi.configs import base
-from delphi.learning import l1_regression
 from delphi.torchnomials import hermite
 import delphi.torchnomials.polynomial
 import delphi.transformations.transformation

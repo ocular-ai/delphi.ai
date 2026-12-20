@@ -8,9 +8,13 @@ import pytest
 import torch as ch
 import torch.distributions
 
-from delphi.algorithms import convergence, multiplier_search
-from delphi.configs.learning import constrained_regression as constrained_configs
-from delphi.learning import constrained_regression, l1_regression
+from delphi.algorithms import (
+    constrained_regression,
+    convergence,
+    l1_regression,
+    multiplier_search,
+)
+from delphi.configs.algorithms import constrained_regression as constrained_configs
 from delphi.torchnomials import hermite
 
 

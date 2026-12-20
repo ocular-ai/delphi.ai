@@ -5,7 +5,7 @@ from typing import Optional
 
 import pydantic
 
-from delphi.configs.learning import constrained_regression
+from delphi.configs.algorithms import constrained_regression
 
 
 class ConstrainedRegressionSetConfig(

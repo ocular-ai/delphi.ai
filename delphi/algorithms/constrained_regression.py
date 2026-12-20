@@ -37,15 +37,14 @@ from typing import ClassVar, Optional, cast
 import torch as ch
 
 from delphi import callbacks as callbacks_module
-from delphi.algorithms import multiplier_search
+from delphi.algorithms import l1_regression, multiplier_search
 from delphi.base import papers
 from delphi.configs import base
-from delphi.configs.learning import (
+from delphi.configs.algorithms import (
     constrained_regression as constrained_regression_configs,
 )
 import delphi.delphi
 from delphi.delphi import DelphiModel
-from delphi.learning import l1_regression
 import delphi.trainer
 import delphi.training
 

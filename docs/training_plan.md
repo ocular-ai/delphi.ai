@@ -521,4 +521,4 @@ issues that block the first change from later extensions.
 [fitend]: https://github.com/ocular-ai/delphi.ai/blob/d58b2d1/delphi/trainer.py#L190
 [projection]: https://github.com/ocular-ai/delphi.ai/blob/d58b2d1/delphi/algorithms/psgd.py#L139
 [newton]: https://github.com/ocular-ai/delphi.ai/blob/d58b2d1/delphi/algorithms/gradient_descent.py#L84
-[outer]: https://github.com/ocular-ai/delphi.ai/blob/d58b2d1/delphi/learning/constrained_regression.py#L150
+[outer]: https://github.com/ocular-ai/delphi.ai/blob/d58b2d1/delphi/algorithms/constrained_regression.py#L150

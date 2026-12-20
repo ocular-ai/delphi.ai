@@ -4,8 +4,8 @@
 import pytest
 import torch as ch
 
+from delphi.algorithms import l1_regression
 from delphi.algorithms.convergence import StopCriterion
-from delphi.learning import l1_regression
 
 
 def _fit(X, y, weights=None) -> l1_regression.L1Regression:

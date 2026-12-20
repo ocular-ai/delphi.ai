@@ -10,10 +10,14 @@ import torch as ch
 import torch.utils.data
 
 from delphi import callbacks
-from delphi.algorithms import gradient_descent, plan
+from delphi.algorithms import (
+    constrained_regression,
+    gradient_descent,
+    l1_regression,
+    plan,
+)
 from delphi.configs import base
 import delphi.delphi
-from delphi.learning import constrained_regression, l1_regression
 from delphi.stats.linear import lasso
 import delphi.trainer
 import delphi.training

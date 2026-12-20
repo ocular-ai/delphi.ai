@@ -5,10 +5,10 @@ import pytest
 import torch as ch
 import torch.distributions
 
+from delphi.algorithms import l1_regression
 from delphi.base import errors
-from delphi.configs.learning import l1_regression as l1_regression_configs
+from delphi.configs.algorithms import l1_regression as l1_regression_configs
 from delphi.configs.stats import linear
-from delphi.learning import l1_regression
 import delphi.oracle
 from delphi.torchnomials import hermite
 from delphi.transformations import standardization

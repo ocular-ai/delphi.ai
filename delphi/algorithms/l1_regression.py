@@ -21,7 +21,7 @@ import torch as ch
 from delphi import callbacks as callbacks_module
 from delphi.algorithms import interior_point
 from delphi.configs import base
-from delphi.configs.learning import l1_regression as l1_regression_configs
+from delphi.configs.algorithms import l1_regression as l1_regression_configs
 import delphi.delphi
 from delphi.delphi import DelphiModel
 import delphi.trainer

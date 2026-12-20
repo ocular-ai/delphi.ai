@@ -14,7 +14,7 @@ orthogonal polynomials and fitted coordinate changes, each usable on its own.
 | `delphi.probability` | Distributions to sample from: exponential families, and truncated normal and Gumbel |
 | `delphi.pu_learning` | Learning a set from positive samples and reference distributions |
 | `delphi.detection` | Testing whether a sample was truncated |
-| `delphi.learning` | L1 (quantile) regression and constrained regression |
+| `delphi.algorithms` | L1 (quantile) regression and constrained regression |
 | `delphi.torchnomials` | Orthogonal polynomial bases: Hermite, Laguerre, orthonormal under any distribution |
 | `delphi.transformations` | Coordinate changes fit to data, such as standardization |
 | `delphi.sampling` | Rejection and inverse-transform sampling |
@@ -404,7 +404,7 @@ holds at least `1 - sqrt(rho)` of the positives. The program's Lagrangian is a
 weighted quantile regression, at level 1/2 on U and 1 on P, which the same
 interior point solver as the L1 regression solves; a search on the multiplier
 meets the constraint. That program is
-`delphi.learning.constrained_regression.ConstrainedRegression`. The learner runs
+`delphi.algorithms.constrained_regression.ConstrainedRegression`. The learner runs
 this in rounds, each restricting the positives and the reference to the
 intersection of the sets so far, and returns the intersection. Given several
 references, at least one of them close to the positives' distribution, it learns

@@ -7,7 +7,7 @@ import warnings
 import pydantic
 
 from delphi.configs import base
-from delphi.configs.learning import l1_regression
+from delphi.configs.algorithms import l1_regression
 
 # Fields the config took from ``L1RegressionConfig`` before composing it.
 _LEGACY_L1_FIELDS = ("iterations", "tolerance")

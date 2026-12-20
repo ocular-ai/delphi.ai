@@ -6,7 +6,7 @@ Positive Samples", https://arxiv.org/abs/2504.10428. The positives P are
 drawn from ``D*`` restricted to the set; a reference D, which can only be
 sampled, need only be smooth with respect to ``D*``, and its support may be
 larger. Each fit solves their Constrained Regression
-(``delphi.learning.constrained_regression``) over polynomials of degree at
+(``delphi.algorithms.constrained_regression``) over polynomials of degree at
 most k, against draws U from the reference, and returns
 ``H = {p >= 1 - sqrt(rho)}``, which holds at least ``1 - sqrt(rho)`` of P.
 
@@ -37,10 +37,10 @@ import warnings
 import torch as ch
 import torch.distributions
 
+from delphi.algorithms import constrained_regression
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.pu_learning import constrained_regression_set
-from delphi.learning import constrained_regression
 import delphi.oracle
 from delphi.sampling import rejection, rng
 import delphi.torchnomials.polynomial
