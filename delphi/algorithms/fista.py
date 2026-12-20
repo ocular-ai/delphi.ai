@@ -109,9 +109,7 @@ class Fista:
             coef: The first iterate, shaped (p,); zeros if None.
         """
         p = self._X.size(1)
-        self.coef = (
-            ch.zeros(p, dtype=self._X.dtype) if coef is None else coef.clone()
-        )
+        self.coef = ch.zeros(p, dtype=self._X.dtype) if coef is None else coef.clone()
         self._z = self.coef.clone()
         self._t = 1.0
         self._measure()

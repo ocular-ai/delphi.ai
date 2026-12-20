@@ -27,6 +27,7 @@ from delphi.delphi import DelphiModel
 import delphi.trainer
 import delphi.training
 
+
 class L1Regression(  # pylint: disable=too-many-instance-attributes
     DelphiModel[l1_regression_configs.L1RegressionConfig]
 ):
@@ -130,9 +131,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
 
     def pre_phase_hook(self) -> None:
         """Start the interior point solver on the weighted rows."""
-        self._solver = interior_point.QuantileInteriorPoint(
-            self._X, self._y, self._tau
-        )
+        self._solver = interior_point.QuantileInteriorPoint(self._X, self._y, self._tau)
         self._solver.start()
         self._sync()
 

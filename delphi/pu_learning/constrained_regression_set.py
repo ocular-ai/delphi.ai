@@ -228,7 +228,9 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
                 hyperparameters=self.hyperparameters.model_dump(
                     include=set(
                         constrained_regression.ConstrainedRegression.defaults.model_fields
-                    )
+                    ),
+                    # The unset iterations is the outer run's own budget.
+                    exclude_unset=True,
                 )
             )
             .fit(basis.basis(positive), basis.basis(reference))

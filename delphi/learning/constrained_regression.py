@@ -17,12 +17,13 @@ lambda = 0 gives c = 0, and lambda = 1/rho already meets the constraint, as
 the constant 1 does with Lagrangian value 1. The dual function is concave
 and piecewise linear in lambda, and each solve gives a line touching it, so
 a cutting-plane search on the bracket reaches the optimal multiplier in a
-few solves. The trainer runs the search: each step solves at the point
-where the bracket's two lines meet. Once a solve touches that point, the
-infeasible and feasible fits both minimize the same Lagrangian, on whose
-minimizers the objective and shortfall are affine, so the convex
-combination of the two meeting the constraint is optimal. The shortfall's
-convexity keeps that combination feasible regardless.
+few solves (``delphi.algorithms.multiplier_search``). The search is the
+model's phase policy: the trainer runs one Lagrangian solve per phase, at
+the point where the bracket's two lines meet, and ``max_solves`` caps the
+phases, counting the first solve at ``1 / rho``. A solve whose inner
+L1 regression did not converge ends the search unconverged, with the
+inner diagnostics in the phase's metrics and in the procedure's
+convergence message.
 
 Usage::
 
@@ -32,11 +33,12 @@ Usage::
 
 import logging
 import math
-from typing import ClassVar, NamedTuple, Optional, cast
+from typing import ClassVar, Optional, cast
 
 import torch as ch
 
 from delphi import callbacks as callbacks_module
+from delphi.algorithms import multiplier_search
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.learning import (
@@ -51,14 +53,6 @@ import delphi.training
 logger = logging.getLogger(__name__)
 
 
-class _Fit(NamedTuple):
-    """A Lagrangian minimizer, its L1 mass on U, and its shortfall on P."""
-
-    coefficients: ch.Tensor
-    mass: float
-    shortfall: float
-
-
 class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
     DelphiModel[constrained_regression_configs.ConstrainedRegressionConfig]
 ):
@@ -68,7 +62,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         coef_: The minimizer c, shaped (k,), set by fit.
         objective_: ``mean_U |u^T c|`` at ``coef_``.
         shortfall_: ``mean_P max(1 - x^T c, 0)`` at ``coef_``.
-        procedure: The trainer's record of the search.
+        procedure: The trainer's record of the search, one phase per solve.
     """
 
     references: ClassVar[tuple[papers.Paper, ...]] = (papers.LMZ26,)
@@ -87,13 +81,12 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         self.objective_ = float("inf")
         self.shortfall_ = float("inf")
         # The design in an orthonormal basis, the map back, and the rows'
-        # targets and levels: set by fit. The bracket: set by pre_phase_hook.
+        # targets and levels: set by fit. The search: set by make_phase_policy.
         self._features = self._to_orthonormal = ch.zeros(0)
         self._targets = self._quantiles = ch.zeros(0)
         self._num_reference = 0
         self._dtype = ch.float32
-        self._low = self._high = _Fit(ch.zeros(0), 0.0, 1.0)
-        self._met = False
+        self._search: Optional[multiplier_search.MultiplierSearch] = None
 
     def fit(
         self,
@@ -154,13 +147,16 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             [self._features.new_full((m,), 0.5), self._features.new_ones(n)]
         )
         self._num_reference = m
-        # The config's iterations cap each L1 solve's Newton steps.
+        # One solve per phase; the L1 section caps each solve's Newton steps.
         self._run_trainer(
             None,
             None,
             callbacks=callbacks,
             config=self.hyperparameters.model_copy(
-                update={"iterations": self.hyperparameters.max_solves}
+                update={
+                    "iterations": 1,
+                    "max_phases": self.hyperparameters.max_solves,
+                }
             ),
         )
         return self
@@ -171,59 +167,59 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         self._finish()
         self.coef_ = cast(ch.Tensor, self.coef_).to(self._dtype)
 
-    def pre_phase_hook(self) -> None:
-        """Bracket the multiplier: c = 0 at 0, and a feasible fit at 1/rho."""
-        self._low = _Fit(self._features.new_zeros(self._features.size(1)), 0.0, 1.0)
-        self._high = self._solve(1.0 / self.hyperparameters.rho)
-        self._met = False
+    def make_phase_policy(self) -> multiplier_search.MultiplierSearch:
+        """Return the multiplier search the trainer runs, one solve a phase."""
+        self._search = multiplier_search.MultiplierSearch(
+            self._solve,
+            rho=self.hyperparameters.rho,
+            dimension=self._features.size(1),
+            tolerance=self.hyperparameters.multiplier_tolerance,
+        )
+        return self._search
 
     def train_batch(self, batch: object) -> delphi.training.StepResult:
-        """Solve at the meeting point of the bracket's lines, and narrow it.
+        """Solve the Lagrangian at the search's multiplier.
 
         Args:
             batch: Unused; the regression holds its own data.
 
         Returns:
-            The feasible fit's objective, in the step result.
+            The solve's objective, in the step result.
         """
-        low, high = self._low, self._high
-        if high.shortfall >= low.shortfall:
-            self._met = True
-            return delphi.training.StepResult(
-                loss=ch.tensor(self._high.mass), updates={"solver": 1}
-            )
-        multiplier = (high.mass - low.mass) / (low.shortfall - high.shortfall)
-        meeting = low.mass + multiplier * low.shortfall
-        fit = self._solve(multiplier)
-        slack = self.hyperparameters.multiplier_tolerance * (1.0 + abs(meeting))
-        if fit.mass + multiplier * fit.shortfall >= meeting - slack:
-            self._met = True
-        elif fit.shortfall > self.hyperparameters.rho:
-            self._low = fit
-        else:
-            self._high = fit
+        fit = self._current_search().solve()
         return delphi.training.StepResult(
-            loss=ch.tensor(self._high.mass), updates={"solver": 1}
+            loss=ch.tensor(fit.mass), updates={"solver": 1}
         )
-
-    def should_stop(
-        self,
-    ) -> tuple[bool, Optional[delphi.delphi.ModelStopReason]]:
-        """Stop once a solve touches the meeting point of the lines."""
-        stop, reason = super().should_stop()
-        if stop:
-            return stop, reason
-        return self._met, "multiplier" if self._met else None
 
     def evaluate(self) -> dict:
         """Return the feasible end of the bracket's objective."""
-        return {"loss": ch.tensor(self._high.mass)}
+        high = self._current_search().high
+        return {"loss": ch.tensor(float("inf") if high is None else high.mass)}
 
     def run_metrics(self) -> dict:
-        """Return the objective and shortfall the search ended at."""
-        return {"objective": self._high.mass, "shortfall": self._high.shortfall}
+        """Return the latest solve's objective, shortfall and inner diagnostics."""
+        search = self._current_search()
+        fit = search.last
+        if fit is None:
+            return {}
+        return {
+            "multiplier": search.multiplier,
+            "objective": fit.mass,
+            "shortfall": fit.shortfall,
+            "inner_converged": fit.converged,
+            "inner_iterations": fit.iterations,
+            "inner_gap": fit.gap,
+            "inner_primal_residual": fit.primal_residual,
+            "inner_dual_residual": fit.dual_residual,
+        }
 
-    def _solve(self, multiplier: float) -> _Fit:
+    def _current_search(self) -> multiplier_search.MultiplierSearch:
+        """Return the search of the fit in progress."""
+        if self._search is None:
+            raise ValueError("the search exists only while fit runs.")
+        return self._search
+
+    def _solve(self, multiplier: float) -> multiplier_search.Fit:
         """Return the Lagrangian's minimizer at multiplier."""
         m = self._num_reference
         n = self._features.size(0) - m
@@ -236,37 +232,29 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
             ]
         )
         regression = l1_regression.L1Regression(
-            hyperparameters={
-                **self.hyperparameters.model_dump(
-                    include=set(l1_regression.L1Regression.defaults.model_fields)
-                ),
+            hyperparameters=self.hyperparameters.l1.model_copy(
                 # The outer fit's observers do not watch the inner solves.
-                "callbacks": [],
-                "tqdm": False,
-            }
+                update={"callbacks": [], "tqdm": False}
+            )
         ).fit(self._features, self._targets, weights, self._quantiles)
         coefficients = cast(ch.Tensor, regression.coef_)
         values = self._features @ coefficients
-        return _Fit(
+        return multiplier_search.Fit(
             coefficients,
             float(values[:m].abs().mean()),
             float((1.0 - values[m:]).clamp_min(0.0).mean()),
+            converged=regression.converged_,
+            gap=regression.gap_,
+            iterations=cast(
+                delphi.training.ProcedureResult, regression.procedure
+            ).iterations,
+            primal_residual=regression.primal_residual_,
+            dual_residual=regression.dual_residual_,
         )
 
     def _finish(self) -> None:
         """Set coef_ to the bracket's combination meeting the constraint."""
-        low, high = self._low, self._high
-        weight = 0.0
-        if low.shortfall > high.shortfall:
-            weight = min(
-                max(
-                    (self.hyperparameters.rho - high.shortfall)
-                    / (low.shortfall - high.shortfall),
-                    0.0,
-                ),
-                1.0,
-            )
-        combined = weight * low.coefficients + (1.0 - weight) * high.coefficients
+        combined = self._current_search().combination()
         self.coef_ = self._to_orthonormal @ combined
         values = self._features @ combined
         m = self._num_reference

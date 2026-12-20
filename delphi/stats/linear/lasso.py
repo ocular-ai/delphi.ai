@@ -220,9 +220,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
 
     def pre_phase_hook(self) -> None:
         """Start the solver at the given start, or at zero."""
-        self._solver = fista.Fista(
-            self._X, self._y, self.l1, lipschitz=self._lipschitz
-        )
+        self._solver = fista.Fista(self._X, self._y, self.l1, lipschitz=self._lipschitz)
         self._solver.start(self._start)
         self._sync()
 
