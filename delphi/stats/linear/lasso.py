@@ -1,13 +1,10 @@
 # Author: pstefanou12@
 """The lasso, ``min_c ||y - X c - b||^2 / (2n) + l1 ||c||_1``.
 
-Solved by FISTA (Beck and Teboulle, 2009), accelerated proximal gradient
-steps of size ``1 / L`` for L the largest eigenvalue of ``X^T X / n``, with
-the gradient restart of O'Donoghue and Candes (2015). An unpenalized
-intercept b is fit by centering X and y. The duality gap at the dual point
-``s r``, for r the residual scaled by s into the dual's feasible set
-``||X^T u||_inf <= n l1``, certifies the solution. The trainer runs the
-steps: each is one of ``Lasso``'s own updates, with no optimizer.
+Solved by FISTA (``delphi.algorithms.fista``) on the centered data, which
+fits an unpenalized intercept b. The trainer runs the steps: each is one of
+``Lasso``'s own updates, with no optimizer. ``Lasso`` is the problem
+definition: it centers the data, sets the penalty and reports the result.
 
 ``fit_constrained`` solves the constrained form,
 ``min ||c||_1 s.t. ||y - X c - b||_2 <= bound``, as the lasso at the
@@ -21,6 +18,7 @@ from typing import Optional
 import torch as ch
 
 from delphi import callbacks as callbacks_module
+from delphi.algorithms import fista
 from delphi.configs import base
 from delphi.configs.stats import linear
 import delphi.delphi
@@ -83,14 +81,12 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         self.objective_ = float("inf")
         self.gap_ = float("inf")
         # The centered data and the means it was centered by, set by fit;
-        # the step size 1 / L; the iterate c, the extrapolated point and
-        # FISTA's t_k, set by pre_phase_hook.
+        # the solver, set by pre_phase_hook.
         self._X = self._y = self._x_mean = ch.zeros(0)  # pylint: disable=invalid-name
         self._y_mean = 0.0
         self._lipschitz = 1.0
         self._start: Optional[ch.Tensor] = None
-        self._c = self._z = ch.zeros(0)
-        self._fista_t = 1.0
+        self._solver: Optional[fista.Fista] = None
         self._dtype = ch.float32
 
     def fit(
@@ -134,10 +130,11 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         """Report the iterate and intercept in the dtype of the features."""
         super().adopt(procedure)
         dtype = self._dtype
-        self.coef_ = self._c.to(dtype)
+        coef = self._fista.coef
+        self.coef_ = coef.to(dtype)
         self.intercept_ = None
         if self.fit_intercept:
-            intercept = self._y_mean - self._x_mean @ self._c
+            intercept = self._y_mean - self._x_mean @ coef
             self.intercept_ = intercept.to(dtype)
 
     def fit_constrained(
@@ -176,7 +173,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             self.l1 = math.exp((low + high) / 2.0)
             start = self._optimize(start, X.dtype).coef_
             if self._residual_norm() <= bound:
-                low, feasible = (low + high) / 2.0, (self.l1, self._c.clone())
+                low, feasible = (low + high) / 2.0, (self.l1, self._fista.coef.clone())
             else:
                 high = (low + high) / 2.0
         if feasible is None:
@@ -208,45 +205,34 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             self._y_mean = float(targets.mean())
         self._X = features - self._x_mean  # pylint: disable=invalid-name
         self._y = targets - self._y_mean
-        spectral = float(ch.linalg.matrix_norm(self._X, ord=2))  # pylint: disable=not-callable
-        self._lipschitz = max(spectral**2 / n, 1e-12)
+        self._lipschitz = fista.lipschitz_constant(self._X)
+
+    @property
+    def _fista(self) -> fista.Fista:
+        """Return the solver, which pre_phase_hook creates."""
+        if self._solver is None:
+            raise ValueError("fit the lasso before reading its solver.")
+        return self._solver
 
     def _residual_norm(self) -> float:
         """Return ``||y - X c - b||_2`` at the iterate."""
-        return float((self._y - self._X @ self._c).norm())
+        return self._fista.residual_norm()
 
     def pre_phase_hook(self) -> None:
-        """Start the iterate at the given start, or at zero."""
-        p = self._X.size(1)
-        start = self._start
-        self._c = ch.zeros(p, dtype=self.dtype) if start is None else start.clone()
-        self._z = self._c.clone()
-        self._fista_t = 1.0
-        self._measure()
-
-    def _shrink(self, point: ch.Tensor) -> ch.Tensor:
-        """Return the proximal gradient step from point."""
-        n = self._X.size(0)
-        gradient = self._X.T @ (self._X @ point - self._y) / n
-        moved = point - gradient / self._lipschitz
-        threshold = self.l1 / self._lipschitz
-        return moved.sign() * (moved.abs() - threshold).clamp_min(0.0)
-
-    def _measure(self) -> None:
-        """Set the objective and the duality gap at the iterate."""
-        n = self._X.size(0)
-        residual = self._y - self._X @ self._c
-        self.objective_ = float(
-            residual.pow(2).sum() / (2 * n) + self.l1 * self._c.abs().sum()
+        """Start the solver at the given start, or at zero."""
+        self._solver = fista.Fista(
+            self._X, self._y, self.l1, lipschitz=self._lipschitz
         )
-        correlation = float((self._X.T @ residual).abs().max()) / n
-        scale = 1.0 if correlation == 0.0 else min(1.0, self.l1 / correlation)
-        dual_point = scale * residual
-        dual = float(self._y @ dual_point - dual_point.pow(2).sum() / 2) / n
-        self.gap_ = max(self.objective_ - dual, 0.0)
+        self._solver.start(self._start)
+        self._sync()
+
+    def _sync(self) -> None:
+        """Copy the solver's objective and gap."""
+        self.objective_ = self._fista.objective
+        self.gap_ = self._fista.gap
 
     def train_batch(self, batch: object) -> delphi.training.StepResult:
-        """Take one FISTA step, restarting its extrapolation when it goes uphill.
+        """Take one FISTA step.
 
         Args:
             batch: Unused; the solver holds its own data.
@@ -254,17 +240,8 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         Returns:
             The objective after the step, in the step result.
         """
-        previous = self._c
-        self._c = self._shrink(self._z)
-        if float((self._z - self._c) @ (self._c - previous)) > 0.0:
-            self._fista_t = 1.0
-            self._z = self._c
-        else:
-            t_next = (1.0 + math.sqrt(1.0 + 4.0 * self._fista_t**2)) / 2.0
-            push = (self._fista_t - 1.0) / t_next
-            self._z = self._c + push * (self._c - previous)
-            self._fista_t = t_next
-        self._measure()
+        self._fista.step()
+        self._sync()
         return delphi.training.StepResult(
             loss=ch.tensor(self.objective_), updates={"solver": 1}
         )
@@ -276,8 +253,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         stop, reason = super().should_stop()
         if stop:
             return stop, reason
-        scale = float(self._y.pow(2).sum()) / (2 * self._X.size(0))
-        done = self.gap_ <= self.hyperparameters.tolerance * max(scale, 1e-12)
+        done = self._fista.converged(self.hyperparameters.tolerance)
         return done, "duality_gap" if done else None
 
     def evaluate(self) -> dict:
