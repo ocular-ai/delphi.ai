@@ -869,9 +869,7 @@ delphi.trainer.Trainer.fit(
 
 Resume works within the first phase, as one run continues, and not across a
 warm start. It restores the CPU random state and the model's
-generator, not CUDA's. The scheduler of the default Fisher schedule cannot
-be pickled yet; set `"scheduler": None` or another scheduler to save
-periodic checkpoints.
+generator, not CUDA's.
 
 ### Custom models
 
