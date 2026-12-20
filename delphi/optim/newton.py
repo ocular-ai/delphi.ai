@@ -84,7 +84,10 @@ class Newton(torch.optim.Optimizer):
 
     Attributes:
         hessian: Maps the current point to its square Hessian.
+        metric_names: The measurements ``step_metrics`` exports.
     """
+
+    metric_names = ("squared_decrement", "repaired")
 
     def __init__(
         self,
@@ -217,6 +220,16 @@ class Newton(torch.optim.Optimizer):
         if decrement > group["damping_threshold"]:
             direction.div_(1.0 + decrement)
         return direction, squared, repaired
+
+    def step_metrics(self) -> dict[str, float]:
+        """Return the last update's ``metric_names``, empty before the first."""
+        status = self.diagnostics
+        if status is None:
+            return {}
+        return {
+            "squared_decrement": status.squared_decrement,
+            "repaired": float(status.repaired),
+        }
 
     @property
     def diagnostics(self) -> Optional[NewtonDiagnostics]:

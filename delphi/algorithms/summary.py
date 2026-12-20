@@ -69,7 +69,7 @@ def scalar(value: Optional[Union[ch.Tensor, float]]) -> str:
 
 
 def _stop_reason(run: delphi.training.RunResult) -> str:
-    """Return why run stopped: the model's own reason, when it gave one."""
-    if run.model_stop_reason is not None:
-        return str(run.model_stop_reason)
-    return str(run.stop_reason)
+    """Return what ended run: the criterion met, else the budget reached."""
+    if run.convergence is not None:
+        return str(run.convergence)
+    return f"{run.limit} limit" if run.limit is not None else "n/a"

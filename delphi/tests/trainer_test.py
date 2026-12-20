@@ -8,6 +8,7 @@ import torch as ch
 import torch.utils.data
 
 from delphi.algorithms import base as algorithms
+from delphi.algorithms import convergence as criteria
 from delphi.algorithms import gradient_descent
 from delphi.algorithms.plan import TrainingPlan
 from delphi.configs import base
@@ -127,7 +128,10 @@ def test_the_warm_start_stops_on_its_own_criteria():
     model.warm_start_criterion = _squared_error
     result = _fit(model)
     assert result.warm_start is not None
-    assert result.warm_start.stop_reason == constants.StopReason.GRAD_TOL
+    assert (
+        result.warm_start.convergence.criterion == criteria.StopCriterion.GRADIENT_NORM
+    )
+    assert result.warm_start.limit is None
     assert result.warm_start.iterations < 10_000
     assert result.warm_start.config.early_stopping
     # The phases keep their own budget rather than the stage's criteria.
@@ -238,7 +242,8 @@ def test_a_model_owning_its_updates_trains_without_an_optimizer():
     model = NewtonSquareRoot({"iterations": 50})
     procedure = delphi.trainer.Trainer.fit(model, None, None)
     assert model.optimizer is None and model.schedule is None
-    assert procedure.final.stop_reason == constants.StopReason.MODEL_STOP
+    assert procedure.final.convergence.criterion == criteria.StopCriterion.MODEL
+    assert procedure.final.convergence.message == "converged"
     assert procedure.iterations < 10
     assert abs(procedure.series("root")[-1] - 2.0**0.5) < 1e-12
 
@@ -307,7 +312,7 @@ def test_custom_algorithm_controls_a_loader_free_step_without_an_optimizer():
     assert result.iterations == 1
     assert result.final.algorithm == "Alternating"
     assert result.final.updates == {"first": 1, "second": 3}
-    assert result.final.model_stop_reason == "done"
+    assert result.final.convergence.message == "done"
     assert not result.final.train_losses.numel()
 
 
@@ -330,7 +335,8 @@ def test_validation_records_the_pass_average_even_when_training_stops_early():
     run = delphi.trainer.Trainer.fit(model, loader, loader).final
     assert run.val_losses.tolist() == [12.5]
     assert run.best_loss.item() == 12.5
-    assert run.stop_reason == constants.StopReason.MAX_ITERATIONS
+    assert run.limit == delphi.training.Limit.ITERATIONS
+    assert run.convergence is None
 
 
 def test_loss_free_updates_cannot_trigger_loss_convergence():
@@ -341,7 +347,7 @@ def test_loss_free_updates_cannot_trigger_loss_convergence():
     model = Mean({"iterations": 3, "early_stopping": True, "loss_tol": 1})
     trainer = delphi.trainer.Trainer(TrainingPlan(model, algorithm=Counter))
     run = trainer.run(None, None).final
-    assert run.stop_reason == constants.StopReason.MAX_ITERATIONS
+    assert run.limit == delphi.training.Limit.ITERATIONS
     assert trainer.epoch_train_losses == []
     assert run.train_losses.numel() == 0
 
@@ -352,3 +358,68 @@ def test_empty_batch_sampler_cannot_spin_forever():
     )
     with pytest.raises(ValueError, match="no batches"):
         delphi.trainer.Trainer.fit(_phased(), loader, None)
+
+
+def test_a_limit_and_a_criterion_met_on_the_same_step_are_both_recorded():
+    stop = [{"name": "gradient_norm", "tol": 1e9, "window": 1}]
+    model = Mean(_SETTINGS | {"iterations": 1, "stop": stop})
+    run = _fit(model).final
+    assert run.limit == delphi.training.Limit.ITERATIONS
+    assert run.convergence.criterion == criteria.StopCriterion.GRADIENT_NORM
+    assert run.iterations == 1
+
+
+def test_a_budget_alone_leaves_the_convergence_unset():
+    run = _fit(_phased(iterations=3)).final
+    assert run.limit == delphi.training.Limit.ITERATIONS
+    assert run.convergence is None
+
+
+def test_the_epoch_budget_is_recorded_as_a_limit():
+    run = _fit(_phased(iterations=None, epochs=2)).final
+    assert (run.limit, run.convergence, run.epochs) == (
+        delphi.training.Limit.EPOCHS,
+        None,
+        2,
+    )
+
+
+@pytest.mark.parametrize(
+    "settings, reason, detail",
+    [
+        ({"iterations": 3}, constants.StopReason.MAX_ITERATIONS, None),
+        (
+            {"iterations": None, "epochs": 1},
+            constants.StopReason.MAX_EPOCHS,
+            None,
+        ),
+        (
+            {"early_stopping": True, "grad_tol": 1e9, "grad_tol_window": 1},
+            constants.StopReason.GRAD_TOL,
+            None,
+        ),
+    ],
+)
+def test_the_deprecated_stop_reasons_derive_from_the_new_fields(
+    settings, reason, detail
+):
+    run = _fit(_phased(**settings)).final
+    with pytest.warns(DeprecationWarning, match="stop_reason"):
+        assert run.stop_reason == reason
+    with pytest.warns(DeprecationWarning, match="model_stop_reason"):
+        assert run.model_stop_reason == detail
+
+
+def test_the_deprecated_model_stop_reason_is_the_models_message():
+    run = delphi.trainer.Trainer.fit(NewtonSquareRoot({"iterations": 50}), None, None)
+    with pytest.warns(DeprecationWarning):
+        assert run.final.model_stop_reason == "converged"
+        assert run.final.stop_reason == constants.StopReason.MODEL_STOP
+
+
+def test_early_stopping_gates_the_default_gradient_test_in_a_fit():
+    settings = {"grad_tol": 1e9, "grad_tol_window": 1}
+    assert _fit(_phased(**settings)).final.convergence is None
+    run = _fit(_phased(early_stopping=True, **settings)).final
+    assert run.iterations == 1
+    assert run.convergence.converged
