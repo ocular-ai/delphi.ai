@@ -110,7 +110,7 @@ def test_the_warm_start_trains_its_own_criterion_and_hands_over_its_record():
     result = _fit(model)
     (warm,) = model.warm_start_results
     assert warm is result.warm_start
-    assert warm.stage == "warm start"
+    assert warm.stage is constants.StageKind.WARM_START and warm.phase is None
     assert warm.iterations == 100
     assert _estimate(warm.final_params) == pytest.approx(_TARGET + 7.0, abs=0.05)
     # The phases went back to the model's own criterion and settings.

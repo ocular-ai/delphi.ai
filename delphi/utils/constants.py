@@ -53,6 +53,28 @@ class AlgorithmType(StrEnum):
     SUBLEVEL = "progressive_sublevel"
 
 
+class StageKind(StrEnum):
+    """The two kinds of run a procedure makes: one warm start, then phases."""
+
+    WARM_START = "warm start"
+    PHASE = "phase"
+
+
+class PhasePolicyType(StrEnum):
+    """Phase policies a ``phases`` config section selects by ``name``."""
+
+    SINGLE = "single"
+    WIDENING_SUBLEVEL = "widening_sublevel"
+
+
+class WideningSchedule(StrEnum):
+    """How ``widening_sublevel`` grows the projection radius between phases."""
+
+    AUTO = "auto"
+    ADDITIVE = "additive"
+    GEOMETRIC = "geometric"
+
+
 class Estimator(StrEnum):
     """The iterates a fit reports estimates at, as ``{estimator}_coef_``.
 

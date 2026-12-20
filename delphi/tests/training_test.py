@@ -32,3 +32,12 @@ def test_loss_must_be_a_detached_scalar(loss):
 def test_completed_update_counts_are_nonnegative_integers(count):
     with pytest.raises(InvalidArgumentValueError, match="counts"):
         delphi.training.StepResult(updates={"optimizer": count})
+
+
+def test_losses_by_role_sum_to_the_step_loss_unless_it_is_given():
+    losses = {"generator": ch.tensor(1.5), "discriminator": ch.tensor(0.5)}
+    assert delphi.training.StepResult(losses=losses).loss.item() == 2.0
+    given = delphi.training.StepResult(loss=ch.tensor(9.0), losses=losses)
+    assert given.loss.item() == 9.0
+    with pytest.raises(InvalidArgumentValueError, match="detached scalar"):
+        delphi.training.StepResult(losses={"a": ch.ones(2)})

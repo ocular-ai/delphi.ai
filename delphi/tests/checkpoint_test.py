@@ -68,10 +68,7 @@ class Pair(delphi.delphi.DelphiModel[base.DelphiConfig]):
             optimizer.step()
             updates[role] = 1
         return delphi.training.StepResult(
-            loss=sum(losses.values()).detach(),
-            metrics={
-                f"loss_{role}": float(loss.detach()) for role, loss in losses.items()
-            },
+            losses={role: loss.detach() for role, loss in losses.items()},
             updates=updates,
         )
 

@@ -13,32 +13,28 @@ import delphi.training
 from delphi.utils import constants
 
 
-class Settings(psgd.PSGDModelConfig):
-    """Allow comparisons of all three procedures on identical data."""
+class QuadraticConfig(psgd.PSGDModelConfig):
+    """Accept every legacy algorithm name; projection is off by default."""
 
     supported_algorithms: ClassVar = tuple(constants.AlgorithmType)
     project: bool = False
 
 
-class Quadratic(delphi.delphi.DelphiModel[Settings]):
+class Quadratic(delphi.delphi.DelphiModel[QuadraticConfig]):
     """Minimize half the squared distance from the observation."""
 
-    defaults = Settings
+    defaults = QuadraticConfig
     project_initial = False
     fixed_radius = False
 
-    def __init__(self, **settings: Any) -> None:
-        super().__init__(
-            hyperparameters={"iterations": 5, "scheduler": None, **settings}
-        )
+    def __init__(self, **config: Any) -> None:
+        super().__init__(hyperparameters={"iterations": 5, "scheduler": None, **config})
         self.weight = ch.nn.Parameter(ch.tensor([2.0]))
         self.projection_set: Optional[ProjectionSet] = None
         self.radius: Optional[float] = None
 
     def stage(self, **options: Any) -> delphi.training.Stage:
-        return delphi.training.Stage(
-            name="test", config=self.hyperparameters, **options
-        )
+        return delphi.training.Stage(config=self.hyperparameters, **options)
 
     def forward(self, x: ch.Tensor) -> ch.Tensor:
         return self.weight.expand(x.size(0), 1)

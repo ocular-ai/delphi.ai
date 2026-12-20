@@ -186,7 +186,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 a mapping, nor a config ``base.resolve`` accepts.
         """
         super().__init__()
-        self.hyperparameters = base.resolve(
+        self.hyperparameters: base.ConfigT = base.resolve(
             self.defaults, hyperparameters
         ).training_config()
         if (
@@ -200,13 +200,13 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 stacklevel=2,
             )
 
-        self.generator = generator
+        self.generator: Optional[ch.Generator] = generator
         self.optimizer: Optional[torch.optim.Optimizer] = None
         self.schedule: Optional[torch.optim.lr_scheduler.LRScheduler] = None
         self.schedules: dict[str, Optional[torch.optim.lr_scheduler.LRScheduler]] = {}
         # Set while make_optimizer_and_schedule builds a stage.
         self._stage: Optional[base.DelphiConfig] = None
-        self._warm_start = False
+        self._warm_start: bool = False
         self._roles_read: set[str] = set()
 
         self.criterion: Optional[Callable] = None
@@ -563,23 +563,6 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         if self.criterion is None:
             raise RuntimeError("criterion has not been set on this model.")
         return self.criterion
-
-    @property
-    def required_optimizer(self) -> torch.optim.Optimizer:
-        """Return the optimizer, which must already have been created.
-
-        Returns:
-            The optimizer built by ``make_optimizer_and_schedule``.
-
-        Raises:
-            RuntimeError: If the optimizer has not been created yet.
-        """
-        if self.optimizer is None:
-            raise RuntimeError(
-                "optimizer has not been created; "
-                "make_optimizer_and_schedule must run before training."
-            )
-        return self.optimizer
 
     def _create_scheduler(
         self,

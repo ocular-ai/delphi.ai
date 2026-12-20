@@ -679,8 +679,10 @@ decision, and no other component repeats it.
 
 Only the trainer loops. It calls `algorithm.step(batch)` once per training
 batch, or once per epoch with `None` for a self-contained solver. A
-`StepResult` holds an optional detached scalar loss, scalar metrics and the
-committed updates by name. With `accumulate_grad_batches=2`, four batches
+`StepResult` holds an optional detached scalar loss, losses by optimizer
+role for a model with several objectives (summed into the loss when it is
+omitted, and logged as `loss_<role>`), scalar metrics and the committed
+updates by name. With `accumulate_grad_batches=2`, four batches
 are four iterations and two updates; only a committed update advances a
 schedule, the projection or parameter recording.
 

@@ -18,7 +18,8 @@ def _run(
 ) -> RunResult:
     losses = ch.tensor([] if best is None else [best])
     return RunResult(
-        stage="phase",
+        stage=constants.StageKind.PHASE,
+        phase=1,
         algorithm="test",
         config=SimpleNamespace(),  # type: ignore[arg-type]
         param_history=ch.empty(0),

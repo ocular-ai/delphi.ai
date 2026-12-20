@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from typing import Optional
 
 from delphi.algorithms import convergence, phases
+from delphi.configs import base
 import delphi.delphi
 import delphi.training
 from delphi.utils import constants
@@ -30,9 +31,9 @@ class Algorithm:
             stage: Validated settings and optional warm-start objective.
             model: Model being trained.
         """
-        self.stage = stage
-        self.hp = stage.config
-        self.model = model
+        self.stage: delphi.training.Stage = stage
+        self.hp: base.DelphiConfig = stage.config
+        self.model: delphi.delphi.DelphiModel = model
         if model.owns_updates:
             model.prepare_owned_updates(self.hp, stage.warm_start)
 

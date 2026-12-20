@@ -6,6 +6,7 @@ from typing import Optional, Union
 import torch as ch
 
 import delphi.training
+from delphi.utils import constants
 
 
 def optimization(procedure: delphi.training.ProcedureResult) -> list[tuple[str, str]]:
@@ -44,7 +45,10 @@ def optimization(procedure: delphi.training.ProcedureResult) -> list[tuple[str, 
     if warm is not None:
         rows.insert(
             3,
-            ("warm start", f"{warm.iterations} steps, stopped on {_stop_reason(warm)}"),
+            (
+                str(constants.StageKind.WARM_START),
+                f"{warm.iterations} steps, stopped on {_stop_reason(warm)}",
+            ),
         )
     if len(final.grad_norms):
         rows.append(("final gradient norm", f"{float(final.grad_norms[-1]):.4e}"))

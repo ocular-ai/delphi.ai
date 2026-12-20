@@ -8,13 +8,17 @@ from delphi.algorithms.gradient_descent import GradientDescent
 from delphi.algorithms.plan import TrainingPlan
 from delphi.algorithms.tests.quadratic import Quadratic
 from delphi.configs.distributions.truncated import exponential_family
+from delphi.utils import constants
+
+_ALGORITHM = constants.AlgorithmType
+_POLICY = constants.PhasePolicyType
 
 
 def test_plan_runs_gradient_descent_and_a_policy_per_procedure():
-    model = Quadratic(optimizer="adam")
+    model = Quadratic(optimizer=constants.OptimizerType.ADAM)
     plan = TrainingPlan(model)
     assert plan.algorithm is GradientDescent
-    assert plan.main.optimizer.name == "adam"
+    assert plan.main.optimizer.name == constants.OptimizerType.ADAM
     assert plan.main is not model.hyperparameters
     assert plan.phase_policy() is not plan.phase_policy()
 
@@ -22,14 +26,18 @@ def test_plan_runs_gradient_descent_and_a_policy_per_procedure():
 @pytest.mark.parametrize(
     "legacy,project,policy",
     [
-        ({"algorithm": "gradient_descent"}, False, "single"),
-        ({"algorithm": "psgd", "projection_schedule": "fixed"}, True, "single"),
-        ({"algorithm": "psgd"}, True, "widening_sublevel"),
-        ({"algorithm": "progressive_sublevel"}, True, "widening_sublevel"),
+        ({"algorithm": _ALGORITHM.GRADIENT}, False, _POLICY.SINGLE),
         (
-            {"algorithm": "progressive_sublevel", "projection_schedule": "fixed"},
+            {"algorithm": _ALGORITHM.PROJECTED, "projection_schedule": "fixed"},
             True,
-            "single",
+            _POLICY.SINGLE,
+        ),
+        ({"algorithm": _ALGORITHM.PROJECTED}, True, _POLICY.WIDENING_SUBLEVEL),
+        ({"algorithm": _ALGORITHM.SUBLEVEL}, True, _POLICY.WIDENING_SUBLEVEL),
+        (
+            {"algorithm": _ALGORITHM.SUBLEVEL, "projection_schedule": "fixed"},
+            True,
+            _POLICY.SINGLE,
         ),
     ],
 )
@@ -43,9 +51,10 @@ def test_the_legacy_algorithm_translates_with_a_warning(legacy, project, policy)
     assert config.projection_schedule is None
 
 
-@pytest.mark.parametrize("schedule", ["additive", "geometric", "auto"])
+@pytest.mark.parametrize("schedule", list(constants.WideningSchedule))
 @pytest.mark.parametrize(
-    "algorithm,tolerance", [("psgd", None), ("progressive_sublevel", 1e-3)]
+    "algorithm,tolerance",
+    [(_ALGORITHM.PROJECTED, None), (_ALGORITHM.SUBLEVEL, 1e-3)],
 )
 def test_the_legacy_schedule_selects_the_widening_schedule(
     schedule, algorithm, tolerance
@@ -60,17 +69,22 @@ def test_the_legacy_schedule_selects_the_widening_schedule(
 
 
 def test_a_phases_section_replaces_the_legacy_fields():
-    model = Quadratic(phases={"name": "widening_sublevel", "schedule": "geometric"})
-    assert model.hyperparameters.phases.schedule == "geometric"
+    model = Quadratic(
+        phases={
+            "name": _POLICY.WIDENING_SUBLEVEL,
+            "schedule": constants.WideningSchedule.GEOMETRIC,
+        }
+    )
+    assert model.hyperparameters.phases.schedule == constants.WideningSchedule.GEOMETRIC
     with pytest.raises(ValueError, match="not both"):
-        Quadratic(phases={"name": "single"}, projection_schedule="additive")
+        Quadratic(phases={"name": _POLICY.SINGLE}, projection_schedule="additive")
     with pytest.raises(ValueError, match="name"):
         Quadratic(phases={"name": "unknown"})
 
 
 def test_a_phases_section_fills_unset_fields_from_the_config():
     model = Quadratic(
-        phases={"name": "widening_sublevel", "relative_loss_tol": None},
+        phases={"name": _POLICY.WIDENING_SUBLEVEL, "relative_loss_tol": None},
         phase_loss_tol=0.5,
         max_radius=9.0,
     )
@@ -83,15 +97,15 @@ def test_a_phases_section_fills_unset_fields_from_the_config():
 
 def test_the_exponential_family_default_widens_and_psgd_trains_once():
     default = exponential_family.TruncatedExponentialFamilyDistributionConfig()
-    assert default.phases.name == "widening_sublevel"
+    assert default.phases.name == _POLICY.WIDENING_SUBLEVEL
     with pytest.warns(DeprecationWarning):
         fixed = exponential_family.TruncatedExponentialFamilyDistributionConfig(
-            algorithm="psgd"
+            algorithm=_ALGORITHM.PROJECTED
         )
-    assert fixed.phases.name == "single"
+    assert fixed.phases.name == _POLICY.SINGLE
     with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="widening"):
         exponential_family.TruncatedExponentialFamilyDistributionConfig(
-            algorithm="psgd", projection_schedule="additive"
+            algorithm=_ALGORITHM.PROJECTED, projection_schedule="additive"
         )
 
 

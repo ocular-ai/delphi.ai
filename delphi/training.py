@@ -51,27 +51,33 @@ class StepResult:
     """Record of one logical batch, independent of the number of updates.
 
     Attributes:
-        loss: Detached scalar training loss, absent for a loss-free step.
+        loss: Detached scalar training loss, absent for a loss-free step;
+            the sum of ``losses`` when only those are given.
+        losses: Detached scalar losses by optimizer role, for a model with
+            several objectives; logged as ``loss_<role>`` metrics.
         metrics: Scalar observations for this batch.
         updates: Completed updates by name. Zero denotes accumulation or a skip.
         stop_reason: Algorithm criterion met on this batch, otherwise None.
     """
 
     loss: Optional[ch.Tensor] = None
+    losses: dict[str, ch.Tensor] = dataclasses.field(default_factory=dict)
     metrics: dict[str, float] = dataclasses.field(default_factory=dict)
     updates: dict[str, int] = dataclasses.field(default_factory=dict)
     stop_reason: Optional[ModelStopReason] = None
 
     def __post_init__(self) -> None:
         """Reject records that would corrupt histories or retain a graph."""
-        if self.loss is not None and (
-            not isinstance(self.loss, ch.Tensor)
-            or self.loss.ndim
-            or self.loss.requires_grad
-        ):
-            raise InvalidArgumentValueError(
-                "Step loss must be a detached scalar tensor."
-            )
+        for loss in (self.loss, *self.losses.values()):
+            if loss is not None and (
+                not isinstance(loss, ch.Tensor) or loss.ndim or loss.requires_grad
+            ):
+                raise InvalidArgumentValueError(
+                    "Step loss must be a detached scalar tensor."
+                )
+        if self.loss is None and self.losses:
+            # The record is frozen, so the derived total is set through object.
+            object.__setattr__(self, "loss", ch.stack(list(self.losses.values())).sum())
         if any(type(count) is not int or count < 0 for count in self.updates.values()):
             raise InvalidArgumentValueError(
                 "Update counts must be nonnegative integers."
@@ -86,7 +92,10 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
     are derived from the recorded iterates rather than stored beside them.
     """
 
-    stage: str
+    stage: constants.StageKind
+    # The phase's number from 1, or None for the warm start.
+    phase: Optional[int]
+    # What ran: the update rule, projector and phase policy, by name.
     algorithm: str
     config: base.DelphiConfig
     param_history: ch.Tensor
@@ -109,7 +118,6 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
     # A limit alone cannot prove convergence.
     limit: Optional[Limit] = None
     convergence: Optional[criteria.Convergence] = None
-
     updates: dict[str, int] = dataclasses.field(default_factory=dict)
     # Seconds per committed update when the config sets record_times.
     update_times: ch.Tensor = dataclasses.field(
@@ -179,7 +187,6 @@ class ProcedureResult:
     phases: tuple[RunResult, ...]
     stop_reason: Optional[str]
     seconds: float
-
     converged: bool = False
     # The criterion the last phase met, set by the phase policy.
     phase_convergence: Optional[criteria.Convergence] = None
@@ -253,15 +260,39 @@ class RunSettings:
 
 @dataclasses.dataclass(frozen=True)
 class Stage:
-    """What one run trains: its config and criterion.
+    """One run of the trainer: a warm start or a numbered phase.
 
-    A criterion of None is the model's own; any other has its parameters
-    bound. Only a main phase can have a preceding phase.
+    A procedure runs at most one warm start, on its own criterion, then one
+    phase per policy decision. Each run has its own config and algorithm;
+    only a phase sees the phase before it.
+
+    Attributes:
+        config: Settings of this run.
+        criterion: The objective; None is the model's own, any other has its
+            parameters bound.
+        warm_start: Whether this run is the warm start.
+        phase: The phase's number from 1; ignored for the warm start.
+        previous: The phase before this one, if any.
+        checkpoint: State to resume this run from, if any.
     """
 
-    name: str
     config: base.DelphiConfig
     criterion: Optional[Callable] = None
     warm_start: bool = False
+    phase: int = 1
     previous: Optional[RunResult] = None
     checkpoint: Optional[dict] = None
+
+    @property
+    def kind(self) -> constants.StageKind:
+        """Return whether this run is the warm start or a phase."""
+        if self.warm_start:
+            return constants.StageKind.WARM_START
+        return constants.StageKind.PHASE
+
+    @property
+    def name(self) -> str:
+        """Return a label such as ``warm start`` or ``phase 2``."""
+        if self.warm_start:
+            return str(constants.StageKind.WARM_START)
+        return f"{constants.StageKind.PHASE} {self.phase}"

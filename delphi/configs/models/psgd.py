@@ -28,7 +28,7 @@ class SinglePhaseOptions(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
-    name: Literal["single"] = "single"
+    name: Literal[constants.PhasePolicyType.SINGLE] = constants.PhasePolicyType.SINGLE
 
 
 class WideningSublevelOptions(pydantic.BaseModel):
@@ -50,8 +50,10 @@ class WideningSublevelOptions(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
-    name: Literal["widening_sublevel"] = "widening_sublevel"
-    schedule: Literal["auto", "additive", "geometric"] = "auto"
+    name: Literal[constants.PhasePolicyType.WIDENING_SUBLEVEL] = (
+        constants.PhasePolicyType.WIDENING_SUBLEVEL
+    )
+    schedule: constants.WideningSchedule = constants.WideningSchedule.AUTO
     rate: Optional[float] = pydantic.Field(default=None, gt=1.0)
     max_radius: Optional[float] = pydantic.Field(default=None, ge=0.0)
     loss_tol: Optional[float] = pydantic.Field(default=None, ge=0.0)

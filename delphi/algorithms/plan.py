@@ -60,7 +60,6 @@ class TrainingPlan:
                     "Set warm_start_criterion before requesting a warm start."
                 )
             self.warm_start = delphi.training.Stage(
-                name="warm start",
                 config=cast(configs.DelphiConfig, self.main.warm_start_overlay()),
                 criterion=model.warm_start_criterion,
                 warm_start=True,

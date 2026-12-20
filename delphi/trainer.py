@@ -477,7 +477,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         policy = self.phase_policy = self.plan.phase_policy()
         while True:
             stage = Stage(
-                name=f"phase {len(phases) + 1}",
+                phase=len(phases) + 1,
                 config=self.plan.main.model_copy(),
                 previous=phases[-1] if phases else None,
                 checkpoint=checkpoint,
@@ -660,7 +660,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             if self.model.training:
                 loss = self.train_step(batch)
                 self._epoch_batches += 1
-                metrics = self._last_step.metrics
+                metrics = {
+                    **{
+                        f"loss_{role}": float(value)
+                        for role, value in self._last_step.losses.items()
+                    },
+                    **self._last_step.metrics,
+                }
                 if loss is not None:
                     loss_.update(loss.item())
             elif batch is None:
@@ -1143,7 +1149,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         )
         self.stacked_grad_norms = ch.tensor(self.grad_norms)
         return RunResult(
-            stage=stage.name,
+            stage=stage.kind,
+            phase=None if stage.warm_start else stage.phase,
             algorithm=self.algorithm.describe(
                 None if stage.warm_start else self.phase_policy
             ),

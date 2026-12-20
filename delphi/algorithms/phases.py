@@ -177,10 +177,14 @@ class WideningSublevel:
         if not run.metrics.get("projection_enabled", False):
             return constants.ProcedureStop.INACTIVE
         if not self._builtin or (
-            self._schedule == "auto" and self._target.fixed_radius
+            self._schedule == constants.WideningSchedule.AUTO
+            and self._target.fixed_radius
         ):
             return constants.ProcedureStop.FIXED
-        if self._schedule == "auto" and run.metrics["projections"] == 0:
+        if (
+            self._schedule == constants.WideningSchedule.AUTO
+            and run.metrics["projections"] == 0
+        ):
             return constants.ProcedureStop.INACTIVE
         return None
 
@@ -258,7 +262,11 @@ class WideningSublevel:
         radius = self._target.radius
         if radius is None:
             return
-        widened = radius + 1.0 if self._schedule == "additive" else radius * self._rate
+        widened = (
+            radius + 1.0
+            if self._schedule == constants.WideningSchedule.ADDITIVE
+            else radius * self._rate
+        )
         if widened <= radius:
             raise InvalidArgumentValueError(
                 "A multiplicative projection schedule needs a positive radius."

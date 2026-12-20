@@ -43,11 +43,13 @@ class GradientDescent(base.Algorithm):
         super().__init__(stage, model)
         self._accum_step = 0
         self.scaler = ch.cuda.amp.GradScaler() if self.hp.use_amp else None
-        _, self.schedule = model.make_optimizer_and_schedule(
+        optimizer, self.schedule = model.make_optimizer_and_schedule(
             warm_start=stage.warm_start, hp=self.hp
         )
         model.validate_before_training()
-        self.optimizer = model.required_optimizer
+        if optimizer is None:
+            raise RuntimeError("GradientDescent needs the model's main optimizer.")
+        self.optimizer: torch.optim.Optimizer = optimizer
         # The model restores its mathematical domain first. Optimizer hooks
         # run once per actual step, including direct calls to optimizer.step.
         if self.projector is not None:

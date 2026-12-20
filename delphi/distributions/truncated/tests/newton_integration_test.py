@@ -36,7 +36,7 @@ def test_a_newton_step_keeps_the_domain():
         generator=ch.Generator().manual_seed(0),
     )
     model.fit(torch.distributions.Exponential(1.0).sample([1000, 1]))
-    optimizer = model.required_optimizer
+    optimizer = model.optimizer
     # A tiny curvature makes the step from rate 5 overshoot past rate 0.
     optimizer.hessian = lambda flat: ch.full((1, 1), 1e-9, dtype=flat.dtype)
     with ch.no_grad():
