@@ -19,29 +19,26 @@ This file defines coding conventions for delphi.ai. All code must follow the
 
 ## Development order
 
-Once the requirements and expected behavior are clear, use this order for
-each change. Exploratory numerical work and timing spikes may start in a
-scratch directory outside the repo and are never committed; the code that
-lands still follows this order.
+Follow the test-first process of MIT's
+[6.031](https://web.mit.edu/6.031/www/sp22/): spec, test, implement. The
+tests exist and run before any implementation is written. Once the
+requirements and expected behavior are clear, use this order for each change.
+Exploratory work and timing spikes may start in a scratch directory outside
+the repo and are never committed; the code that lands still follows this
+order.
 
 1. **Specify the interface first.** Define the modules, classes, typed
-   function and method signatures, and Google-style docstrings before writing
+   function and method signatures, and docstrings before writing
    implementation logic. Document inputs, outputs, state changes, errors, and
-   relevant constraints such as tensor shapes. Leave new bodies as stubs.
+   the constraints callers must meet. Leave new bodies as stubs.
    For existing code, update the contract without removing working behavior.
-2. **Write tests against that contract, then run them.** Cover every public
-   behavior in scope with one direct test, not one per function per input.
-   Test the core behavior with small inputs and independently derived
-   expectations. Include meaningful boundaries, invalid inputs, and failure
-   modes. For a log-sum-exp, check large inputs that overflow a naive
-   version, an empty input, and float32 against float64. A downstream
-   estimator's gradient cannot establish that contract.
-   Keep integration tests for interactions between components. For a bug
-   fix, reproduce the defect with a focused regression test. Run the new
-   tests before implementing. A bug fix or a change to existing behavior
-   must fail for the expected reason, not an import error or a stub's
-   `NotImplementedError`; a behavior-preserving refactor must pass. For new
-   code, check that each test fails against a deliberately wrong result.
+2. **Write tests against that contract, then run them.** Design them as
+   described in [Test design](#test-design). For a bug fix, reproduce the
+   defect with a focused regression test. A bug fix or a change to existing
+   behavior must fail for the expected reason, not an import error or an
+   unimplemented stub; a behavior-preserving refactor must pass.
+   For new code, check that each test fails against a deliberately wrong
+   result.
 3. **Implement the behavior.** Fill in the stubs or change the existing
    implementation, then rerun the tests from step 2.
 4. **Run the affected suites.** Use the targeted checks below. Investigate
@@ -51,10 +48,32 @@ lands still follows this order.
    runs per side, the median, and the threshold that counts as a change.
    Report the checks run and any remaining gaps.
 
-Keep the suite small enough to review. Each case should exercise a distinct
-behavior or catch a plausible failure. Combine equivalent cases, use short
-parameter tables where helpful, and drop redundant permutations. A test of
-a primitive must stand on its own without importing its downstream consumers.
+## Test design
+
+A failing test should point to the one component that broke. Aim for the
+fewest, simplest tests that give confidence in each part of the software.
+
+- **Test one component at a time.** Use the smallest input that exercises it,
+  and do not go through the components that use it. Test a parser on a short
+  string with a known result, not by running the program that calls it.
+- **Give each test a purpose.** It covers a distinct behavior or catches a
+  plausible failure. Do not write a separate test for every small variation:
+  choose one representative input per kind of behavior, and use a short
+  parameter table when several cases share the same check.
+- **Test each behavior once, in the suite of the module that owns it.** Other
+  suites rely on it: a component's tests do not recheck its dependencies.
+- **Cover general behavior and edge cases.** Include the boundaries, invalid
+  inputs, and failure modes the spec names, such as an empty input or the
+  largest allowed value.
+- **Test the spec, not the implementation.** Derive expected values
+  independently of the code, for example by hand, and check public
+  behavior rather than private helpers or call order.
+- **Limit side effects.** Tests do not depend on each other or on order. Seed
+  randomness, write only to temporary directories, and restore any
+  global state. Prefer a small real input to a mock.
+- **Keep integration tests few and separate.** They check only what unit
+  tests cannot: that components work together and produce the right result
+  end to end. Keep them in their own files, apart from the unit tests.
 
 ## Linting and testing
 
