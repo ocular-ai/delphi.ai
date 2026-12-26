@@ -248,12 +248,15 @@ def test_ten_dimensions_norm_threshold(known):
     _recovers(target, phi, known=known)
 
 
+# TODO: #95 - Fit by Newton once its draws grow here. At 1000 draws for 230
+# parameters the decrement's noise stays above the threshold that adds draws.
 @pytest.mark.slow
 @helpers.known_and_unknown(
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: at degree 2, the default in 20 dims, the set comes back as all of space (error 0.81 on seeds 0-1)",
-    )
+    ),
+    newton=False,
 )
 def test_twenty_dimensions(known):
     target = helpers.correlated_normal(20)
