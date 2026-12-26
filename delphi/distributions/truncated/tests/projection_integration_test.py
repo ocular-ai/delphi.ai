@@ -3,6 +3,7 @@
 
 import pytest
 import torch as ch
+from torch.distributions import constraints
 
 from delphi import training
 from delphi.algorithms import phases
@@ -83,9 +84,7 @@ def test_newton_projects_a_joint_gaussian_without_breaking_its_domain():
     model.fit(ch.randn(200, 2, generator=generator).abs())
     assert calls == [(5,)]
     assert model.procedure.final.metrics["projections"] == 1
-    assert ch.distributions.constraints.positive_definite.check(
-        model.final_covariance_matrix_
-    )
+    assert constraints.positive_definite.check(model.final_covariance_matrix_)
 
 
 def test_a_supplied_set_keeps_its_radius():

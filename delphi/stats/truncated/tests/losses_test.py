@@ -13,16 +13,16 @@ import math
 
 import pytest
 import torch as ch
-import torch.autograd.functional
-import torch.distributions
-import torch.nn.functional
+from torch import distributions
+from torch.autograd import functional
+from torch.nn import functional as nn_functional
 
 from delphi import oracle
 from delphi.stats.truncated import losses, sampling
 from delphi.stats.truncated.tests import classification
 
 _SAMPLER = sampling.GaussianRejectionSampler(num_samples=200_000)
-_STANDARD = torch.distributions.Normal(0.0, 1.0)
+_STANDARD = distributions.Normal(0.0, 1.0)
 
 
 def _positive(z: ch.Tensor) -> ch.Tensor:
@@ -120,7 +120,7 @@ def test_truncated_gaussian_nll_without_truncation_is_the_gaussian_nll():
     targ = ch.tensor([[0.5], [1.0], [2.0]])
     noise_var = ch.tensor([2.0])
     loss = losses.TruncatedGaussianNLL.apply(pred, targ, _all, noise_var, _SAMPLER, 0.0)
-    expected = torch.nn.functional.gaussian_nll_loss(
+    expected = nn_functional.gaussian_nll_loss(
         pred, targ, noise_var.expand_as(pred), reduction="none"
     ).flatten()
     assert ch.allclose(loss, expected, atol=1e-6), (loss, expected)
@@ -169,7 +169,7 @@ def test_truncated_gaussian_nll_natural_hessian_matches_autograd():
     def mean_nll(flat):
         return _natural_nll(design @ flat[:-1, None], flat[-1:], targ).mean()
 
-    expected = torch.autograd.functional.hessian(mean_nll, natural.flatten())
+    expected = functional.hessian(mean_nll, natural.flatten())
     hessian = losses.TruncatedGaussianNLL.hessian(
         design @ natural[:-1] / natural[-1],
         design,
@@ -297,11 +297,9 @@ def test_truncated_ce_without_truncation_is_the_cross_entropy():
     pred = _LOGITS.clone().requires_grad_()
     loss = losses.TruncatedCE.apply(pred, _LABELS, oracle.Identity(), _GUMBEL_SAMPLER)
     loss.sum().backward()
-    expected = torch.nn.functional.cross_entropy(
-        _LOGITS, _LABELS.flatten(), reduction="none"
-    )
+    expected = nn_functional.cross_entropy(_LOGITS, _LABELS.flatten(), reduction="none")
     assert ch.allclose(loss, expected, atol=1e-6), (loss, expected)
-    onehot = torch.nn.functional.one_hot(_LABELS.flatten(), 3)  # pylint: disable=not-callable
+    onehot = nn_functional.one_hot(_LABELS.flatten(), 3)  # pylint: disable=not-callable
     gradient = ch.softmax(_LOGITS, dim=1) - onehot
     assert ch.allclose(pred.grad, gradient, atol=5e-3), (pred.grad, gradient)
 
@@ -366,6 +364,6 @@ class _UntruncatedGumbel(sampling.GumbelSampler):
 def test_truncated_ce_takes_any_sampler():
     pred = _LOGITS.clone().requires_grad_()
     losses.TruncatedCE.apply(pred, _LABELS, None, _UntruncatedGumbel()).sum().backward()
-    onehot = torch.nn.functional.one_hot(_LABELS.flatten(), 3)  # pylint: disable=not-callable
+    onehot = nn_functional.one_hot(_LABELS.flatten(), 3)  # pylint: disable=not-callable
     expected = ch.softmax(_LOGITS, dim=1) - onehot
     assert ch.allclose(pred.grad, expected, atol=1e-6), (pred.grad, expected)

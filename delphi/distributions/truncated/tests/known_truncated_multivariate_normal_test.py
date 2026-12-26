@@ -7,8 +7,8 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.distributions
-import torch.distributions.kl
+from torch import distributions, nn
+from torch.distributions import kl
 
 from delphi import oracle
 from delphi.distributions.truncated import known_truncated_multivariate_normal
@@ -18,7 +18,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 
 
 def _fit(
-    target: torch.distributions.MultivariateNormal,
+    target: distributions.MultivariateNormal,
     phi: helpers.Oracle,
     dataset_size: int,
     hyperparameters: Optional[dict] = None,
@@ -56,21 +56,19 @@ def _fit(
             model, phi, target, set_tolerance, to_model=lambda x: (x - loc) / scale
         )
 
-    def estimate(name: str) -> torch.distributions.MultivariateNormal:
+    def estimate(name: str) -> distributions.MultivariateNormal:
         covariance = getattr(model, f"{name}_covariance_matrix_")
-        return torch.distributions.MultivariateNormal(
+        return distributions.MultivariateNormal(
             getattr(model, f"{name}_loc_") * scale + loc.flatten(),
             ch.diag(scale) @ covariance @ ch.diag(scale),
         )
 
-    naive = torch.distributions.MultivariateNormal(
-        loc.flatten(), ch.atleast_2d(ch.cov(S.T))
-    )
+    naive = distributions.MultivariateNormal(loc.flatten(), ch.atleast_2d(ch.cov(S.T)))
     return estimate, naive
 
 
 def _recovers(  # pylint: disable=too-many-arguments
-    target: torch.distributions.MultivariateNormal,
+    target: distributions.MultivariateNormal,
     phi: helpers.Oracle,
     dataset_size: int = 5000,
     hyperparameters: Optional[dict] = None,
@@ -86,7 +84,7 @@ def _recovers(  # pylint: disable=too-many-arguments
     )
     helpers.assert_recovers(
         estimate=estimate,
-        divergence=lambda fitted: torch.distributions.kl.kl_divergence(fitted, target),
+        divergence=lambda fitted: kl.kl_divergence(fitted, target),
         baseline=naive,
         baseline_must_fail=baseline_must_fail,
         tolerances=(
@@ -98,7 +96,7 @@ def _recovers(  # pylint: disable=too-many-arguments
 
 
 def _calibrated(
-    factory, target: torch.distributions.MultivariateNormal, **kwargs
+    factory, target: distributions.MultivariateNormal, **kwargs
 ) -> helpers.Oracle:
     return truncation_sets.calibrate(factory, target, **kwargs).phi
 
@@ -326,8 +324,8 @@ def test_indistinguishable_pair(known):
     # Daskalakis et al.'s example: cut to the same box, N((0, 1), I) and
     # N((0, 0), 4I) leave samples whose moments agree.
     targets = (
-        torch.distributions.MultivariateNormal(ch.tensor([0.0, 1.0]), ch.eye(2)),
-        torch.distributions.MultivariateNormal(ch.zeros(2), 4.0 * ch.eye(2)),
+        distributions.MultivariateNormal(ch.tensor([0.0, 1.0]), ch.eye(2)),
+        distributions.MultivariateNormal(ch.zeros(2), 4.0 * ch.eye(2)),
     )
 
     def box(x: ch.Tensor) -> ch.Tensor:
@@ -338,7 +336,7 @@ def test_indistinguishable_pair(known):
         targets=targets,
         recovered=(fits[0][0]("avg"), fits[1][0]("avg")),
         naive=(fits[0][1], fits[1][1]),
-        divergence=torch.distributions.kl.kl_divergence,
+        divergence=kl.kl_divergence,
     )
 
 
@@ -352,8 +350,8 @@ def test_the_covariance_gets_its_own_learning_rate(key):
             "covariance_matrix_lr": 0.1,
         },
     )
-    model.register_parameter("T", ch.nn.Parameter(ch.zeros(3)))
-    model.register_parameter("v", ch.nn.Parameter(ch.zeros(2)))
+    model.register_parameter("T", nn.Parameter(ch.zeros(3)))
+    model.register_parameter("v", nn.Parameter(ch.zeros(2)))
     optimizer, _ = model.make_optimizer_and_schedule()
     rates = {
         group["params"][0].numel(): group["lr"] for group in optimizer.param_groups

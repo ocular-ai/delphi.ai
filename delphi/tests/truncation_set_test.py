@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle, truncation_set
 from delphi.configs.pu_learning import (
@@ -15,16 +15,16 @@ from delphi.pu_learning import constrained_regression_set
 from delphi.torchnomials import hermite, laguerre, polynomial
 
 
-def _normal(shift: float = 0.0, scale: float = 1.0) -> torch.distributions.Distribution:
+def _normal(shift: float = 0.0, scale: float = 1.0) -> distributions.Distribution:
     loc = ch.full((2,), shift, dtype=ch.float64)
-    return torch.distributions.Independent(
-        torch.distributions.Normal(loc, ch.full((2,), scale, dtype=ch.float64)), 1
+    return distributions.Independent(
+        distributions.Normal(loc, ch.full((2,), scale, dtype=ch.float64)), 1
     )
 
 
-def _exponential(rate: float = 1.0) -> torch.distributions.Distribution:
+def _exponential(rate: float = 1.0) -> distributions.Distribution:
     rates = ch.full((2,), rate, dtype=ch.float64)
-    return torch.distributions.Independent(torch.distributions.Exponential(rates), 1)
+    return distributions.Independent(distributions.Exponential(rates), 1)
 
 
 def _half_plane(x: ch.Tensor) -> ch.Tensor:
@@ -48,8 +48,8 @@ def _positive_box(x: ch.Tensor) -> ch.Tensor:
 
 
 def _error(
-    truth: torch.distributions.Distribution,
-    reference: torch.distributions.Distribution,
+    truth: distributions.Distribution,
+    reference: distributions.Distribution,
     phi: Callable[[ch.Tensor], ch.Tensor],
     basis: polynomial.Polynomial,
     samples: int = 20000,

@@ -4,14 +4,14 @@
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class NormalKnownVariance(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Normal,
+    distributions.Normal,
 ):
     """Normal distribution parameterized by natural parameters with known variance."""
 

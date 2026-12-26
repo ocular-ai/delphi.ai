@@ -4,14 +4,14 @@
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class Rayleigh(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Weibull,
+    distributions.Weibull,
 ):
     """Rayleigh distribution parameterized by ``-1 / (2 scale^2)``.
 

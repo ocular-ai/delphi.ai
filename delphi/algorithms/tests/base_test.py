@@ -2,7 +2,8 @@
 """Stopping rules shared by learning procedures."""
 
 import pytest
-import torch as ch
+from torch import optim
+from torch.optim import lr_scheduler
 
 from delphi import training
 from delphi.algorithms import base, convergence
@@ -51,10 +52,8 @@ def test_validation_patience_counts_epochs_since_the_last_best():
 def test_every_algorithm_steps_the_plateau_schedule():
     """A solver that owns its updates still follows its schedules."""
     model = quadratic.Quadratic(lr=1.0)
-    optimizer = ch.optim.SGD(model.parameters(), lr=1.0)
-    model.schedules = {
-        "main": ch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=0)
-    }
+    optimizer = optim.SGD(model.parameters(), lr=1.0)
+    model.schedules = {"main": lr_scheduler.ReduceLROnPlateau(optimizer, patience=0)}
     algorithm = base.Algorithm(model.stage(), model)
     for loss in (1.0, 1.0):
         algorithm.after_validation(loss)

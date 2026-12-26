@@ -3,6 +3,7 @@
 
 import pytest
 import torch
+from torch import nn
 
 from delphi.base import errors
 from delphi.configs.models import statistical as statistical_configs
@@ -16,7 +17,7 @@ class _Model(statistical.StatisticalModel[statistical_configs.StatisticalModelCo
 
     def __init__(self, hyperparameters: dict):
         super().__init__(hyperparameters=hyperparameters)
-        self.theta = torch.nn.Parameter(torch.zeros(2))
+        self.theta = nn.Parameter(torch.zeros(2))
 
 
 def test_newton_refuses_an_inherited_hessian():

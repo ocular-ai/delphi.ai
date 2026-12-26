@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Optional, Protocol, runtime_checkable
 
 import torch as ch
+from torch import optim
 
 from delphi import delphi, training
 from delphi.base import errors
@@ -129,7 +130,7 @@ class Projector:
             with ch.no_grad():
                 self._target.project_parameters(self._checked)
 
-    def attach(self, optimizer: ch.optim.Optimizer) -> ch.utils.hooks.RemovableHandle:
+    def attach(self, optimizer: optim.Optimizer) -> ch.utils.hooks.RemovableHandle:
         """Project after every step the optimizer takes.
 
         Args:
@@ -142,7 +143,7 @@ class Projector:
 
     @ch.no_grad()
     def _after_update(
-        self, _optimizer: ch.optim.Optimizer, _args: tuple, _kwargs: dict
+        self, _optimizer: optim.Optimizer, _args: tuple, _kwargs: dict
     ) -> None:
         self._target.project_parameters(self.project)
 

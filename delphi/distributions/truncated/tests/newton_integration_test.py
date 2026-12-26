@@ -5,8 +5,7 @@ import types
 
 import pytest
 import torch as ch
-import torch.distributions
-import torch.nn
+from torch import distributions
 
 from delphi.algorithms import convergence
 from delphi.distributions.truncated import (
@@ -25,7 +24,7 @@ def test_the_sublevel_set_takes_its_bisections_from_the_config():
         hyperparameters={"projection_bisections": 7, "iterations": 1},
         generator=ch.Generator().manual_seed(0),
     )
-    model.fit(torch.distributions.Exponential(1.0).sample([200, 1]))
+    model.fit(distributions.Exponential(1.0).sample([200, 1]))
     assert model.projection_set is not None
     assert model.projection_set.bisection_steps == 7
 
@@ -37,7 +36,7 @@ def test_a_newton_step_keeps_the_domain():
         hyperparameters={"optimizer": "newton"},
         generator=ch.Generator().manual_seed(0),
     )
-    model.fit(torch.distributions.Exponential(1.0).sample([1000, 1]))
+    model.fit(distributions.Exponential(1.0).sample([1000, 1]))
     optimizer = model.optimizer
     # A tiny curvature makes the step from rate 5 overshoot past rate 0.
     optimizer.hessian = lambda flat: ch.full((1, 1), 1e-9, dtype=flat.dtype)
@@ -63,7 +62,7 @@ def _newton_model(**hyperparameters) -> truncated_exponential.TruncatedExponenti
         generator=ch.Generator().manual_seed(0),
     )
     ch.manual_seed(0)
-    model.fit(torch.distributions.Exponential(1.0).sample([200, 1]))
+    model.fit(distributions.Exponential(1.0).sample([200, 1]))
     return model
 
 
@@ -106,7 +105,7 @@ def test_a_newton_fit_records_how_it_converged():
         generator=ch.Generator().manual_seed(0),
     )
     ch.manual_seed(0)
-    model.fit(torch.distributions.Exponential(1.0).sample([1000, 1]))
+    model.fit(distributions.Exponential(1.0).sample([1000, 1]))
     reason = model.procedure.final.convergence
     assert isinstance(reason, convergence.Convergence) and reason.converged
     assert reason.value <= reason.tolerance

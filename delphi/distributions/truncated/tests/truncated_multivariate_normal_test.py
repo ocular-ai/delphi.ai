@@ -10,7 +10,7 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.base import errors
@@ -42,9 +42,9 @@ def _half_plane(x: ch.Tensor) -> ch.Tensor:
 
 def _sample(phi: Callable, size: int = 2000) -> ch.Tensor:
     ch.manual_seed(0)
-    population = torch.distributions.MultivariateNormal(
-        ch.zeros(2), _COVARIANCE
-    ).sample([4 * size])
+    population = distributions.MultivariateNormal(ch.zeros(2), _COVARIANCE).sample(
+        [4 * size]
+    )
     return population[phi(population)][:size]
 
 
@@ -116,7 +116,7 @@ def test_estimates_come_back_as_torch_normals():
     model = _model(_half_plane, None).fit(_sample(_half_plane))
     for name in _ESTIMATES:
         normal = getattr(model, f"{name}_")
-        assert isinstance(normal, torch.distributions.MultivariateNormal)
+        assert isinstance(normal, distributions.MultivariateNormal)
         assert ch.allclose(normal.loc, getattr(model, f"{name}_loc_"))
         assert ch.allclose(
             normal.covariance_matrix, getattr(model, f"{name}_covariance_matrix_")
@@ -128,7 +128,7 @@ def test_the_estimator_returns_its_own_family():
     estimator = model.estimator_
     for name in _ESTIMATES:
         normal = getattr(estimator, f"{name}_")
-        assert isinstance(normal, torch.distributions.MultivariateNormal)
+        assert isinstance(normal, distributions.MultivariateNormal)
         assert ch.allclose(normal.loc, getattr(estimator, f"{name}_loc_"))
         assert ch.allclose(
             normal.covariance_matrix,

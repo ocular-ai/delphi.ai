@@ -4,14 +4,14 @@
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class HalfNormal(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.HalfNormal,
+    distributions.HalfNormal,
 ):
     """Half-normal distribution parameterized by ``-1 / (2 scale^2)``."""
 

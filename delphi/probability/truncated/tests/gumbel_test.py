@@ -3,7 +3,7 @@
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.truncated import gumbel, truncated
 
@@ -24,7 +24,7 @@ def test_inverse_transform_samples_its_box_exactly():
     samples = conditioned.sample((1000,))
     assert samples.shape == (1000, 2)
     assert bool(((samples >= lower) & (samples <= upper)).all())
-    untruncated = torch.distributions.Gumbel(ch.log(-_THETA), 1.0)
+    untruncated = distributions.Gumbel(ch.log(-_THETA), 1.0)
     mass = (untruncated.cdf(upper) - untruncated.cdf(lower)).prod()
     assert conditioned.mass == pytest.approx(float(mass), rel=1e-5)
 

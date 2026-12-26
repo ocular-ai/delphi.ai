@@ -5,7 +5,8 @@ import functools
 
 import pytest
 import torch as ch
-import torch.utils.data
+from torch import nn
+from torch.utils import data
 
 from delphi import delphi, training
 from delphi import trainer as trainer_lib
@@ -29,7 +30,7 @@ class Mean(delphi.DelphiModel[base.DelphiConfig]):
 
     def __init__(self, hyperparameters: dict):
         super().__init__(hyperparameters=hyperparameters)
-        self.mu = ch.nn.Parameter(ch.zeros(1))
+        self.mu = nn.Parameter(ch.zeros(1))
         self.criterion = _squared_error
 
     def forward(self, x):
@@ -63,12 +64,10 @@ class PhasedMean(Mean):
         self.trainings_finished += 1
 
 
-def _loader() -> torch.utils.data.DataLoader:
+def _loader() -> data.DataLoader:
     ch.manual_seed(0)
     samples = _TARGET + 0.1 * ch.randn(200)
-    return torch.utils.data.DataLoader(
-        torch.utils.data.TensorDataset(ch.zeros(200, 1), samples), batch_size=20
-    )
+    return data.DataLoader(data.TensorDataset(ch.zeros(200, 1), samples), batch_size=20)
 
 
 def _fit(model: Mean) -> trainer_lib.ProcedureResult:
@@ -326,8 +325,8 @@ def test_accumulation_counts_batches_and_updates_separately():
 
 def test_validation_records_the_pass_average_even_when_training_stops_early():
     model = _phased(iterations=1)
-    loader = torch.utils.data.DataLoader(
-        torch.utils.data.TensorDataset(ch.zeros(2, 1), ch.tensor([0.0, 5.0])),
+    loader = data.DataLoader(
+        data.TensorDataset(ch.zeros(2, 1), ch.tensor([0.0, 5.0])),
         batch_size=1,
     )
     run = trainer_lib.Trainer.fit(model, loader, loader).final
@@ -351,9 +350,7 @@ def test_loss_free_updates_cannot_trigger_loss_convergence():
 
 
 def test_empty_batch_sampler_cannot_spin_forever():
-    loader = torch.utils.data.DataLoader(
-        _loader().dataset, batch_size=201, drop_last=True
-    )
+    loader = data.DataLoader(_loader().dataset, batch_size=201, drop_last=True)
     with pytest.raises(ValueError, match="no batches"):
         trainer_lib.Trainer.fit(_phased(), loader, None)
 
@@ -449,8 +446,8 @@ def test_interval_patience_stops_at_the_validation_pass_that_meets_it():
         validation_pass="interval",
         val_interval=10,
     )
-    loader = torch.utils.data.DataLoader(
-        torch.utils.data.TensorDataset(ch.zeros(200, 1), ch.zeros(200)),
+    loader = data.DataLoader(
+        data.TensorDataset(ch.zeros(200, 1), ch.zeros(200)),
         batch_size=1,
     )
     run = trainer_lib.Trainer.fit(model, loader, loader).final

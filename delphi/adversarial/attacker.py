@@ -37,6 +37,7 @@ import time
 
 import dill
 import torch as ch
+from torch import nn
 
 from delphi import delphi
 from delphi.adversarial import attack_steps, layers
@@ -131,7 +132,7 @@ LOGS_SCHEMA = {
 }
 
 
-class Attacker(ch.nn.Module):
+class Attacker(nn.Module):
     """
     Attacker class, used to make adversarial examples.
     This is primarily an internal class, you probably want to be looking at
@@ -240,7 +241,7 @@ class Attacker(ch.nn.Module):
         m = -1 if targeted else 1
 
         # Initialize step class and attacker criterion
-        criterion = ch.nn.CrossEntropyLoss(reduction="none")
+        criterion = nn.CrossEntropyLoss(reduction="none")
         step_class = STEPS[constraint] if isinstance(constraint, str) else constraint
         step = step_class(eps=eps, orig_input=orig_input, step_size=step_size)
 
@@ -405,7 +406,7 @@ class AttackerModel(delphi.DelphiModel):  # pylint: disable=too-many-instance-at
         # run model in parallel model
         assert not hasattr(self.model, "module"), "model is already in DataParallel."
         if self.parallel and next(self.model.parameters()).is_cuda:
-            self._model = ch.nn.DataParallel(self.model, device_ids=self.dp_device_ids)
+            self._model = nn.DataParallel(self.model, device_ids=self.dp_device_ids)
 
     def __call__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -514,11 +515,11 @@ class AttackerModel(delphi.DelphiModel):  # pylint: disable=too-many-instance-at
 
         # regularizer
         self.reg_term = 0.0  # pylint: disable=attribute-defined-outside-init
-        if has_attr(self.hp, "regularizer") and isinstance(self.model, ch.nn.Module):
+        if has_attr(self.hp, "regularizer") and isinstance(self.model, nn.Module):
             self.reg_term = self.hp.regularizer(self.model, inp, targ)  # pylint: disable=attribute-defined-outside-init
 
         # calculate loss and regularize
-        loss = ch.nn.CrossEntropyLoss()(model_logits, targ)
+        loss = nn.CrossEntropyLoss()(model_logits, targ)
         loss = loss + self.reg_term
 
         # backprop if is train

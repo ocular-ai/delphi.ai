@@ -6,8 +6,8 @@ import functools
 from typing import Optional
 
 import torch as ch
-import torch.distributions.transforms
-import torch.nn
+from torch import nn
+from torch.distributions import transforms
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -60,12 +60,12 @@ class TruncatedLevy(
             functools.partial(levy.Levy.calc_suff_stat, self.loc),
         )
 
-    def _truncation_set_transform(self) -> torch.distributions.transforms.Transform:
+    def _truncation_set_transform(self) -> transforms.Transform:
         """Learn the set in log(x - loc), where the heavy right tail is tame."""
-        return torch.distributions.transforms.ComposeTransform(
+        return transforms.ComposeTransform(
             [
-                torch.distributions.transforms.AffineTransform(-self.loc, 1.0),
-                torch.distributions.transforms.ExpTransform().inv,
+                transforms.AffineTransform(-self.loc, 1.0),
+                transforms.ExpTransform().inv,
             ]
         )
 
@@ -75,7 +75,7 @@ class TruncatedLevy(
         self.emp_theta = levy.Levy.to_natural(
             1.0 / self.calc_suff_stat(dataset_s).mean(0)
         )
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Clamp theta to be strictly negative, so the scale is positive."""

@@ -4,8 +4,8 @@
 from typing import Optional
 
 import torch as ch
-import torch.distributions
-import torch.distributions.constraints
+from torch import distributions
+from torch.distributions import constraints
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
@@ -23,10 +23,10 @@ class BetaPrime(exponential_family_distribution.ExponentialFamilyDistribution):
     """
 
     arg_constraints = {
-        "concentration1": torch.distributions.constraints.positive,
-        "concentration0": torch.distributions.constraints.positive,
+        "concentration1": constraints.positive,
+        "concentration0": constraints.positive,
     }
-    support = torch.distributions.constraints.positive
+    support = constraints.positive
 
     def __init__(
         self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
@@ -60,10 +60,10 @@ class BetaPrime(exponential_family_distribution.ExponentialFamilyDistribution):
     def sample(self, sample_shape=ch.Size()) -> ch.Tensor:
         """Draw samples shaped ``sample_shape + (dims,)``."""
         with ch.no_grad():
-            numerator = torch.distributions.Gamma(self.concentration1, 1.0).sample(
+            numerator = distributions.Gamma(self.concentration1, 1.0).sample(
                 sample_shape
             )
-            denominator = torch.distributions.Gamma(self.concentration0, 1.0).sample(
+            denominator = distributions.Gamma(self.concentration0, 1.0).sample(
                 sample_shape
             )
             return numerator / denominator

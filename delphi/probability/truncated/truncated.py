@@ -7,7 +7,7 @@ import math
 from typing import Any, Optional, Union, cast
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.configs import base
 from delphi.configs.sampling import inverse_transform as inverse_transform_configs
@@ -34,7 +34,7 @@ SAMPLER_CONFIGS: Mapping[Sampler, type[SamplerConfig]] = {
 }
 
 
-class Truncated(torch.distributions.Distribution):
+class Truncated(distributions.Distribution):
     """A distribution conditioned on a set, mixed into a family's class.
 
     A family subclasses Truncated and its untruncated class, in that order,
@@ -115,11 +115,11 @@ class Truncated(torch.distributions.Distribution):
         """
         return self._mass
 
-    def untruncated(self) -> torch.distributions.Distribution:
+    def untruncated(self) -> distributions.Distribution:
         """Return the family without the truncation."""
         family = next(c for c in type(self).__mro__ if not issubclass(c, Truncated))
         return cast(
-            torch.distributions.Distribution,
+            distributions.Distribution,
             family(*self._family_args, **self._family_kwargs),
         )
 

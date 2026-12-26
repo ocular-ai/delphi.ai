@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.distributions.truncated import truncated_half_normal
@@ -26,7 +26,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_half_normal.TruncatedHalfNormal,
-        target=torch.distributions.HalfNormal(scale),
+        target=distributions.HalfNormal(scale),
         phi=phi,
         parameter="scale_",
         empirical=lambda s: ch.sqrt((s**2).mean(0)),
@@ -48,7 +48,7 @@ def test_two_dimensions(known):
     scale = ch.tensor([1.5, 0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.HalfNormal(scale),
+        distributions.HalfNormal(scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 50.0),
     )
@@ -60,7 +60,7 @@ def test_two_dimensions_random_half_space(known):
     scale = ch.tensor([1.5, 0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.HalfNormal(scale),
+        distributions.HalfNormal(scale),
         target_alpha=(0.15, 0.25),
         bounds=(-50.0, 50.0),
     )
@@ -97,7 +97,7 @@ def test_one_dimension_small_mass(known):
     scale = ch.tensor([1.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.HalfNormal(scale),
+        distributions.HalfNormal(scale),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 50.0),
     )
@@ -109,7 +109,7 @@ def test_ten_dimensions_sum_threshold(known):
     scale = ch.linspace(0.5, 2.0, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.HalfNormal(scale),
+        distributions.HalfNormal(scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 200.0),
     )
@@ -127,8 +127,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_half_normal.TruncatedHalfNormal,
         targets=(
-            torch.distributions.HalfNormal(ch.tensor([0.5])),
-            torch.distributions.HalfNormal(ch.tensor([2.0])),
+            distributions.HalfNormal(ch.tensor([0.5])),
+            distributions.HalfNormal(ch.tensor([2.0])),
         ),
         phi=lambda z: (z[:, 0] > 1.0) & (z[:, 0] < 1.3),
         parameter="scale_",
@@ -143,7 +143,7 @@ def test_twenty_dimensions_sum_threshold():
     scale = ch.linspace(0.5, 2.0, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.HalfNormal(scale),
+        distributions.HalfNormal(scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 400.0),
     )

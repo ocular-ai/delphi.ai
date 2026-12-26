@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, Any, ClassVar, Generic, Optional, Union, cast
 import warnings
 
 import torch as ch
-import torch.optim
-import torch.optim.lr_scheduler
-import torch.utils.data
+from torch import nn, optim
+from torch.optim import lr_scheduler
+from torch.utils import data
 
 from delphi import training
 from delphi.base import errors
@@ -64,22 +64,22 @@ def _newton_factory(model, params, options):
 
 OPTIMIZERS: dict[str, OptimizerEntry] = {
     constants.OptimizerType.SGD: OptimizerEntry(
-        _torch_factory(torch.optim.SGD),
+        _torch_factory(optim.SGD),
         optimizers_configs.SGDOptions,
         ("gradient_norm",),
     ),
     constants.OptimizerType.ADAM: OptimizerEntry(
-        _torch_factory(torch.optim.Adam),
+        _torch_factory(optim.Adam),
         optimizers_configs.AdamOptions,
         ("gradient_norm",),
     ),
     constants.OptimizerType.ADAMW: OptimizerEntry(
-        _torch_factory(torch.optim.AdamW),
+        _torch_factory(optim.AdamW),
         optimizers_configs.AdamWOptions,
         ("gradient_norm",),
     ),
     constants.OptimizerType.LBFGS: OptimizerEntry(
-        _torch_factory(torch.optim.LBFGS),
+        _torch_factory(optim.LBFGS),
         optimizers_configs.LBFGSOptions,
         ("loss_change",),
     ),
@@ -95,31 +95,31 @@ SCHEDULER_SECTIONS: dict[
     constants.SchedulerType, tuple[type, type[schedulers_configs.SchedulerOptions]]
 ] = {
     constants.SchedulerType.STEP: (
-        torch.optim.lr_scheduler.StepLR,
+        lr_scheduler.StepLR,
         schedulers_configs.StepLROptions,
     ),
     constants.SchedulerType.MULTI_STEP: (
-        torch.optim.lr_scheduler.MultiStepLR,
+        lr_scheduler.MultiStepLR,
         schedulers_configs.MultiStepLROptions,
     ),
     constants.SchedulerType.EXPONENTIAL: (
-        torch.optim.lr_scheduler.ExponentialLR,
+        lr_scheduler.ExponentialLR,
         schedulers_configs.ExponentialLROptions,
     ),
     constants.SchedulerType.COSINE: (
-        torch.optim.lr_scheduler.CosineAnnealingLR,
+        lr_scheduler.CosineAnnealingLR,
         schedulers_configs.CosineLROptions,
     ),
     constants.SchedulerType.LINEAR: (
-        torch.optim.lr_scheduler.LinearLR,
+        lr_scheduler.LinearLR,
         schedulers_configs.LinearLROptions,
     ),
     constants.SchedulerType.CYCLIC: (
-        torch.optim.lr_scheduler.CyclicLR,
+        lr_scheduler.CyclicLR,
         schedulers_configs.CyclicLROptions,
     ),
     constants.SchedulerType.REDUCE_ON_PLATEAU: (
-        torch.optim.lr_scheduler.ReduceLROnPlateau,
+        lr_scheduler.ReduceLROnPlateau,
         schedulers_configs.PlateauLROptions,
     ),
     constants.SchedulerType.INVERSE_TIME: (
@@ -133,7 +133,7 @@ SCHEDULER_SECTIONS: dict[
 }
 
 
-class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many-instance-attributes,abstract-method
+class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many-instance-attributes,abstract-method
     """Parent/abstract class for models to be passed into the trainer.
 
     Concrete subclasses must define a ``defaults`` class attribute pointing to
@@ -201,9 +201,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             )
 
         self.generator: Optional[ch.Generator] = generator
-        self.optimizer: Optional[torch.optim.Optimizer] = None
-        self.schedule: Optional[torch.optim.lr_scheduler.LRScheduler] = None
-        self.schedules: dict[str, Optional[torch.optim.lr_scheduler.LRScheduler]] = {}
+        self.optimizer: Optional[optim.Optimizer] = None
+        self.schedule: Optional[lr_scheduler.LRScheduler] = None
+        self.schedules: dict[str, Optional[lr_scheduler.LRScheduler]] = {}
         # Set while make_optimizer_and_schedule builds a stage.
         self._stage: Optional[base.DelphiConfig] = None
         self._warm_start: bool = False
@@ -217,9 +217,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         # The warm-start criterion's Hessian, which the fisher scheduler needs
         # during the stage; ``hessian`` belongs to the main criterion.
         self.warm_start_hessian: Optional[Callable[..., ch.Tensor]] = None
-        self.model: Optional[ch.nn.Module] = None
+        self.model: Optional[nn.Module] = None
         # Every optimizer by role; ``optimizer`` is the "main" one.
-        self.optimizers: dict[str, torch.optim.Optimizer] = {}
+        self.optimizers: dict[str, optim.Optimizer] = {}
         self.procedure: Optional[training.ProcedureResult] = None
         self.trainer: Optional[trainer.Trainer] = None
         self.adopt_registered_schemas(self.hp)
@@ -320,7 +320,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     def configure_optimizers(
         self,
-    ) -> Optional[Union[torch.optim.Optimizer, Mapping[str, torch.optim.Optimizer]]]:
+    ) -> Optional[Union[optim.Optimizer, Mapping[str, optim.Optimizer]]]:
         """Build the optimizers the stage's config selects.
 
         Override to construct them in Python: return one optimizer, a mapping
@@ -350,9 +350,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         warm_start: bool = False,
         *,
         hp: Optional[base.DelphiConfig] = None,
-    ) -> tuple[
-        Optional[torch.optim.Optimizer], Optional[torch.optim.lr_scheduler.LRScheduler]
-    ]:
+    ) -> tuple[Optional[optim.Optimizer], Optional[lr_scheduler.LRScheduler]]:
         """Create and store the optimizers and their learning-rate schedulers.
 
         Calls ``configure_optimizers``, stores the result in ``optimizers``
@@ -396,7 +394,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
         if built is None:
             built = {}
-        elif isinstance(built, torch.optim.Optimizer):
+        elif isinstance(built, optim.Optimizer):
             built = {optimizers_configs.MAIN_ROLE: built}
         self.optimizers = dict(built)
         for optimizer in self.optimizers.values():
@@ -567,10 +565,10 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
     def _create_scheduler(
         self,
         hp: base.DelphiConfig,
-        optimizer: torch.optim.Optimizer,
+        optimizer: optim.Optimizer,
         options: Optional[schedulers_configs.SchedulerOptions],
         hessian: Optional[Callable[..., ch.Tensor]] = None,
-    ) -> Optional[torch.optim.lr_scheduler.LRScheduler]:
+    ) -> Optional[lr_scheduler.LRScheduler]:
         """Create the learning-rate scheduler of one optimizer, or None.
 
         Args:
@@ -587,7 +585,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
     def _build_scheduler(
         self,
         hp: base.DelphiConfig,
-        optimizer: torch.optim.Optimizer,
+        optimizer: optim.Optimizer,
         options: schedulers_configs.SchedulerOptions,
         hessian: Optional[Callable[..., ch.Tensor]] = None,
     ):
@@ -684,10 +682,10 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     def _with_warmup(
         self,
-        optimizer: torch.optim.Optimizer,
+        optimizer: optim.Optimizer,
         options: schedulers_configs.SchedulerOptions,
-        base_schedule: torch.optim.lr_scheduler.LRScheduler,
-    ) -> torch.optim.lr_scheduler.LRScheduler:
+        base_schedule: lr_scheduler.LRScheduler,
+    ) -> lr_scheduler.LRScheduler:
         """Prepend a linear warmup phase to a scheduler when configured.
 
         Args:
@@ -699,19 +697,17 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             ``base_schedule`` unchanged, or a SequentialLR that warms up first.
         """
         warmup_steps = options.warmup_steps
-        is_plateau = isinstance(
-            base_schedule, torch.optim.lr_scheduler.ReduceLROnPlateau
-        )
+        is_plateau = isinstance(base_schedule, lr_scheduler.ReduceLROnPlateau)
         if warmup_steps <= 0 or is_plateau:
             return base_schedule
 
-        warmup = torch.optim.lr_scheduler.LinearLR(
+        warmup = lr_scheduler.LinearLR(
             optimizer,
             start_factor=1e-8,
             end_factor=1.0,
             total_iters=warmup_steps,
         )
-        return torch.optim.lr_scheduler.SequentialLR(
+        return lr_scheduler.SequentialLR(
             optimizer,
             schedulers=[warmup, base_schedule],
             milestones=[warmup_steps],
@@ -830,7 +826,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """Hook called before each phase, once its run is seeded."""
 
     def step_pre_hook(
-        self, optimizer: torch.optim.Optimizer, args: tuple, kwargs: dict
+        self, optimizer: optim.Optimizer, args: tuple, kwargs: dict
     ) -> None:  # pylint: disable=unused-argument
         """Hook called when optimizer.step is entered, before it runs.
 
@@ -841,7 +837,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         """
 
     def step_post_hook(
-        self, optimizer: torch.optim.Optimizer, args: tuple, kwargs: dict
+        self, optimizer: optim.Optimizer, args: tuple, kwargs: dict
     ) -> None:  # pylint: disable=unused-argument
         """Hook called after each optimizer step."""
 
@@ -880,8 +876,8 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
 
     def _run_trainer(
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         *,
         callbacks: Optional[callbacks_module.Callbacks] = None,
         config: Optional[base.DelphiConfig] = None,

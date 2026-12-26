@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.distributions.truncated import truncated_continuous_bernoulli
@@ -31,7 +31,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_continuous_bernoulli.TruncatedContinuousBernoulli,
-        target=torch.distributions.ContinuousBernoulli(probs),
+        target=distributions.ContinuousBernoulli(probs),
         phi=phi,
         parameter="probs_",
         empirical=helpers.untruncated_mle(
@@ -58,7 +58,7 @@ def test_two_dimensions(known):
     probs = ch.tensor([0.8, 0.3])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.ContinuousBernoulli(probs),
+        distributions.ContinuousBernoulli(probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 1.0),
     )
@@ -78,7 +78,7 @@ def test_two_dimensions_random_half_space(known):
     probs = ch.tensor([0.8, 0.3])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.ContinuousBernoulli(probs),
+        distributions.ContinuousBernoulli(probs),
         target_alpha=(0.15, 0.25),
         bounds=(-50.0, 50.0),
     )
@@ -128,7 +128,7 @@ def test_ten_dimensions_sum_threshold(known):
     probs = ch.linspace(0.2, 0.8, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.ContinuousBernoulli(probs),
+        distributions.ContinuousBernoulli(probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 10.0),
     )
@@ -146,8 +146,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_continuous_bernoulli.TruncatedContinuousBernoulli,
         targets=(
-            torch.distributions.ContinuousBernoulli(ch.tensor([0.2])),
-            torch.distributions.ContinuousBernoulli(ch.tensor([0.8])),
+            distributions.ContinuousBernoulli(ch.tensor([0.2])),
+            distributions.ContinuousBernoulli(ch.tensor([0.8])),
         ),
         phi=lambda z: (z[:, 0] > 0.3) & (z[:, 0] < 0.7),
         parameter="probs_",
@@ -166,7 +166,7 @@ def test_twenty_dimensions_sum_threshold():
     probs = ch.linspace(0.2, 0.8, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.ContinuousBernoulli(probs),
+        distributions.ContinuousBernoulli(probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 20.0),
     )

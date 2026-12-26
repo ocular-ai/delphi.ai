@@ -7,7 +7,8 @@ from cox.store import Store
 import pydantic
 import pytest
 import torch as ch
-import torch.utils.data
+from torch import nn
+from torch.utils import data
 
 from delphi import callbacks, delphi, training
 from delphi import trainer as trainer_lib
@@ -34,7 +35,7 @@ class Mean(delphi.DelphiModel[base.DelphiConfig]):
 
     def __init__(self, hyperparameters: dict):
         super().__init__(hyperparameters=hyperparameters)
-        self.mu = ch.nn.Parameter(ch.zeros(1))
+        self.mu = nn.Parameter(ch.zeros(1))
         self.criterion = lambda pred, targ: ((pred - targ) ** 2).mean()
 
     def forward(self, x):
@@ -50,13 +51,11 @@ class AdoptingMean(Mean):
             self.mu.copy_(procedure.final.avg_params)
 
 
-def _loader(batches: int = 10) -> torch.utils.data.DataLoader:
+def _loader(batches: int = 10) -> data.DataLoader:
     ch.manual_seed(0)
     n = 20 * batches
     samples = _TARGET + 0.1 * ch.randn(n)
-    return torch.utils.data.DataLoader(
-        torch.utils.data.TensorDataset(ch.zeros(n, 1), samples), batch_size=20
-    )
+    return data.DataLoader(data.TensorDataset(ch.zeros(n, 1), samples), batch_size=20)
 
 
 class Recorder:

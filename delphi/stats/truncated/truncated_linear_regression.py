@@ -37,7 +37,7 @@ import math
 from typing import ClassVar, Optional, Union, cast
 
 import torch as ch
-import torch.autograd.functional
+from torch.autograd import functional
 
 from delphi.base import errors, papers
 from delphi.configs import base, optimizers
@@ -706,7 +706,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         params = self._trained_weight(estimate)
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         information = X.size(0) * self._information(params)
-        jacobian = torch.autograd.functional.jacobian(self._flat_estimates, params)
+        jacobian = functional.jacobian(self._flat_estimates, params)
         covariance = jacobian @ ch.linalg.solve(information, jacobian.T)  # pylint: disable=not-callable
         return (covariance + covariance.T) / 2
 

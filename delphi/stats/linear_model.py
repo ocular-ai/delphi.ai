@@ -10,7 +10,7 @@ import logging
 from typing import Generic, Optional, TypeVar, Union
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.stats import linear
@@ -66,7 +66,7 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
     # Created by register_buffer below, which pylint and mypy cannot see.
     emp_weight: Optional[ch.Tensor]
     # Created by register_parameter during fit, which mypy cannot see.
-    weight: torch.nn.Parameter
+    weight: nn.Parameter
 
     def __init__(
         self,

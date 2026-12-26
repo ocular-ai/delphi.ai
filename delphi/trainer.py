@@ -13,8 +13,10 @@ import warnings
 
 from cox.store import Store
 import torch as ch
-import torch.optim.lr_scheduler
-import torch.utils.data
+from torch import optim
+from torch.nn import utils
+from torch.optim import lr_scheduler
+from torch.utils import data
 
 from delphi import callbacks as callbacks_module
 from delphi import delphi
@@ -115,8 +117,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     def fit(  # pylint: disable=too-many-arguments
         cls,
         model: delphi.DelphiModel,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         *,
         callbacks: Optional[callbacks_module.Callbacks] = None,
         config=None,
@@ -239,8 +241,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def train_model(
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         store: Optional[Store] = None,
         checkpoint: Optional[dict] = None,
     ) -> ProcedureResult:
@@ -265,8 +267,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def run(  # pylint: disable=too-many-arguments
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         *,
         store: Optional[Store] = None,
         checkpoint: Optional[dict] = None,
@@ -329,8 +331,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def _run_procedure(
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         checkpoint: Optional[dict],
     ) -> ProcedureResult:
         """Run the warm start and the phases, and return their record."""
@@ -362,8 +364,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def _run_warm_start(
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         checkpoint: Optional[dict],
     ) -> Optional[RunResult]:
         """Run the planned warm start, or take its record from a checkpoint.
@@ -486,12 +488,12 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             return None
         self._hooked = True
 
-        def watch(role: str, optimizer: ch.optim.Optimizer):
+        def watch(role: str, optimizer: optim.Optimizer):
             def after_step(_optimizer, _args, _kwargs) -> None:
                 self._emit_update(role)
                 schedule = self.model.schedules.get(role)
                 if schedule is not None and not isinstance(
-                    schedule, ch.optim.lr_scheduler.ReduceLROnPlateau
+                    schedule, lr_scheduler.ReduceLROnPlateau
                 ):
                     schedule.step()
 
@@ -503,8 +505,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def _train_phases(
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         checkpoint: Optional[dict],
     ) -> tuple[
         tuple[RunResult, ...],
@@ -568,8 +570,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     def _run_stage(
         self,
         stage: Stage,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
     ) -> RunResult:
         """Run a stage without changing the model's estimator config."""
         self._reset_run_state()
@@ -614,8 +616,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def _run_epochs(
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         checkpoint: Optional[dict],
     ) -> None:
         """Run epochs of the current stage until a stop condition is met."""
@@ -693,8 +695,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def run_epoch(
         self,
-        loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader] = None,
+        loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader] = None,
     ) -> tuple[Optional[float], dict[str, float]]:
         """Run one full epoch and return ``(avg_loss, metrics_dict)``.
 
@@ -849,7 +851,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         if self.settings.record_params_every == 0:
             return
 
-        param_vec = ch.nn.utils.parameters_to_vector(
+        param_vec = utils.parameters_to_vector(
             [p.contiguous() for p in self.model.parameters() if p.requires_grad]
         ).detach()
         decay = self.settings.ema_decay
@@ -926,7 +928,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             )
         return self.limit is not None or self.convergence is not None
 
-    def _validate(self, val_loader: Optional[torch.utils.data.DataLoader]) -> None:
+    def _validate(self, val_loader: Optional[data.DataLoader]) -> None:
         """Run mid-epoch validation if the configured interval has been reached.
 
         No-op when the model is not training, ``val_loader`` is ``None``,
@@ -1017,7 +1019,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     @ch.no_grad()
     def _val_epoch(
         self,
-        val_loader: Optional[torch.utils.data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         *,
         end_of_epoch: bool = True,
     ) -> tuple[Optional[float], dict[str, float]]:
@@ -1126,9 +1128,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         """Return the training metrics' running sums and counts by name."""
         return {name: vars(meter) for name, meter in self._train_meters.items()}
 
-    def _resume(
-        self, checkpoint: dict, val_loader: Optional[torch.utils.data.DataLoader]
-    ) -> None:
+    def _resume(self, checkpoint: dict, val_loader: Optional[data.DataLoader]) -> None:
         """Restore the stage's state from a checkpoint, before its first epoch.
 
         A checkpoint from before roles carries the epoch, weights and
@@ -1272,9 +1272,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self.logger.info("Restored model weights from best checkpoint.")
 
     @ch.no_grad()
-    def eval_model(
-        self, loader: torch.utils.data.DataLoader, store: Optional[Store] = None
-    ):
+    def eval_model(self, loader: data.DataLoader, store: Optional[Store] = None):
         """Evaluate the model on a held-out set and return metrics.
 
         Args:
@@ -1348,7 +1346,7 @@ def _saved_in_warm_start(checkpoint: dict) -> bool:
     )
 
 
-def _count_batches(loader: Optional[torch.utils.data.DataLoader]) -> Optional[int]:
+def _count_batches(loader: Optional[data.DataLoader]) -> Optional[int]:
     """Return the batches per epoch: one without a loader, None if unsized."""
     if loader is None:
         return 1

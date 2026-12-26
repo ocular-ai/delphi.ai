@@ -8,8 +8,8 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.distributions
-import torch.distributions.kl
+from torch import distributions
+from torch.distributions import kl
 
 from delphi.distributions.truncated import (
     unknown_truncated_multivariate_normal_known_covariance,
@@ -31,16 +31,16 @@ def _recovers(
     phi: helpers.Oracle,
     tolerances: Optional[dict[str, float]] = None,
 ) -> None:
-    target = torch.distributions.MultivariateNormal(loc, covariance_matrix)
+    target = distributions.MultivariateNormal(loc, covariance_matrix)
     model = _ESTIMATOR(covariance_matrix)
     unknown_truncation.assert_recovers(
         model,
         target,
         phi,
-        estimate=lambda name: torch.distributions.MultivariateNormal(
+        estimate=lambda name: distributions.MultivariateNormal(
             getattr(model, f"{name}_loc_"), covariance_matrix
         ),
-        baseline=lambda s: torch.distributions.MultivariateNormal(
+        baseline=lambda s: distributions.MultivariateNormal(
             s.mean(0), covariance_matrix
         ),
         tolerances=tolerances,
@@ -103,7 +103,7 @@ def test_sierpinski_pair_is_told_apart():
     """Figure 1's two Gaussians leave samples whose means nearly coincide."""
     phi = truncation_sets.sierpinski(3)
     targets = tuple(
-        torch.distributions.MultivariateNormal(ch.tensor(loc), ch.eye(2))
+        distributions.MultivariateNormal(ch.tensor(loc), ch.eye(2))
         for loc in _FIGURE_ONE_MEANS
     )
     fits, naive = [], []
@@ -113,20 +113,18 @@ def test_sierpinski_pair_is_told_apart():
         model = _ESTIMATOR(ch.eye(2), sample.alpha)
         model.fit(sample.S)
         fits.append(model)
-        naive.append(
-            torch.distributions.MultivariateNormal(sample.S.mean(0), ch.eye(2))
-        )
+        naive.append(distributions.MultivariateNormal(sample.S.mean(0), ch.eye(2)))
     for name in helpers.TOLERANCES:
         helpers.assert_distinguishes(
             targets=targets,
             recovered=tuple(
-                torch.distributions.MultivariateNormal(
+                distributions.MultivariateNormal(
                     getattr(fit, f"{name}_loc_"), ch.eye(2)
                 )
                 for fit in fits
             ),
             naive=(naive[0], naive[1]),
-            divergence=torch.distributions.kl.kl_divergence,
+            divergence=kl.kl_divergence,
         )
 
 

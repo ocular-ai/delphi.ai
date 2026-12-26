@@ -23,7 +23,7 @@ needs the reference only smooth with respect to the truth, not close to it.
 from typing import Literal, Optional, Union
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.configs import base
@@ -79,7 +79,7 @@ def positive_unlabeled_sample(
 
 def learn_truncation_set(
     positive: ch.Tensor,
-    unlabeled: Union[ch.Tensor, torch.distributions.Distribution],
+    unlabeled: Union[ch.Tensor, distributions.Distribution],
     polynomial: polynomial_lib.Polynomial,
     *,
     learner: Literal["pu", "constrained"] = "pu",

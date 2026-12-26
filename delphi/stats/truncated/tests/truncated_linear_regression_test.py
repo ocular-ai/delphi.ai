@@ -25,8 +25,8 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.autograd.functional
-import torch.nn.functional
+from torch.autograd import functional
+from torch.nn import functional as nn_functional
 
 from delphi import oracle
 from delphi.configs.stats.truncated import regression as regression_configs
@@ -517,7 +517,7 @@ _DYNAMICS: dict[str, Callable[[], regression.Simulation]] = {
     "5d_random_half_space": _dynamics_case(
         _symmetric_transition(5),
         _half_spaces(
-            torch.nn.functional.normalize(
+            nn_functional.normalize(
                 ch.randn(5, generator=ch.Generator().manual_seed(2)), dim=0
             )
         ),
@@ -831,11 +831,11 @@ def test_unknown_variance_covariance_inverts_the_exact_information():
     weight = ch.cat([model.avg_coef_.flatten(), model.avg_intercept_])
     natural_params = ch.cat([weight / variance, 1.0 / variance])
     design, y = _design_and_responses(simulation)
-    hessian = torch.autograd.functional.hessian(
+    hessian = functional.hessian(
         lambda theta: _truncated_nll_unknown_variance(theta, design, y, _UNION_2D),
         natural_params,
     )
-    jacobian = torch.autograd.functional.jacobian(
+    jacobian = functional.jacobian(
         lambda theta: ch.cat([theta[:-1], ch.ones(1)]) / theta[-1], natural_params
     )
     n = design.size(0)
@@ -852,7 +852,7 @@ def test_known_variance_covariance_inverts_the_exact_information():
     ).fit(simulation.X, simulation.y)
     weight = ch.cat([model.avg_coef_.flatten(), model.avg_intercept_]).double()
     design, y = _design_and_responses(simulation)
-    hessian = torch.autograd.functional.hessian(
+    hessian = functional.hessian(
         lambda theta: _truncated_nll_known_variance(
             theta, design, y, simulation.noise_var, _UNION_2D
         ),

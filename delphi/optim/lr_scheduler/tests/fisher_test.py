@@ -5,12 +5,13 @@ import io
 
 import pytest
 import torch as ch
+from torch import nn, optim
 
 from delphi.optim.lr_scheduler import fisher
 
 
 def _optimizer():
-    return ch.optim.SGD([ch.nn.Parameter(ch.zeros(1))], lr=1.0)
+    return optim.SGD([nn.Parameter(ch.zeros(1))], lr=1.0)
 
 
 def _rate(schedule):

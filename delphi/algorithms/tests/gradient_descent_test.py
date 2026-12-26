@@ -5,7 +5,7 @@ import math
 import warnings
 
 import pytest
-import torch as ch
+from torch import optim
 
 from delphi.algorithms import gradient_descent
 from delphi.algorithms.tests import quadratic
@@ -57,7 +57,7 @@ def test_a_registered_optimizer_honors_grad_tol():
     class Registered(quadratic.Quadratic):
         """Owns its registration."""
 
-    Registered.register_optimizer("mine", lambda _, params: ch.optim.SGD(params, lr=1))
+    Registered.register_optimizer("mine", lambda _, params: optim.SGD(params, lr=1))
     model = Registered(optimizer="mine", early_stopping=True, grad_tol=1.0)
     algorithm = gradient_descent.GradientDescent(model.stage(), model)
     assert algorithm.step(1.5).stop_reason.converged

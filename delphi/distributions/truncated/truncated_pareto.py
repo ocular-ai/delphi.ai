@@ -6,8 +6,8 @@ from functools import partial
 from typing import Optional
 
 import torch as ch
-import torch.distributions.transforms
-import torch.nn
+from torch import nn
+from torch.distributions import transforms
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -59,16 +59,16 @@ class TruncatedPareto(
         """Bind the known scale into the distribution."""
         return partial(pareto.Pareto, self.scale), pareto.Pareto.calc_suff_stat
 
-    def _truncation_set_transform(self) -> torch.distributions.transforms.Transform:
+    def _truncation_set_transform(self) -> transforms.Transform:
         """Learn the set in log x, where the heavy right tail is tame."""
-        return torch.distributions.transforms.ExpTransform().inv
+        return transforms.ExpTransform().inv
 
     def _calc_emp_model(self):
         """Initialize theta at the MLE tail index ``1 / mean(log(x / scale))``."""
         dataset_s = self.train_loader_.dataset.S
         emp_alpha = 1.0 / (ch.log(dataset_s) - ch.log(self.scale)).mean(0)
         self.emp_theta = pareto.Pareto.to_natural(emp_alpha)
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Clamp theta below -1, so the tail index is positive."""

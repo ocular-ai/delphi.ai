@@ -18,8 +18,8 @@ import math
 from typing import Optional
 
 import torch as ch
-import torch.nn.utils
-import torch.optim
+from torch import optim
+from torch.nn import utils
 from torch.optim.optimizer import ParamsT
 
 from delphi.base import errors
@@ -87,7 +87,7 @@ class NewtonDiagnostics:
     repaired: bool
 
 
-class Newton(torch.optim.Optimizer):
+class Newton(optim.Optimizer):
     """Damped Newton with a single joint solve over all trainable parameters.
 
     A step with decrement above the damping threshold is scaled by
@@ -205,7 +205,7 @@ class Newton(torch.optim.Optimizer):
             raise errors.EstimationError(
                 "Newton received a nonfinite loss or gradient."
             )
-        point = torch.nn.utils.parameters_to_vector(params).detach()
+        point = utils.parameters_to_vector(params).detach()
         direction, squared, repaired = self._direction(
             point.view_as(params[0]) if len(params) == 1 else point, grad
         )

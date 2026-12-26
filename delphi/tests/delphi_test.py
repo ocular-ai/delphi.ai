@@ -6,6 +6,8 @@ from typing import Literal
 import pydantic
 import pytest
 import torch
+from torch import nn, optim
+from torch.optim import lr_scheduler
 
 from delphi import delphi
 from delphi.algorithms import plan
@@ -25,7 +27,7 @@ class Model(delphi.DelphiModel[regression.TruncatedRegressionConfig]):
 
     def __init__(self, hyperparameters: base.Hyperparameters):
         super().__init__(hyperparameters=hyperparameters)
-        self.linear = torch.nn.Linear(2, 1)
+        self.linear = nn.Linear(2, 1)
 
 
 class SiblingModel(delphi.DelphiModel[regression.TruncatedRegressionConfig]):
@@ -40,16 +42,16 @@ class SiblingModel(delphi.DelphiModel[regression.TruncatedRegressionConfig]):
 
     def __init__(self, hyperparameters: base.Hyperparameters):
         super().__init__(hyperparameters=hyperparameters)
-        self.linear = torch.nn.Linear(2, 1)
+        self.linear = nn.Linear(2, 1)
 
 
 def test_builtin_optimizers_build_from_their_sections() -> None:
     """Each built-in is constructed without needing a registered factory."""
-    targets: dict[str, type[torch.optim.Optimizer]] = {
-        "sgd": torch.optim.SGD,
-        "adam": torch.optim.Adam,
-        "adamw": torch.optim.AdamW,
-        "lbfgs": torch.optim.LBFGS,
+    targets: dict[str, type[optim.Optimizer]] = {
+        "sgd": optim.SGD,
+        "adam": optim.Adam,
+        "adamw": optim.AdamW,
+        "lbfgs": optim.LBFGS,
     }
     for name, target in targets.items():
         optimizer, schedule = Model(
@@ -114,19 +116,19 @@ def test_global_registration_reaches_models_defined_earlier() -> None:
     at class-definition time is what makes it work.
     """
     delphi.DelphiModel.register_optimizer(
-        "late_probe", lambda model, params: torch.optim.RMSprop(params, lr=0.3)
+        "late_probe", lambda model, params: optim.RMSprop(params, lr=0.3)
     )
     optimizer, _ = Model(
         {"optimizer": {"name": "late_probe", "scheduler": None}}
     ).make_optimizer_and_schedule()
-    assert isinstance(optimizer, torch.optim.RMSprop)
+    assert isinstance(optimizer, optim.RMSprop)
 
 
 def test_registration_does_not_leak_to_siblings_or_the_base() -> None:
     """One model's factory stays its own; a child still inherits it."""
 
     def factory(model, params):  # pylint: disable=unused-argument
-        return torch.optim.RMSprop(params, lr=0.1)
+        return optim.RMSprop(params, lr=0.1)
 
     class Child(Model):
         """Inherits Model's registrations, which is intended."""
@@ -149,7 +151,7 @@ def test_registered_factory_overrides_a_builtin_for_that_model_only() -> None:
         """Replaces SGD for itself alone."""
 
     Overriding.register_optimizer(
-        "sgd", lambda model, params: torch.optim.RMSprop(params, lr=0.9)
+        "sgd", lambda model, params: optim.RMSprop(params, lr=0.9)
     )
     overridden, _ = Overriding(
         {"optimizer": {"name": "sgd", "scheduler": None}}
@@ -157,8 +159,8 @@ def test_registered_factory_overrides_a_builtin_for_that_model_only() -> None:
     untouched, _ = Model(
         {"optimizer": {"name": "sgd", "scheduler": None}}
     ).make_optimizer_and_schedule()
-    assert isinstance(overridden, torch.optim.RMSprop)
-    assert isinstance(untouched, torch.optim.SGD)
+    assert isinstance(overridden, optim.RMSprop)
+    assert isinstance(untouched, optim.SGD)
 
 
 def test_unknown_optimizer_raises() -> None:
@@ -248,8 +250,8 @@ class Scalars(delphi.DelphiModel[base.DelphiConfig]):
 
     def __init__(self, hyperparameters: base.Hyperparameters = None):
         super().__init__(hyperparameters=hyperparameters)
-        self.first = torch.nn.Parameter(torch.zeros(1))
-        self.second = torch.nn.Parameter(torch.zeros(1))
+        self.first = nn.Parameter(torch.zeros(1))
+        self.second = nn.Parameter(torch.zeros(1))
 
     def parameter_groups_for(self, role: str) -> list[dict]:
         """Give each named role its own scalar, and main both."""
@@ -289,7 +291,7 @@ def test_roles_get_their_own_schedulers() -> None:
         }
     )
     model.make_optimizer_and_schedule()
-    assert isinstance(model.schedules["first"], torch.optim.lr_scheduler.StepLR)
+    assert isinstance(model.schedules["first"], lr_scheduler.StepLR)
     assert model.schedules["second"] is None
     assert model.schedules["first"].optimizer is model.optimizers["first"]
 
@@ -310,8 +312,8 @@ class Gan(Scalars):
 
     def configure_optimizers(self):
         return {
-            "generator": torch.optim.Adam([self.first], lr=2e-4),
-            "discriminator": torch.optim.Adam([self.second], lr=1e-4),
+            "generator": optim.Adam([self.first], lr=2e-4),
+            "discriminator": optim.Adam([self.second], lr=1e-4),
         }
 
 
@@ -327,7 +329,7 @@ def test_configure_optimizers_may_return_one_optimizer_or_none() -> None:
         """A single optimizer of its own."""
 
         def configure_optimizers(self):
-            return torch.optim.SGD([self.first], lr=0.5)
+            return optim.SGD([self.first], lr=0.5)
 
     class Solver(Scalars):
         """A solver that owns its updates."""
@@ -358,7 +360,7 @@ def test_an_override_may_read_its_options_from_the_config() -> None:
 
         def configure_optimizers(self):
             options = self.optimizer_options()
-            return torch.optim.SGD([self.first], lr=options.lr)
+            return optim.SGD([self.first], lr=options.lr)
 
     model = Tuned({"optimizer": {"name": "sgd", "lr": 0.25}})
     optimizer, _ = model.make_optimizer_and_schedule()
@@ -382,7 +384,7 @@ def test_a_registered_factory_receives_its_validated_options() -> None:
 
     Registered.register_optimizer(
         "rms",
-        lambda model, params, options: torch.optim.RMSprop(
+        lambda model, params, options: optim.RMSprop(
             params, lr=options.lr, alpha=options.alpha
         ),
         schema=RMSpropOptions,
@@ -398,10 +400,10 @@ def test_a_registered_factory_receives_its_validated_options() -> None:
     )
     model.make_optimizer_and_schedule()
     first = model.optimizers["first"]
-    assert isinstance(first, torch.optim.RMSprop)
+    assert isinstance(first, optim.RMSprop)
     assert (first.param_groups[0]["alpha"], first.param_groups[0]["lr"]) == (0.5, 0.01)
     assert first.param_groups[0]["params"] == [model.first]
-    assert isinstance(model.optimizers["second"], torch.optim.SGD)
+    assert isinstance(model.optimizers["second"], optim.SGD)
     assert model._optimizer_entry("rms").stop == ("gradient_norm",)  # pylint: disable=protected-access
     with pytest.raises(pydantic.ValidationError, match="alpha"):
         Registered({"optimizer": {"name": "rms", "alpha": -1.0}})
@@ -422,8 +424,8 @@ def test_building_optimizers_leaves_the_config_and_later_fits_unchanged() -> Non
     assert given == before
     assert optimizer.param_groups[0]["lr"] == 0.1
     swapped = Scalars({"optimizer": "adam", "epochs": 3})
-    assert isinstance(swapped.make_optimizer_and_schedule()[0], torch.optim.Adam)
-    assert isinstance(Scalars(given).make_optimizer_and_schedule()[0], torch.optim.SGD)
+    assert isinstance(swapped.make_optimizer_and_schedule()[0], optim.Adam)
+    assert isinstance(Scalars(given).make_optimizer_and_schedule()[0], optim.SGD)
 
 
 class LayeredConfig(base.DelphiConfig):
@@ -442,7 +444,7 @@ def test_a_registered_schema_keeps_estimator_defaults_in_any_config() -> None:
 
     Registered.register_optimizer(
         "rms",
-        lambda model, params, options: torch.optim.RMSprop(params, lr=options.lr),
+        lambda model, params, options: optim.RMSprop(params, lr=options.lr),
         schema=RMSpropOptions,
     )
     given = {"optimizer": {"name": "rms", "alpha": 0.5}, "iterations": 3}

@@ -2,8 +2,8 @@
 """Tests for the truncated normal with known variance."""
 
 import torch as ch
-import torch.distributions
-import torch.distributions.kl
+from torch import distributions
+from torch.distributions import kl
 
 from delphi.distributions.truncated import truncated_normal_known_variance
 from delphi.distributions.truncated.tests import helpers
@@ -15,7 +15,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 def test_one_dimension(known):
     ch.manual_seed(0)
     covariance_matrix = ch.eye(1)
-    target = torch.distributions.MultivariateNormal(ch.zeros(1), covariance_matrix)
+    target = distributions.MultivariateNormal(ch.zeros(1), covariance_matrix)
     left = ch.tensor([0.0])
 
     def phi(x):
@@ -53,9 +53,9 @@ def test_one_dimension(known):
         )
 
     helpers.assert_recovers(
-        estimate=lambda name: torch.distributions.MultivariateNormal(
+        estimate=lambda name: distributions.MultivariateNormal(
             getattr(truncated, f"{name}_loc_") + emp_loc, covariance_matrix
         ),
-        divergence=lambda fitted: torch.distributions.kl.kl_divergence(fitted, target),
-        baseline=torch.distributions.MultivariateNormal(emp_loc, covariance_matrix),
+        divergence=lambda fitted: kl.kl_divergence(fitted, target),
+        baseline=distributions.MultivariateNormal(emp_loc, covariance_matrix),
     )

@@ -18,7 +18,7 @@ that degree, and truncating to a lower degree stays a prefix.
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.sampling import rng
 from delphi.torchnomials import polynomial
@@ -45,7 +45,7 @@ class EmpiricalOrthonormal(polynomial.Polynomial):
     def __init__(
         self,
         base: polynomial.Polynomial,
-        reference: torch.distributions.Distribution,
+        reference: distributions.Distribution,
         num_samples: Optional[int] = None,
         seed: int = 0,
         *,
@@ -99,6 +99,6 @@ class EmpiricalOrthonormal(polynomial.Polynomial):
         """Return ones: the basis is orthonormal under the reference draws."""
         return ch.ones(self.num_terms, dtype=ch.float64)
 
-    def weight(self) -> torch.distributions.Distribution:
+    def weight(self) -> distributions.Distribution:
         """Return the reference distribution."""
         return self.reference

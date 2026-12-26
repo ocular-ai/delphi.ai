@@ -15,8 +15,8 @@ import math
 from typing import Any, Generic, Optional, TypeVar
 
 import torch as ch
-import torch.nn
-import torch.utils.data
+from torch import nn
+from torch.utils import data
 
 from delphi import callbacks as callbacks_module
 from delphi import trainer as trainer_lib
@@ -109,7 +109,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.projection_set: Optional[projection_set.ProjectionSet] = None
         # Seeds the draws that must repeat on every call, as evaluate's.
         self._fixed_seed = rng.draw_seed(self.generator)
-        self._train_loader: Optional[torch.utils.data.DataLoader] = None
+        self._train_loader: Optional[data.DataLoader] = None
         self._data: Optional[tuple[ch.Tensor, ch.Tensor]] = None
         self.sampler: Any = None
         # The last Newton step's squared decrement, and the doublings so far.
@@ -152,7 +152,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             weight: The start, shaped (d + 1, k), in the descent's
                 coordinates.
         """
-        self.register_parameter("weight", torch.nn.Parameter(weight.clone()))
+        self.register_parameter("weight", nn.Parameter(weight.clone()))
 
     def _constrained_projection_set(
         self,
@@ -289,8 +289,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         if config.val > 0.0:
             return datasets.make_train_and_val(config, X, y, self.generator)
         batch_size = X.size(0) if config.batch_size == -1 else config.batch_size
-        dataset = torch.utils.data.TensorDataset(X, y)
-        train_loader = torch.utils.data.DataLoader(
+        dataset = data.TensorDataset(X, y)
+        train_loader = data.DataLoader(
             dataset,
             sampler=datasets.batch_sampler(
                 dataset, batch_size, config.shuffle, self.generator

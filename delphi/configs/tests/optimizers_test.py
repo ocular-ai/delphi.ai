@@ -7,7 +7,8 @@ import warnings
 
 import pydantic
 import pytest
-import torch
+from torch import optim
+from torch.optim import lr_scheduler
 
 from delphi.configs import base, optimizers, schedulers, stopping
 from delphi.configs.distributions.truncated import (
@@ -19,19 +20,19 @@ from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
 
 TORCH_TARGETS = {
-    "sgd": torch.optim.SGD,
-    "adam": torch.optim.Adam,
-    "adamw": torch.optim.AdamW,
-    "lbfgs": torch.optim.LBFGS,
+    "sgd": optim.SGD,
+    "adam": optim.Adam,
+    "adamw": optim.AdamW,
+    "lbfgs": optim.LBFGS,
 }
 SCHEDULER_TARGETS = {
-    "step": torch.optim.lr_scheduler.StepLR,
-    "multi_step": torch.optim.lr_scheduler.MultiStepLR,
-    "exponential": torch.optim.lr_scheduler.ExponentialLR,
-    "cosine": torch.optim.lr_scheduler.CosineAnnealingLR,
-    "linear": torch.optim.lr_scheduler.LinearLR,
-    "cyclic": torch.optim.lr_scheduler.CyclicLR,
-    "reduce_on_plateau": torch.optim.lr_scheduler.ReduceLROnPlateau,
+    "step": lr_scheduler.StepLR,
+    "multi_step": lr_scheduler.MultiStepLR,
+    "exponential": lr_scheduler.ExponentialLR,
+    "cosine": lr_scheduler.CosineAnnealingLR,
+    "linear": lr_scheduler.LinearLR,
+    "cyclic": lr_scheduler.CyclicLR,
+    "reduce_on_plateau": lr_scheduler.ReduceLROnPlateau,
     "inverse_time": inverse_time.InverseTimeLR,
     "fisher": fisher.FisherLR,
 }

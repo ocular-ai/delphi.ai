@@ -13,7 +13,7 @@ import contextlib
 from typing import Any, Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 # Exclusive bound of a drawn seed, which manual_seed takes as an int64.
 _SEED_BOUND = 2**62
@@ -83,7 +83,7 @@ def fork(generator: Optional[ch.Generator]) -> Iterator[None]:
 
 
 def sample(
-    distribution: torch.distributions.Distribution,
+    distribution: distributions.Distribution,
     sample_shape: Sequence[int] = (),
     generator: Optional[ch.Generator] = None,
 ) -> ch.Tensor:

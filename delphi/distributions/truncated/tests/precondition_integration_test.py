@@ -3,6 +3,7 @@
 
 import pytest
 import torch as ch
+from torch import distributions
 
 from delphi.base import errors
 from delphi.distributions.truncated import (
@@ -90,7 +91,7 @@ def _gaussian_step(samples, precondition):
 
 def test_gaussian_preconditions_mean_and_precision_together():
     """A joint solve mixes the two separately registered parameter blocks."""
-    target = ch.distributions.MultivariateNormal(
+    target = distributions.MultivariateNormal(
         ch.tensor([1.0, 0.0], dtype=ch.float64),
         ch.tensor([[1.0, 0.5], [0.5, 1.0]], dtype=ch.float64),
     )

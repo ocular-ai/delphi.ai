@@ -7,7 +7,8 @@ from typing import Optional
 import warnings
 
 import torch as ch
-import torch.optim
+from torch import optim
+from torch.nn import utils
 
 from delphi import delphi, training
 from delphi.algorithms import base, convergence, phases, projector
@@ -49,7 +50,7 @@ class GradientDescent(base.Algorithm):
         model.validate_before_training()
         if optimizer is None:
             raise RuntimeError("GradientDescent needs the model's main optimizer.")
-        self.optimizer: torch.optim.Optimizer = optimizer
+        self.optimizer: optim.Optimizer = optimizer
         # The model restores its mathematical domain first. Optimizer hooks
         # run once per actual step, including direct calls to optimizer.step.
         if self.projector is not None:
@@ -219,7 +220,7 @@ class GradientDescent(base.Algorithm):
     def _clip(self) -> None:
         limit = self.hp.max_grad_norm
         if limit is not None:
-            ch.nn.utils.clip_grad_norm_(self.model.parameters(), limit)
+            utils.clip_grad_norm_(self.model.parameters(), limit)
 
     def _closure(self, batch: object) -> Callable[[], ch.Tensor]:
         """Recompute gradients at the current iterate on each evaluation."""

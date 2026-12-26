@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.distributions.truncated import truncated_exponential
@@ -26,7 +26,7 @@ def _recovers(
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_exponential.TruncatedExponential,
-        target=torch.distributions.Exponential(rate),
+        target=distributions.Exponential(rate),
         phi=phi,
         parameter="rate_",
         empirical=lambda s: 1.0 / s.mean(0),
@@ -53,7 +53,7 @@ def test_two_dimensions(known):
     rate = ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.15, 0.25),
     )
     _recovers(
@@ -68,7 +68,7 @@ def test_twenty_dimensions(known):
     rate = 2 * ch.ones(20)
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.15, 0.25),
     )
     _recovers(
@@ -84,7 +84,7 @@ def test_two_dimensions_random_half_space(known):
     rate = ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 1, 2),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         bounds=(-25.0, 25.0),
     )
     _recovers(
@@ -102,7 +102,7 @@ def test_two_dimensions_random_ellipsoid(known):
     rate = ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_ellipsoid, 0, 2),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         bounds=(1e-4, 1e4),
     )
     # A bounded set leaves the empirical rate far from the truth, so the lr
@@ -147,7 +147,7 @@ def test_ten_dimensions_sum_threshold(known):
     # coordinate instead of one.
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 200.0),
     )
@@ -167,7 +167,7 @@ def test_one_dimension_small_mass(known):
     # suite goes near it.
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 50.0),
     )
@@ -187,7 +187,7 @@ def test_ten_dimensions_norm_threshold(known):
     # Couples every coordinate like the sum does, and also excludes the mode.
     calibrated = truncation_sets.calibrate(
         truncation_sets.norm_threshold,
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 100.0),
     )
@@ -220,8 +220,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_exponential.TruncatedExponential,
         targets=(
-            torch.distributions.Exponential(ch.tensor([0.5])),
-            torch.distributions.Exponential(ch.tensor([1.5])),
+            distributions.Exponential(ch.tensor([0.5])),
+            distributions.Exponential(ch.tensor([1.5])),
         ),
         phi=lambda z: (z[:, 0] > 1.0) & (z[:, 0] < 1.5),
         parameter="rate_",
@@ -233,7 +233,7 @@ def test_indistinguishable_pair(known):
 def test_hessian_refuses_a_theta_with_no_mass_on_the_set():
     ch.manual_seed(0)
     sample = helpers.generate_truncated_distribution_dataset(
-        torch.distributions.Exponential(ch.tensor([1.0])), lambda z: z[:, 0] > 0.5, 2000
+        distributions.Exponential(ch.tensor([1.0])), lambda z: z[:, 0] > 0.5, 2000
     )
     model = truncated_exponential.TruncatedExponential(
         lambda z: z[:, 0] > 0.5,
@@ -248,7 +248,7 @@ def test_hessian_refuses_a_theta_with_no_mass_on_the_set():
 
 def test_unknown_truncation_adopts_the_learned_set():
     ch.manual_seed(0)
-    target = torch.distributions.Exponential(ch.tensor([1.0]))
+    target = distributions.Exponential(ch.tensor([1.0]))
     sample = helpers.generate_truncated_distribution_dataset(
         target, lambda z: z[:, 0] > 1.0, 2000
     )

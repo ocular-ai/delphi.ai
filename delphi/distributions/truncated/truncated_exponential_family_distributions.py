@@ -15,10 +15,10 @@ import math
 from typing import Any, ClassVar, Generic, Optional, TypeVar, Union, cast
 
 import torch as ch
-import torch.distributions
-import torch.distributions.constraints
-import torch.distributions.transforms
-import torch.utils.data
+from torch import distributions as torch_distributions
+from torch import nn
+from torch.distributions import constraints, transforms
+from torch.utils import data
 
 from delphi import callbacks as callbacks_module
 from delphi import oracle, trainer, truncation_set
@@ -36,7 +36,7 @@ from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transf
 from delphi.utils import constants, datasets, helpers
 
 # Called as dist(theta, dims) in losses.py on every step.
-DistributionFactory = Callable[[ch.Tensor, int], torch.distributions.Distribution]
+DistributionFactory = Callable[[ch.Tensor, int], torch_distributions.Distribution]
 
 SufficientStatistic = Callable[[ch.Tensor], ch.Tensor]
 
@@ -54,9 +54,9 @@ _T = TypeVar("_T")
 
 
 def _flatten_draws(
-    dist: torch.distributions.Distribution,
+    dist: torch_distributions.Distribution,
     generator: Optional[ch.Generator] = None,
-) -> torch.distributions.Distribution:
+) -> torch_distributions.Distribution:
     """Return dist with each draw flattened to a vector, so n draw as (n, d).
 
     The set learners and oracles take (n, d) batches, but some families draw
@@ -74,12 +74,10 @@ def _flatten_draws(
     if draw.dim() == 1:
         return dist
     if dist.batch_shape:
-        dist = torch.distributions.Independent(dist, len(dist.batch_shape))
-    return torch.distributions.TransformedDistribution(
+        dist = torch_distributions.Independent(dist, len(dist.batch_shape))
+    return torch_distributions.TransformedDistribution(
         dist,
-        torch.distributions.transforms.ReshapeTransform(
-            draw.shape, ch.Size([draw.numel()])
-        ),
+        transforms.ReshapeTransform(draw.shape, ch.Size([draw.numel()])),
     )
 
 
@@ -150,7 +148,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     dist: DistributionFactory
 
     # Created by register_parameter in _calc_emp_model, which mypy cannot see.
-    theta: torch.nn.Parameter
+    theta: nn.Parameter
 
     # Suffixes of the canonical estimates, in _canonical's order, so that
     # f"avg_{suffix}" names one. Read by summary().
@@ -213,8 +211,8 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.avg_params: Optional[ch.Tensor] = None
 
         # Attributes initialized during fit.
-        self.train_loader_: Optional[torch.utils.data.DataLoader] = None
-        self.val_loader_: Optional[torch.utils.data.DataLoader] = None
+        self.train_loader_: Optional[data.DataLoader] = None
+        self.val_loader_: Optional[data.DataLoader] = None
         self.trainer: Optional[trainer.Trainer] = None
         self.procedure: Optional[trainer.ProcedureResult] = None
         self.n_samples_: Optional[int] = None
@@ -246,28 +244,28 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self._emp_theta = value
 
     @property
-    def best_(self) -> torch.distributions.Distribution:
+    def best_(self) -> torch_distributions.Distribution:
         """The fitted distribution at the lowest-loss iterate."""
         return self._distribution_at(self.best_params, "best_params")
 
     @property
-    def final_(self) -> torch.distributions.Distribution:
+    def final_(self) -> torch_distributions.Distribution:
         """The fitted distribution at the last iterate."""
         return self._distribution_at(self.final_params, "final_params")
 
     @property
-    def ema_(self) -> torch.distributions.Distribution:
+    def ema_(self) -> torch_distributions.Distribution:
         """The fitted distribution at the exponential moving average."""
         return self._distribution_at(self.ema_params, "ema_params")
 
     @property
-    def avg_(self) -> torch.distributions.Distribution:
+    def avg_(self) -> torch_distributions.Distribution:
         """The fitted distribution at the running average."""
         return self._distribution_at(self.avg_params, "avg_params")
 
     def _distribution_at(
         self, theta: Optional[ch.Tensor], name: str
-    ) -> torch.distributions.Distribution:
+    ) -> torch_distributions.Distribution:
         """Return the family's distribution at an iterate that fit sets."""
         return self.dist(_required(theta, name).detach(), self.dims)
 
@@ -280,7 +278,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         only cost time.
         """
         # Every family takes validate_args, which DistributionFactory omits.
-        factory = cast(Callable[..., torch.distributions.Distribution], self.dist)
+        factory = cast(Callable[..., torch_distributions.Distribution], self.dist)
         return functools.partial(factory, validate_args=False)
 
     @property
@@ -397,7 +395,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             ) from e
 
         reference = _flatten_draws(reference, self.generator)
-        unlabeled: Union[ch.Tensor, torch.distributions.Distribution]
+        unlabeled: Union[ch.Tensor, torch_distributions.Distribution]
         if self.hp.truncation_set_learner == "constrained":
             unlabeled = reference
             rho = self.hp.truncation_set_tolerance
@@ -435,7 +433,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         )
 
     def _truncation_set_basis(
-        self, reference: torch.distributions.Distribution, width: int, degree: int
+        self, reference: torch_distributions.Distribution, width: int, degree: int
     ) -> polynomial.Polynomial:
         """Return the polynomial basis the truncation set is learned over.
 
@@ -469,7 +467,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     def _truncation_set_transform(
         self,
-    ) -> Optional[torch.distributions.transforms.Transform]:
+    ) -> Optional[transforms.Transform]:
         """Return the coordinates to learn the truncation set in, if not x.
 
         A heavy-tailed family returns a log, since on its draws the powers
@@ -884,9 +882,9 @@ def _required(value: Optional[_T], name: str) -> _T:
     return value
 
 
-def _nonnegative(support: Optional[torch.distributions.constraints.Constraint]) -> bool:
+def _nonnegative(support: Optional[constraints.Constraint]) -> bool:
     """Return whether a support lies in the nonnegative orthant."""
-    while isinstance(support, torch.distributions.constraints.independent):
+    while isinstance(support, constraints.independent):
         support = support.base_constraint
     lower = getattr(support, "lower_bound", None)
     return lower is not None and bool((ch.as_tensor(lower) >= 0.0).all())

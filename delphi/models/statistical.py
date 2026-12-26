@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import Generic, Optional, TypeVar
 
 import torch as ch
-import torch.utils.data
+from torch.utils import data
 
 from delphi import delphi, trainer
 from delphi.base import errors
@@ -82,7 +82,7 @@ class StatisticalModel(
 
     def refine(
         self,
-        train_loader: torch.utils.data.DataLoader,
+        train_loader: data.DataLoader,
     ) -> Optional[trainer.ProcedureResult]:
         """Take ``newton_steps`` Newton steps on the full sample.
 

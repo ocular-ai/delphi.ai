@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.distributions.truncated import truncated_negative_binomial
@@ -16,7 +16,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 
 
 def negative_binomial_kl_divergence(
-    fitted: torch.distributions.Distribution, target: torch.distributions.Distribution
+    fitted: distributions.Distribution, target: distributions.Distribution
 ) -> ch.Tensor:
     """Return KL between two negative binomials sharing total_count.
 
@@ -51,7 +51,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_negative_binomial.TruncatedNegativeBinomial,
-        target=torch.distributions.NegativeBinomial(total_count, probs),
+        target=distributions.NegativeBinomial(total_count, probs),
         phi=phi,
         parameter="probs_",
         empirical=lambda s: s.mean(0) / (total_count + s.mean(0)),
@@ -59,7 +59,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
         pass_alpha=pass_alpha,
         baseline_must_fail=baseline_must_fail,
         model_args=(total_count,),
-        rebuild=functools.partial(torch.distributions.NegativeBinomial, total_count),
+        rebuild=functools.partial(distributions.NegativeBinomial, total_count),
         divergence=negative_binomial_kl_divergence,
         known=known,
         **unknown,
@@ -81,7 +81,7 @@ def test_two_dimensions(known):
     total_count, probs = ch.tensor([4.0, 6.0]), ch.tensor([0.5, 0.3])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.NegativeBinomial(total_count, probs),
+        distributions.NegativeBinomial(total_count, probs),
         target_alpha=(0.10, 0.40),
         bounds=(-1.0, 200.0),
     )
@@ -94,7 +94,7 @@ def test_two_dimensions_random_half_space(known):
     total_count, probs = ch.tensor([4.0, 6.0]), ch.tensor([0.5, 0.3])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.NegativeBinomial(total_count, probs),
+        distributions.NegativeBinomial(total_count, probs),
         target_alpha=(0.10, 0.40),
         bounds=(-50.0, 50.0),
     )
@@ -133,7 +133,7 @@ def test_one_dimension_small_mass(known):
     total_count, probs = ch.tensor([4.0]), ch.tensor([0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.NegativeBinomial(total_count, probs),
+        distributions.NegativeBinomial(total_count, probs),
         target_alpha=(0.005, 0.03),
         bounds=(-1.0, 200.0),
     )
@@ -146,7 +146,7 @@ def test_ten_dimensions_sum_threshold(known):
     total_count, probs = 4.0 * ch.ones(10), ch.linspace(0.3, 0.7, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.NegativeBinomial(total_count, probs),
+        distributions.NegativeBinomial(total_count, probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 600.0),
     )
@@ -165,14 +165,14 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_negative_binomial.TruncatedNegativeBinomial,
         targets=(
-            torch.distributions.NegativeBinomial(total_count, ch.tensor([0.4])),
-            torch.distributions.NegativeBinomial(total_count, ch.tensor([0.7])),
+            distributions.NegativeBinomial(total_count, ch.tensor([0.4])),
+            distributions.NegativeBinomial(total_count, ch.tensor([0.7])),
         ),
         phi=lambda z: (z[:, 0] > 5.5) & (z[:, 0] < 7.5),
         parameter="probs_",
         empirical=lambda s: s.mean(0) / (total_count + s.mean(0)),
         model_args=(total_count,),
-        rebuild=functools.partial(torch.distributions.NegativeBinomial, total_count),
+        rebuild=functools.partial(distributions.NegativeBinomial, total_count),
         divergence=negative_binomial_kl_divergence,
         known=known,
     )
@@ -184,7 +184,7 @@ def test_twenty_dimensions_sum_threshold():
     total_count, probs = 4.0 * ch.ones(20), ch.linspace(0.3, 0.7, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.NegativeBinomial(total_count, probs),
+        distributions.NegativeBinomial(total_count, probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 1200.0),
     )

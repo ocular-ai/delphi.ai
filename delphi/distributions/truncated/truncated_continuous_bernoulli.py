@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -52,7 +52,7 @@ class TruncatedContinuousBernoulli(
         """
         mean = self.train_loader_.dataset.S.mean(0).clamp(1e-3, 1 - 1e-3)
         self.emp_theta = continuous_bernoulli.ContinuousBernoulli.to_natural(mean)
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def __str__(self):
         """Return a human-readable name for this distribution."""

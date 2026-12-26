@@ -6,6 +6,7 @@ import math
 
 import pytest
 import torch as ch
+from torch import nn
 
 from delphi.base import errors
 from delphi.optim import newton
@@ -19,9 +20,9 @@ _SOLUTION = _A_INVERSE @ _B
 
 def _quadratic(
     start: ch.Tensor, **kwargs
-) -> tuple[ch.nn.Parameter, newton.Newton, Callable[[], ch.Tensor]]:
+) -> tuple[nn.Parameter, newton.Newton, Callable[[], ch.Tensor]]:
     """Return a parameter, a Newton optimizer over it, and the closure."""
-    x = ch.nn.Parameter(start.clone())
+    x = nn.Parameter(start.clone())
     optimizer = newton.Newton([x], hessian=lambda point: _A.to(point.dtype), **kwargs)
 
     def closure() -> ch.Tensor:
@@ -70,7 +71,7 @@ def test_steps_in_the_parameters_dtype():
 
 
 def test_ridge_solves_a_singular_hessian():
-    x = ch.nn.Parameter(ch.zeros(2, dtype=ch.float64))
+    x = nn.Parameter(ch.zeros(2, dtype=ch.float64))
     singular = ch.tensor([[1.0, 0.0], [0.0, 0.0]], dtype=ch.float64)
     optimizer = newton.Newton(
         [x],
@@ -96,7 +97,7 @@ def test_step_requires_a_closure():
 
 
 def test_step_requires_every_gradient():
-    used, unused = ch.nn.Parameter(ch.zeros(1)), ch.nn.Parameter(ch.zeros(1))
+    used, unused = nn.Parameter(ch.zeros(1)), nn.Parameter(ch.zeros(1))
     optimizer = newton.Newton([used, unused], hessian=lambda point: ch.eye(2))
 
     def closure() -> ch.Tensor:
@@ -110,7 +111,7 @@ def test_step_requires_every_gradient():
 
 
 def test_rejects_several_parameter_groups():
-    first, second = ch.nn.Parameter(ch.zeros(1)), ch.nn.Parameter(ch.zeros(1))
+    first, second = nn.Parameter(ch.zeros(1)), nn.Parameter(ch.zeros(1))
     with pytest.raises(errors.InvalidArgumentValueError, match="one parameter group"):
         newton.Newton(
             [{"params": [first]}, {"params": [second]}],
@@ -146,7 +147,7 @@ def test_invalid_settings_use_delphi_errors(settings):
 
 
 def test_negative_curvature_takes_a_descent_step_without_declaring_convergence():
-    parameter = ch.nn.Parameter(ch.ones(1))
+    parameter = nn.Parameter(ch.ones(1))
     optimizer = newton.Newton([parameter], hessian=lambda _: -ch.eye(1))
 
     def closure():
@@ -176,7 +177,7 @@ def test_retry_does_not_change_the_next_hessian_or_ridge():
 
 
 def test_default_ridge_is_effective_on_rank_one_float32_curvature():
-    point = ch.nn.Parameter(ch.zeros(2, dtype=ch.float32))
+    point = nn.Parameter(ch.zeros(2, dtype=ch.float32))
     optimizer = newton.Newton([point], hessian=lambda _: ch.ones(2, 2))
 
     def closure():
@@ -210,7 +211,7 @@ def test_rejected_hessian_keeps_parameters_and_step_count(hessian, error):
 
 
 def test_nonfinite_gradient_does_not_update_either_block():
-    first, second = ch.nn.Parameter(ch.ones(1)), ch.nn.Parameter(ch.zeros(1))
+    first, second = nn.Parameter(ch.ones(1)), nn.Parameter(ch.zeros(1))
     optimizer = newton.Newton([first, second], hessian=lambda _: ch.eye(2))
 
     def closure():
@@ -226,7 +227,7 @@ def test_nonfinite_gradient_does_not_update_either_block():
 
 
 def test_exact_stationary_point_has_zero_decrement():
-    point = ch.nn.Parameter(ch.zeros(1))
+    point = nn.Parameter(ch.zeros(1))
     optimizer = newton.Newton([point], hessian=lambda _: ch.eye(1))
 
     def closure():
@@ -241,7 +242,7 @@ def test_exact_stationary_point_has_zero_decrement():
 
 
 def test_named_parameters_take_a_joint_step_and_restore_the_diagnostics():
-    model = ch.nn.Linear(1, 1, dtype=ch.float64)
+    model = nn.Linear(1, 1, dtype=ch.float64)
     with ch.no_grad():
         model.weight.zero_()
         model.bias.zero_()
@@ -286,7 +287,7 @@ def test_backtracks_from_a_step_that_raises_the_loss():
 
     The step is -10. Halving it lands on -3, still above f(2), then on -0.5.
     """
-    param = ch.nn.Parameter(ch.tensor([2.0], dtype=ch.float64))
+    param = nn.Parameter(ch.tensor([2.0], dtype=ch.float64))
 
     def fit(**options):
         with ch.no_grad():
@@ -317,7 +318,7 @@ def test_backtracks_from_a_step_that_raises_the_loss():
 
 def test_a_trial_step_replays_the_losss_draws():
     """Otherwise sampling noise alone could reject a good step."""
-    param = ch.nn.Parameter(ch.tensor([1.0]))
+    param = nn.Parameter(ch.tensor([1.0]))
     optimizer = newton.Newton([param], lambda w: ch.ones(1, 1))
     draws = []
 

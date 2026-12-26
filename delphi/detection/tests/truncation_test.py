@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.base import errors
 from delphi.configs.pu_learning import (
@@ -18,18 +18,18 @@ from delphi.torchnomials import empirical, hermite, laguerre, polynomial
 BETA = 0.2
 
 
-def _normal() -> torch.distributions.Distribution:
-    return torch.distributions.Independent(
-        torch.distributions.Normal(
+def _normal() -> distributions.Distribution:
+    return distributions.Independent(
+        distributions.Normal(
             ch.zeros(2, dtype=ch.float64), ch.ones(2, dtype=ch.float64)
         ),
         1,
     )
 
 
-def _poisson() -> torch.distributions.Distribution:
-    return torch.distributions.Independent(
-        torch.distributions.Poisson(ch.full((2,), 3.0, dtype=ch.float64)), 1
+def _poisson() -> distributions.Distribution:
+    return distributions.Independent(
+        distributions.Poisson(ch.full((2,), 3.0, dtype=ch.float64)), 1
     )
 
 
@@ -48,7 +48,7 @@ def _everything(x: ch.Tensor) -> ch.Tensor:
 
 
 def _detect(
-    distribution: torch.distributions.Distribution,
+    distribution: distributions.Distribution,
     phi: Callable[[ch.Tensor], ch.Tensor],
     basis: polynomial.Polynomial,
     seed: int = 0,

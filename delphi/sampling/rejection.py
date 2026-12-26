@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.base import errors
 from delphi.configs.sampling import rejection as rejection_configs
@@ -13,7 +13,7 @@ from delphi.sampling import rng
 
 
 def rejection_sample(
-    dist: torch.distributions.Distribution,
+    dist: distributions.Distribution,
     phi: Callable,
     num_samples: int,
     config: Optional[rejection_configs.RejectionSamplingConfig] = None,

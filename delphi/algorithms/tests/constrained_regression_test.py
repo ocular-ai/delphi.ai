@@ -6,7 +6,7 @@ import warnings
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.algorithms import (
     constrained_regression,
@@ -22,7 +22,7 @@ def _basis_values(seed: int) -> tuple[ch.Tensor, ch.Tensor]:
     """Return a degree-4 basis at 2000 disc positives and 2000 N(0, I) draws."""
     ch.manual_seed(seed)
     basis = hermite.Hermite(4, 2, prob=True, norm=True)
-    normal = torch.distributions.MultivariateNormal(
+    normal = distributions.MultivariateNormal(
         ch.zeros(2, dtype=ch.float64), ch.eye(2, dtype=ch.float64)
     )
     population = normal.sample((20000,))

@@ -6,8 +6,8 @@ from typing import Any, NamedTuple, Optional, Protocol, TypeVar, Union, cast
 
 import pytest
 import torch as ch
-import torch.distributions
-import torch.distributions.kl
+from torch import distributions
+from torch.distributions import kl
 
 from delphi import oracle
 from delphi.distributions.truncated import truncated_exponential_family_distributions
@@ -33,7 +33,7 @@ class TruncatedSample(NamedTuple):
 
 
 def generate_truncated_distribution_dataset(
-    dist: torch.distributions.Distribution, phi: Oracle, dataset_size: int
+    dist: distributions.Distribution, phi: Oracle, dataset_size: int
 ) -> TruncatedSample:
     """Draw samples from dist that satisfy phi.
 
@@ -69,7 +69,7 @@ def generate_truncated_distribution_dataset(
 
 def correlated_normal(
     dims: int, scale: float = 2.0
-) -> torch.distributions.MultivariateNormal:
+) -> distributions.MultivariateNormal:
     """Return a normal with a nonzero mean and correlations of 0.5^|i - j|.
 
     Args:
@@ -79,11 +79,11 @@ def correlated_normal(
     index = ch.arange(dims, dtype=ch.float32)
     correlation = 0.5 ** (index[:, None] - index[None, :]).abs()
     loc = ch.linspace(-1.0, 1.0, dims) if dims > 1 else ch.tensor([1.0])
-    return torch.distributions.MultivariateNormal(loc, scale * correlation)
+    return distributions.MultivariateNormal(loc, scale * correlation)
 
 
 def kl_divergence(
-    p: torch.distributions.Distribution, q: torch.distributions.Distribution
+    p: distributions.Distribution, q: distributions.Distribution
 ) -> ch.Tensor:
     """Return torch's KL(p || q), detached.
 
@@ -91,7 +91,7 @@ def kl_divergence(
     divergence of ``_log_normalizer`` over ``_natural_params``, which keeps
     the autograd graph it differentiated.
     """
-    return torch.distributions.kl.kl_divergence(p, q).detach()
+    return kl.kl_divergence(p, q).detach()
 
 
 # Generic because Weibull has no registered KL, so it scores bare tensors.
@@ -230,7 +230,7 @@ def fit(model: Any, S: ch.Tensor) -> None:
 
 
 def set_error(
-    learned: Oracle, phi: Oracle, target: torch.distributions.Distribution
+    learned: Oracle, phi: Oracle, target: distributions.Distribution
 ) -> float:
     """Return the target's mass on which a learned set and phi disagree."""
     population = target.sample([100000])
@@ -243,7 +243,7 @@ def set_error(
 def assert_learned_set(
     model: LearnedSetModel,
     phi: Oracle,
-    target: torch.distributions.Distribution,
+    target: distributions.Distribution,
     set_tolerance: float = SET_TOLERANCE,
     to_model: Optional[Callable[[ch.Tensor], ch.Tensor]] = None,
 ) -> None:
@@ -330,13 +330,13 @@ class _Family(NamedTuple):
     """How a family's estimates and naive estimate become distributions."""
 
     suffixes: tuple[str, ...]
-    rebuild: Callable[..., torch.distributions.Distribution]
+    rebuild: Callable[..., distributions.Distribution]
 
-    def fitted(self, model: object, name: str) -> torch.distributions.Distribution:
+    def fitted(self, model: object, name: str) -> distributions.Distribution:
         """Return the distribution an estimator of a fitted model describes."""
         return self.rebuild(*(getattr(model, f"{name}_{s}") for s in self.suffixes))
 
-    def naive(self, estimate) -> torch.distributions.Distribution:
+    def naive(self, estimate) -> distributions.Distribution:
         """Return the distribution the naive estimate describes."""
         return (
             self.rebuild(*estimate)
@@ -346,13 +346,13 @@ class _Family(NamedTuple):
 
 
 def _family(
-    target: torch.distributions.Distribution,
+    target: distributions.Distribution,
     parameter: Union[str, tuple[str, ...]],
-    rebuild: Optional[Callable[..., torch.distributions.Distribution]],
+    rebuild: Optional[Callable[..., distributions.Distribution]],
 ) -> _Family:
     # By default the canonical parameter alone rebuilds the distribution,
     # which the Distribution base signature does not express.
-    default = cast(Callable[..., torch.distributions.Distribution], type(target))
+    default = cast(Callable[..., distributions.Distribution], type(target))
     suffixes = (parameter,) if isinstance(parameter, str) else parameter
     return _Family(suffixes, rebuild or default)
 
@@ -399,7 +399,7 @@ def untruncated_mle(
 
 def assert_family_recovers(  # pylint: disable=too-many-arguments
     model_class: Callable[..., TruncatedModel],
-    target: torch.distributions.Distribution,
+    target: distributions.Distribution,
     phi: Oracle,
     parameter: Union[str, tuple[str, ...]],
     empirical: Callable[[ch.Tensor], Any],
@@ -408,9 +408,9 @@ def assert_family_recovers(  # pylint: disable=too-many-arguments
     pass_alpha: bool = True,
     baseline_must_fail: bool = True,
     model_args: tuple = (),
-    rebuild: Optional[Callable[..., torch.distributions.Distribution]] = None,
+    rebuild: Optional[Callable[..., distributions.Distribution]] = None,
     divergence: Callable[
-        [torch.distributions.Distribution, torch.distributions.Distribution], ch.Tensor
+        [distributions.Distribution, distributions.Distribution], ch.Tensor
     ] = kl_divergence,
     known: Known = True,
     tolerances: Optional[dict[str, float]] = None,
@@ -554,16 +554,16 @@ def assert_distinguishes(  # pylint: disable=too-many-arguments
 
 def assert_family_distinguishes(  # pylint: disable=too-many-arguments
     model_class: Callable[..., TruncatedModel],
-    targets: tuple[torch.distributions.Distribution, torch.distributions.Distribution],
+    targets: tuple[distributions.Distribution, distributions.Distribution],
     phi: Oracle,
     parameter: Union[str, tuple[str, ...]],
     empirical: Callable[[ch.Tensor], Any],
     hyperparameters: Optional[dict] = None,
     dataset_size: int = 10000,
     model_args: tuple = (),
-    rebuild: Optional[Callable[..., torch.distributions.Distribution]] = None,
+    rebuild: Optional[Callable[..., distributions.Distribution]] = None,
     divergence: Callable[
-        [torch.distributions.Distribution, torch.distributions.Distribution], ch.Tensor
+        [distributions.Distribution, distributions.Distribution], ch.Tensor
     ] = kl_divergence,
     known: Known = True,
     unknown_recovery_bound: Optional[float] = None,

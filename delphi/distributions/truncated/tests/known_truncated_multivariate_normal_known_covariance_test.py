@@ -7,8 +7,8 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.distributions
-import torch.distributions.kl
+from torch import distributions
+from torch.distributions import kl
 
 from delphi import oracle
 from delphi.distributions.truncated import (
@@ -20,7 +20,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 
 
 def _fit(
-    target: torch.distributions.MultivariateNormal,
+    target: distributions.MultivariateNormal,
     phi: helpers.Oracle,
     dataset_size: int,
     hyperparameters: Optional[dict] = None,
@@ -52,17 +52,17 @@ def _fit(
     if helpers.learns_set(known):
         helpers.assert_learned_set(model, phi, target, set_tolerance)
 
-    def estimate(name: str) -> torch.distributions.MultivariateNormal:
-        return torch.distributions.MultivariateNormal(
+    def estimate(name: str) -> distributions.MultivariateNormal:
+        return distributions.MultivariateNormal(
             getattr(model, f"{name}_loc_"), covariance
         )
 
-    naive = torch.distributions.MultivariateNormal(S.mean(0), covariance)
+    naive = distributions.MultivariateNormal(S.mean(0), covariance)
     return estimate, naive
 
 
 def _recovers(  # pylint: disable=too-many-arguments
-    target: torch.distributions.MultivariateNormal,
+    target: distributions.MultivariateNormal,
     phi: helpers.Oracle,
     dataset_size: int = 5000,
     hyperparameters: Optional[dict] = None,
@@ -78,7 +78,7 @@ def _recovers(  # pylint: disable=too-many-arguments
     )
     helpers.assert_recovers(
         estimate=estimate,
-        divergence=lambda fitted: torch.distributions.kl.kl_divergence(fitted, target),
+        divergence=lambda fitted: kl.kl_divergence(fitted, target),
         baseline=naive,
         baseline_must_fail=baseline_must_fail,
         tolerances=(
@@ -90,7 +90,7 @@ def _recovers(  # pylint: disable=too-many-arguments
 
 
 def _calibrated(
-    factory, target: torch.distributions.MultivariateNormal, **kwargs
+    factory, target: distributions.MultivariateNormal, **kwargs
 ) -> helpers.Oracle:
     return truncation_sets.calibrate(factory, target, **kwargs).phi
 
@@ -317,8 +317,8 @@ def test_indistinguishable_pair(known):
     # Cut to the same box, N((0, 1), I) and N((0, -1), I) leave samples whose
     # means nearly agree; only the set tells them apart.
     targets = (
-        torch.distributions.MultivariateNormal(ch.tensor([0.0, 1.0]), ch.eye(2)),
-        torch.distributions.MultivariateNormal(ch.tensor([0.0, -1.0]), ch.eye(2)),
+        distributions.MultivariateNormal(ch.tensor([0.0, 1.0]), ch.eye(2)),
+        distributions.MultivariateNormal(ch.tensor([0.0, -1.0]), ch.eye(2)),
     )
 
     def box(x: ch.Tensor) -> ch.Tensor:
@@ -329,5 +329,5 @@ def test_indistinguishable_pair(known):
         targets=targets,
         recovered=(fits[0][0]("avg"), fits[1][0]("avg")),
         naive=(fits[0][1], fits[1][1]),
-        divergence=torch.distributions.kl.kl_divergence,
+        divergence=kl.kl_divergence,
     )

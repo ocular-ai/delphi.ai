@@ -4,7 +4,7 @@
 from collections.abc import Sequence
 from typing import Optional
 
-import torch.optim.lr_scheduler
+from torch.optim import lr_scheduler
 
 from delphi import delphi
 from delphi import training as training_lib
@@ -101,7 +101,7 @@ class Algorithm:
             loss: Mean loss across the validation batches.
         """
         for schedule in self.model.schedules.values():
-            if isinstance(schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
+            if isinstance(schedule, lr_scheduler.ReduceLROnPlateau):
                 schedule.step(loss)
 
     def after_epoch(

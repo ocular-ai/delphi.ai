@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import ClassVar, Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.base import papers
 from delphi.configs import base
@@ -33,8 +33,8 @@ class KnownTruncationMultivariateNormal(
     # Created by register_parameter in _calc_emp_model, which mypy cannot see.
     # Holds the lower triangle, so descent moves dims * (dims + 1) / 2 numbers
     # rather than repeating every off-diagonal.
-    T: torch.nn.Parameter
-    v: torch.nn.Parameter
+    T: nn.Parameter
+    v: nn.Parameter
 
     family = multivariate_normal.MultivariateNormal
     # T(x) mixes coordinates through xx^T, so the Hessian is dense and its
@@ -87,8 +87,8 @@ class KnownTruncationMultivariateNormal(
         # Clone so that SGD in-place updates to T and v do not corrupt
         # emp_theta, which is used as the fixed anchor in the sublevel-set
         # projection bisection.
-        self.register_parameter("T", torch.nn.Parameter(self.emp_T.clone()))
-        self.register_parameter("v", torch.nn.Parameter(self.emp_v.clone()))
+        self.register_parameter("T", nn.Parameter(self.emp_T.clone()))
+        self.register_parameter("v", nn.Parameter(self.emp_v.clone()))
         with ch.no_grad():
             self.nll_init = self._compute_nll(self.emp_theta)
 

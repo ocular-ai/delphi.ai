@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.distributions.truncated import truncated_pareto
@@ -16,7 +16,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 
 
 def pareto_kl_divergence(
-    fitted: torch.distributions.Distribution, target: torch.distributions.Distribution
+    fitted: distributions.Distribution, target: distributions.Distribution
 ) -> ch.Tensor:
     """Return KL between two Pareto distributions sharing a scale.
 
@@ -46,7 +46,7 @@ def _recovers(
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_pareto.TruncatedPareto,
-        target=torch.distributions.Pareto(scale, tail),
+        target=distributions.Pareto(scale, tail),
         phi=phi,
         parameter="alpha_",
         empirical=lambda s: 1.0 / (ch.log(s) - ch.log(scale)).mean(0),
@@ -54,7 +54,7 @@ def _recovers(
         pass_alpha=pass_alpha,
         baseline_must_fail=baseline_must_fail,
         model_args=(scale,),
-        rebuild=functools.partial(torch.distributions.Pareto, scale),
+        rebuild=functools.partial(distributions.Pareto, scale),
         divergence=pareto_kl_divergence,
         known=known,
         **unknown,
@@ -76,7 +76,7 @@ def test_two_dimensions(known):
     scale, tail = ch.tensor([1.0, 2.0]), ch.tensor([2.5, 1.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Pareto(scale, tail),
+        distributions.Pareto(scale, tail),
         target_alpha=(0.15, 0.25),
         bounds=(1.0, 500.0),
     )
@@ -96,7 +96,7 @@ def test_two_dimensions_random_half_space(known):
     scale, tail = ch.tensor([1.0, 2.0]), ch.tensor([2.5, 1.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.Pareto(scale, tail),
+        distributions.Pareto(scale, tail),
         bounds=(-25.0, 25.0),
     )
     _recovers(
@@ -141,7 +141,7 @@ def test_one_dimension_small_mass(known):
     scale, tail = ch.tensor([1.0]), ch.tensor([2.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Pareto(scale, tail),
+        distributions.Pareto(scale, tail),
         target_alpha=(0.008, 0.02),
         bounds=(1.0, 500.0),
     )
@@ -161,7 +161,7 @@ def test_ten_dimensions_sum_threshold(known):
     scale, tail = ch.ones(10), ch.linspace(1.5, 4.0, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Pareto(scale, tail),
+        distributions.Pareto(scale, tail),
         target_alpha=(0.15, 0.25),
         bounds=(10.0, 500.0),
     )
@@ -185,14 +185,14 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_pareto.TruncatedPareto,
         targets=(
-            torch.distributions.Pareto(ch.tensor([1.0]), ch.tensor([1.5])),
-            torch.distributions.Pareto(ch.tensor([1.0]), ch.tensor([4.0])),
+            distributions.Pareto(ch.tensor([1.0]), ch.tensor([1.5])),
+            distributions.Pareto(ch.tensor([1.0]), ch.tensor([4.0])),
         ),
         phi=lambda z: (z[:, 0] > 1.2) & (z[:, 0] < 1.4),
         parameter="alpha_",
         empirical=lambda s: 1.0 / ch.log(s).mean(0),
         model_args=(ch.tensor([1.0]),),
-        rebuild=functools.partial(torch.distributions.Pareto, ch.tensor([1.0])),
+        rebuild=functools.partial(distributions.Pareto, ch.tensor([1.0])),
         divergence=pareto_kl_divergence,
         known=known,
     )
@@ -204,7 +204,7 @@ def test_twenty_dimensions_sum_threshold():
     scale, tail = ch.ones(20), ch.linspace(1.5, 4.0, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Pareto(scale, tail),
+        distributions.Pareto(scale, tail),
         target_alpha=(0.15, 0.25),
         bounds=(20.0, 1000.0),
     )

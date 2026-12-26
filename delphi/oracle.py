@@ -15,7 +15,7 @@ from typing import Optional, cast
 import warnings
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.algorithms import l1_regression
 from delphi.configs import base
@@ -131,7 +131,7 @@ class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
         self.degree = degree
         self.transformation = transformation
         self.polynomial: Optional[hermite.Hermite] = None
-        self.distribution: Optional[torch.distributions.Distribution] = None
+        self.distribution: Optional[distributions.Distribution] = None
         self.threshold: Optional[float] = None
         # The fitting samples, in the expansion's coordinates, which set the
         # threshold once a distribution is given.
@@ -153,7 +153,7 @@ class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
         self._samples = z
         return self
 
-    def given(self, distribution: torch.distributions.Distribution) -> "RecoveredSet":
+    def given(self, distribution: distributions.Distribution) -> "RecoveredSet":
         """Return a copy that decides membership against a fitted distribution.
 
         Args:
@@ -209,7 +209,7 @@ class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods
         """
         if self.distribution is None:
             raise RuntimeError("membership needs a fitted distribution; call given.")
-        reference = torch.distributions.MultivariateNormal(
+        reference = distributions.MultivariateNormal(
             ch.zeros(z.size(1), dtype=z.dtype), ch.eye(z.size(1), dtype=z.dtype)
         )
         log_ratio = reference.log_prob(z) - self.distribution.log_prob(z)

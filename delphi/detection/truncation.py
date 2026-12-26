@@ -25,7 +25,7 @@ Usage::
 from typing import ClassVar, Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.base import papers
@@ -88,7 +88,7 @@ class TruncationDetector:
         self.reference_mass_: Optional[float] = None
 
     def fit(
-        self, sample: ch.Tensor, reference: torch.distributions.Distribution
+        self, sample: ch.Tensor, reference: distributions.Distribution
     ) -> "TruncationDetector":
         """Test whether a sample from the reference was truncated.
 

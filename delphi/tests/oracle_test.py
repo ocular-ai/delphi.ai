@@ -3,7 +3,7 @@
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.algorithms import l1_regression
@@ -32,7 +32,7 @@ def _truth_in_its_coordinates(recovered: oracle.RecoveredSet):
     transform = recovered.transformation
     assert isinstance(transform, standardization.Standardization)
     assert transform.mean is not None
-    return torch.distributions.MultivariateNormal(
+    return distributions.MultivariateNormal(
         -transform.mean, ch.eye(2, dtype=ch.float64)
     )
 
@@ -49,7 +49,7 @@ def test_membership_needs_a_fitted_distribution():
 def test_given_needs_a_fit():
     with pytest.raises(RuntimeError, match="fit"):
         oracle.RecoveredSet(4).given(
-            torch.distributions.MultivariateNormal(ch.zeros(2), ch.eye(2))
+            distributions.MultivariateNormal(ch.zeros(2), ch.eye(2))
         )
 
 

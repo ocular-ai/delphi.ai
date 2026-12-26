@@ -4,7 +4,7 @@
 from typing import Optional
 
 import torch as ch
-import torch.utils.data
+from torch.utils import data
 
 from delphi import trainer as trainer_lib
 from delphi.algorithms import convergence
@@ -49,7 +49,7 @@ def _fit(policy: Scripted, **settings):
     model.criterion = lambda pred, targ: (pred - targ).square().mean()
     plan = plan_lib.TrainingPlan(model)
     plan.phase_policy = lambda: policy  # type: ignore[method-assign]
-    loader: torch.utils.data.DataLoader = torch.utils.data.DataLoader(
+    loader: data.DataLoader = data.DataLoader(
         ch.zeros(4, 1),  # type: ignore[arg-type]
         batch_size=2,
     )

@@ -35,9 +35,9 @@ from typing import Optional, cast
 import warnings
 
 import torch as ch
-import torch.distributions
-import torch.nn
-import torch.utils.data
+from torch import distributions as torch_distributions
+from torch import nn
+from torch.utils import data
 
 from delphi import callbacks as callbacks_module
 from delphi import oracle, trainer
@@ -90,7 +90,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
     independent_coordinates = False
 
     # Registered by fit, whose sample sets its size.
-    theta: torch.nn.Parameter
+    theta: nn.Parameter
 
     def __init__(
         self,
@@ -122,8 +122,8 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self.standardization_: Optional[standardization.Standardization] = None
         self.recovered_set_: Optional[oracle.RecoveredSet] = None
         self.emp_theta: Optional[ch.Tensor] = None
-        self.train_loader_: Optional[torch.utils.data.DataLoader] = None
-        self.val_loader_: Optional[torch.utils.data.DataLoader] = None
+        self.train_loader_: Optional[data.DataLoader] = None
+        self.val_loader_: Optional[data.DataLoader] = None
         self.trainer: Optional[trainer.Trainer] = None
         self.procedure: Optional[trainer.ProcedureResult] = None
         self.best_params: Optional[ch.Tensor] = None
@@ -217,7 +217,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
 
         emp_theta = self._initial_theta().to(S.dtype)
         self.emp_theta = emp_theta
-        self.theta = torch.nn.Parameter(emp_theta.clone())
+        self.theta = nn.Parameter(emp_theta.clone())
         self._run_trainer(self.train_loader_, self.val_loader_, callbacks=callbacks)
         return self
 
@@ -398,7 +398,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
             self.avg_params if theta is None else theta
         )
         return recovered.given(
-            torch.distributions.MultivariateNormal(loc, covariance_matrix)
+            torch_distributions.MultivariateNormal(loc, covariance_matrix)
         )
 
     @property

@@ -13,7 +13,7 @@ import math
 from typing import ClassVar, Generic, Optional, TypeVar
 
 import torch as ch
-import torch.optim
+from torch import optim
 
 from delphi.base import papers
 from delphi.configs import base
@@ -163,7 +163,7 @@ class TruncatedClassification(
         design = X.double()
         k = linear_model.require_fitted(self.k, "k")
         weight = ch.zeros(X.size(1), k, dtype=ch.float64, requires_grad=True)
-        optimizer = torch.optim.LBFGS(
+        optimizer = optim.LBFGS(
             [weight],
             max_iter=_NAIVE_ITERATIONS,
             tolerance_grad=1e-9,

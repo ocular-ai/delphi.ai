@@ -16,7 +16,7 @@ coordinates.
 """
 
 import torch as ch
-import torch.nn.functional
+from torch.nn import functional
 
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
@@ -77,13 +77,13 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
 
     def _latent_mean(self, linear: ch.Tensor) -> ch.Tensor:
         """Return the K logits, class 0's fixed at zero."""
-        return torch.nn.functional.pad(linear, (1, 0))
+        return functional.pad(linear, (1, 0))
 
     def _predicted_label(self, latent: ch.Tensor) -> ch.Tensor:
         return latent.argmax(1, keepdim=True)
 
     def _untruncated_nll(self, latent: ch.Tensor, y: ch.Tensor) -> ch.Tensor:
-        return torch.nn.functional.cross_entropy(latent, y.flatten().long())
+        return functional.cross_entropy(latent, y.flatten().long())
 
     def _label_mass(self, linear: ch.Tensor) -> ch.Tensor:
         """Return each sample's untruncated label probabilities."""

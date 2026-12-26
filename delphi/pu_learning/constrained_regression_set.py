@@ -35,7 +35,7 @@ from typing import ClassVar, Optional
 import warnings
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi import oracle
 from delphi.algorithms import constrained_regression
@@ -107,7 +107,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
     def fit(
         self,
         positive: ch.Tensor,
-        references: Sequence[torch.distributions.Distribution],
+        references: Sequence[distributions.Distribution],
     ) -> "ConstrainedRegressionSet":
         """Learn the set from positives against one or more references.
 
@@ -161,7 +161,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         return self
 
     def _rounds(
-        self, positive: ch.Tensor, reference: torch.distributions.Distribution
+        self, positive: ch.Tensor, reference: distributions.Distribution
     ) -> list[oracle.PolynomialThreshold]:
         """Run Iterative-Constrained-Regression; return each round's set."""
         hypotheses: list[oracle.PolynomialThreshold] = []
@@ -180,7 +180,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
     def _boosted(
         self,
         positive: ch.Tensor,
-        reference: torch.distributions.Distribution,
+        reference: distributions.Distribution,
         phi: oracle.Intersection,
     ) -> oracle.PolynomialThreshold:
         """Run Boosted-Constrained-Regression within phi, the sets so far."""
@@ -206,7 +206,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
         )
         return min(fits, key=lambda fit: int(fit(fresh).sum()))
 
-    def _draw(self, reference: torch.distributions.Distribution) -> ch.Tensor:
+    def _draw(self, reference: distributions.Distribution) -> ch.Tensor:
         """Return ``evaluation_samples`` fresh draws from reference."""
         return rng.sample(reference, (self.hp.evaluation_samples,), self.generator)
 

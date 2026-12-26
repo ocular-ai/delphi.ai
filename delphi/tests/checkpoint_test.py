@@ -5,7 +5,9 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.utils.data
+from torch import nn
+from torch.nn import utils
+from torch.utils import data
 
 from delphi import delphi, training
 from delphi import trainer as trainer_lib
@@ -46,8 +48,8 @@ class Pair(delphi.DelphiModel[base.DelphiConfig]):
 
     def __init__(self, hyperparameters, generator=None):
         super().__init__(hyperparameters=hyperparameters, generator=generator)
-        self.a = ch.nn.Parameter(ch.zeros((), dtype=ch.float64))
-        self.b = ch.nn.Parameter(ch.zeros((), dtype=ch.float64))
+        self.a = nn.Parameter(ch.zeros((), dtype=ch.float64))
+        self.b = nn.Parameter(ch.zeros((), dtype=ch.float64))
 
     def parameter_groups_for(self, role):
         if role == "main":
@@ -80,13 +82,11 @@ class Pair(delphi.DelphiModel[base.DelphiConfig]):
         return (self.a - batch[1]).square().mean()
 
 
-def _loader() -> torch.utils.data.DataLoader:
+def _loader() -> data.DataLoader:
     """Four batches of three rows, in a fixed order."""
     features = ch.arange(12, dtype=ch.float64).reshape(12, 1)
     targets = ch.linspace(1.0, 2.0, 12, dtype=ch.float64)
-    return torch.utils.data.DataLoader(
-        torch.utils.data.TensorDataset(features, targets), batch_size=3
-    )
+    return data.DataLoader(data.TensorDataset(features, targets), batch_size=3)
 
 
 def _settings(**overrides) -> dict:
@@ -225,7 +225,7 @@ def test_a_checkpoint_inside_an_update_or_accumulation_is_refused(event, setting
 
         def __init__(self, hyperparameters):
             super().__init__(hyperparameters=hyperparameters)
-            self.mu = ch.nn.Parameter(ch.zeros(1, dtype=ch.float64))
+            self.mu = nn.Parameter(ch.zeros(1, dtype=ch.float64))
 
         def loss(self, batch, criterion=None):
             return (self.mu - batch[1]).square().mean()
@@ -315,7 +315,7 @@ def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
 
         def __init__(self, hyperparameters):
             super().__init__(hyperparameters=hyperparameters)
-            self.mu = ch.nn.Parameter(ch.zeros(1, dtype=ch.float64))
+            self.mu = nn.Parameter(ch.zeros(1, dtype=ch.float64))
 
         def loss(self, batch, criterion=None):
             return (self.mu - batch[1]).square().mean()
@@ -333,8 +333,8 @@ def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
             }
         )
 
-    loader = torch.utils.data.DataLoader(
-        torch.utils.data.TensorDataset(
+    loader = data.DataLoader(
+        data.TensorDataset(
             ch.zeros(3, 1, dtype=ch.float64), ch.ones(3, dtype=ch.float64)
         ),
         batch_size=1,
@@ -385,7 +385,7 @@ class Widening(delphi.DelphiModel[psgd.PSGDModelConfig]):
             },
             generator=ch.Generator().manual_seed(3),
         )
-        self.weight = ch.nn.Parameter(ch.zeros(1, dtype=ch.float64))
+        self.weight = nn.Parameter(ch.zeros(1, dtype=ch.float64))
         self.center = ch.zeros(1, dtype=ch.float64)
         self.began = self.center
         self.projection_set: Optional[projection_set.ProjectionSet] = None
@@ -403,7 +403,7 @@ class Widening(delphi.DelphiModel[psgd.PSGDModelConfig]):
         return (self.weight - 9.0 + noise).square().mean() + pull
 
     def pre_phase_hook(self):
-        self.began = ch.nn.utils.parameters_to_vector([self.weight]).detach()
+        self.began = utils.parameters_to_vector([self.weight]).detach()
 
     def post_warm_start_hook(self, result):
         self.center = result.final_params.clone()
