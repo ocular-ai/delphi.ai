@@ -7,13 +7,13 @@ from typing import Optional
 
 import torch as ch
 
-from delphi.projection_sets.projection_set import ProjectionSet
+from delphi.projection_sets import projection_set
 
 # Fraction of the segment a projection stops short of the boundary.
 _INTERIOR = 1e-6
 
 
-class LatentIntervalSet(ProjectionSet):
+class LatentIntervalSet(projection_set.ProjectionSet):
     """Weights whose latent means ``x_i^T w`` all lie in one interval.
 
     The interval is a function of the radius, recomputed when it changes;

@@ -6,7 +6,7 @@ from functools import partial
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -65,7 +65,7 @@ class TruncatedBinomial(
         # A coordinate pinned to 0 or total_count would give an infinite logit.
         emp = (mean / self.total_count).clamp(1e-6, 1 - 1e-6)
         self.emp_theta = binomial.Binomial.to_natural(emp)
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _canonical(self, theta: ch.Tensor) -> tuple[ch.Tensor, ...]:
         """Return the canonical estimate theta encodes."""

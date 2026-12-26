@@ -1,59 +1,38 @@
 # Author: pstefanou12@
-"""Tests for preconditioning the steps by the inverse curvature."""
+"""Test the joint gradient transform without fitting an estimator."""
+
+from types import SimpleNamespace
 
 import torch as ch
 
-from delphi.distributions.truncated import truncated_inverse_gaussian
-from delphi.distributions.truncated.tests import helpers
-from delphi.probability.exponential_family import inverse_gaussian
+from delphi.distributions.truncated import (
+    truncated_exponential_family_distributions as families,
+)
 
 
-def _phi(z):
-    return z[:, 0] > 1.5
+def test_only_the_backward_pass_changes_and_the_hook_does_not_accumulate():
+    theta = ch.tensor([1.0, 2.0], requires_grad=True)
+    transform = ch.tensor([[2.0, 1.0], [1.0, 3.0]])
+    model = SimpleNamespace(theta=theta, _preconditioner=transform)
+    forward = families.TruncatedExponentialFamilyDistribution.forward
+    for _ in range(2):
+        result = forward(model, None)
+        ch.testing.assert_close(result, theta)
+        result.sum().backward()
+        ch.testing.assert_close(theta.grad, ch.tensor([3.0, 4.0]))
+        theta.grad = None
+    with ch.no_grad():
+        assert forward(model, None) is theta
+    model._preconditioner = None
+    assert forward(model, None) is theta
 
 
-def _sample():
-    ch.manual_seed(0)
-    target = inverse_gaussian.InverseGaussian(
-        inverse_gaussian.InverseGaussian.to_natural(ch.tensor([1.0, 2.0])), 1
+def test_transform_precedes_splitting_a_joint_parameter():
+    left = ch.tensor([1.0], requires_grad=True)
+    right = ch.tensor([2.0], requires_grad=True)
+    model = SimpleNamespace(
+        theta=ch.cat((left, right)), _preconditioner=ch.tensor([[2.0, 1.0], [1.0, 3.0]])
     )
-    return helpers.generate_truncated_distribution_dataset(target, _phi, 1000)
-
-
-def _one_step(sample, precondition: bool):
-    model = truncated_inverse_gaussian.TruncatedInverseGaussian(
-        _phi,
-        sample.alpha,
-        hyperparameters={
-            "iterations": 1,
-            "max_phases": 1,
-            "scheduler": None,
-            "project": False,
-            "precondition": precondition,
-        },
-    )
-    # The same seed gives both fits the same batch and rejection draws.
-    ch.manual_seed(1)
-    model.fit(sample.S)
-    assert model.final_params is not None and model.emp_theta is not None
-    return model, (model.final_params - model.emp_theta).detach()
-
-
-def test_steps_by_the_inverse_sample_covariance():
-    sample = _sample()
-    plain_model, plain = _one_step(sample, precondition=False)
-    _, preconditioned = _one_step(sample, precondition=True)
-    covariance = plain_model.train_loader_.dataset.S_grad.T.cov()
-    expected = ch.linalg.solve(covariance, plain)  # pylint: disable=not-callable
-    # Each step is read back as a difference of float32 thetas near -14.
-    assert ch.allclose(preconditioned, expected, rtol=1e-2)
-
-
-def test_off_by_default_outside_the_families_that_need_it():
-    model = truncated_inverse_gaussian.TruncatedInverseGaussian(
-        _phi, hyperparameters={"precondition": False}
-    )
-    assert not model.hyperparameters.precondition
-    assert truncated_inverse_gaussian.TruncatedInverseGaussian(
-        _phi
-    ).hyperparameters.precondition
+    families.TruncatedExponentialFamilyDistribution.forward(model, None)[0].backward()
+    ch.testing.assert_close(left.grad, ch.tensor([2.0]))
+    ch.testing.assert_close(right.grad, ch.tensor([1.0]))

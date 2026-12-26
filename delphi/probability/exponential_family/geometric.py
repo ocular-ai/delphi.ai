@@ -1,25 +1,29 @@
 # Author: pstefanou12@
 """Geometric distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class Geometric(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Geometric,
+    distributions.Geometric,
 ):
     """Geometric distribution over failures before the first success.
 
     The natural parameter is ``log(1 - probs)``.
     """
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(probs=-ch.expm1(theta))
+        super().__init__(probs=-ch.expm1(theta), validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

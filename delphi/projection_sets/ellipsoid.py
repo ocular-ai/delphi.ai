@@ -5,10 +5,10 @@ from typing import cast
 
 import torch as ch
 
-from delphi.projection_sets.projection_set import ProjectionSet
+from delphi.projection_sets import projection_set
 
 
-class ConfidenceEllipsoid(ProjectionSet):
+class ConfidenceEllipsoid(projection_set.ProjectionSet):
     """The ellipsoid ``{W : tr((W - W_0)^T Sigma_0 (W - W_0)) <= r^2}``.
 
     A projection returns the nearest point in the norm

@@ -37,16 +37,15 @@ import math
 from typing import ClassVar, Optional, Union, cast
 
 import torch as ch
-import torch.autograd.functional
+from torch.autograd import functional
 
-from delphi.base import papers
-from delphi.configs import base
+from delphi.base import errors, papers
+from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
 from delphi.stats import linear_model
-from delphi.stats.truncated import losses, sampling
-from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
+from delphi.stats.truncated import losses, sampling, truncated_linear_model
 from delphi.utils import constants, helpers
 
 
@@ -87,7 +86,7 @@ class ConfidenceIntervals:
 
 
 class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
-    TruncatedLinearModel[regression.TruncatedRegressionConfig]
+    truncated_linear_model.TruncatedLinearModel[regression.TruncatedRegressionConfig]
 ):
     """Truncated linear regression ``y = w^T x + b + e``, ``e ~ N(0, sigma^2)``.
 
@@ -148,7 +147,8 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
-            ValueError: If dependent data lacks noise_var or alpha.
+            ValueError: If dependent data lacks noise_var or alpha, or
+                selects Newton.
         """
         if dependent and (noise_var is None or alpha is None):
             raise ValueError("dependent data needs noise_var and alpha.")
@@ -174,34 +174,44 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         self._aware_pairs = 0
         self._oblivious_pairs = 0
         self.sampler = sampler or sampling.GaussianRejectionSampler(
-            self.hyperparameters.num_samples, self.hyperparameters.min_accepted
+            self.hp.num_samples, self.hp.min_accepted
         )
         self._untruncated_moments = sampling.UntruncatedGaussianMoments()
-        draws = self.hyperparameters.information_samples
+        draws = self.hp.information_samples
         self._information_sampler = sampling.GaussianRejectionSampler(draws, draws)
         if dependent:
-            lds = cast(
-                regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
-            )
+            if isinstance(self.hp.optimizer, optimizers.NewtonConfig):
+                raise ValueError(
+                    "dependent data takes one preconditioned step per pair, in "
+                    "temporal order; Newton's full-sample solves do not apply."
+                )
+            lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             known = cast(float, alpha)
-            self.hyperparameters.lr = (2 / known) ** lds.c_eta
+            self.hp.config_as(optimizers.LearningRateConfig).lr = (
+                2 / known
+            ) ** lds.c_eta
             self.survival_threshold = lds.c_s * (math.sqrt(math.log(1 / known)) + 1)
             self.criterion = losses.SwitchGrad.apply
         else:
             self.criterion = losses.TruncatedGaussianNLL.apply
 
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
-        hp = self.hyperparameters
         if self.dependent:
-            lds = cast(regression.TruncatedLinearDynamicalSystemConfig, hp)
+            lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             gamma = (cast(float, self.alpha) / 2.0) ** lds.c_gamma
             # Enough draws that each of the n tests errs with probability 1 / n^2.
             draws = max(math.ceil(4.0 / gamma * math.log(X.size(0))), 1)
             test = sampling.GaussianRejectionSampler(draws, min_accepted=0)
             return [self.latent_phi, gamma, test]
-        return [self.latent_phi, self.noise_var, self.sampler, hp.eps]
+        return [self.latent_phi, self.noise_var, self.sampler, self.hp.eps]
 
-    def fit(self, X: ch.Tensor, y: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        X: ch.Tensor,  # pylint: disable=invalid-name
+        y: ch.Tensor,
+        *,
+        callbacks=None,
+    ):
         """Fit the model, with y divided by OLS's residual sd when learning it.
 
         That puts the noise variance near 1 whatever its units, so lambda
@@ -218,9 +228,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         self.response_scale = 1.0
         if self.dependent:
             self._check_inputs(X, y)
-            lds = cast(
-                regression.TruncatedLinearDynamicalSystemConfig, self.hyperparameters
-            )
+            lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             self._warmup_size = int(lds.warm_start_fraction * X.size(0))
             if self._warmup_size <= X.size(1) + int(self.fit_intercept):
                 raise ValueError(
@@ -231,14 +239,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             whitened = ch.linalg.solve_triangular(  # pylint: disable=not-callable
                 self._noise_factor, y.T, upper=False
             ).T
-            return super().fit(X, whitened)
+            return super().fit(X, whitened, callbacks=callbacks)
         if self.noise_var is None:
             self._check_inputs(X, y)
             X, y = X.double(), y.double()  # pylint: disable=invalid-name
             design = ch.cat([X, ch.ones(X.size(0), 1)], dim=1)
             residual = y - design @ ch.linalg.lstsq(design, y).solution  # pylint: disable=not-callable
             self.response_scale = residual.pow(2).mean(0).sqrt()
-        return super().fit(X, y / self.response_scale)
+        return super().fit(X, y / self.response_scale, callbacks=callbacks)
 
     def _cholesky_noise(self, k: int) -> ch.Tensor:
         """Return L, shaped (k, k), with ``L L^T`` the noise covariance."""
@@ -343,9 +351,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             return grad
         flat = self._preconditioner @ grad.reshape(-1).to(self._preconditioner.dtype)
         step = flat.reshape(grad.shape).to(grad.dtype)
-        hp = cast(
-            regression.TruncatedUnknownVarianceRegressionConfig, self.hyperparameters
-        )
+        hp = cast(regression.TruncatedUnknownVarianceRegressionConfig, self.hp)
         scale = ch.ones_like(step)
         scale[-1] = hp.variance_lr_scale
         return step * scale
@@ -361,7 +367,13 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         shrinks with the mass phi keeps, and steps scaled by it overshoot.
         """
         self._preconditioner = None
-        if warm_start or self.noise_var is not None or self._refining:
+        # A solve with the Hessian already undoes the curvature.
+        if (
+            warm_start
+            or self.noise_var is not None
+            or self._refining
+            or self.solves_curvature
+        ):
             return super()._choose_schedule_hessian(warm_start)
         factor = ch.linalg.cholesky(self._untruncated_hessian())  # pylint: disable=not-callable
         self._preconditioner = ch.cholesky_inverse(factor)
@@ -413,7 +425,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             self.latent_phi,
             noise_var,
             self.sampler,
-            self.hyperparameters.eps,
+            self.hp.eps,
         ).mean()
 
     def forward(self, X: ch.Tensor):  # pylint: disable=invalid-name
@@ -432,6 +444,31 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         # Sigma grows by the batch's sum of x x^T, so the gradient sums too.
         return loss.sum()
 
+    def _check_precision(self, weight: ch.Tensor) -> None:
+        """A learned variance needs positive precision even without its usual set."""
+        if self.noise_var is None and not bool(
+            (ch.isfinite(weight[-1]) & (weight[-1] > 0)).all()
+        ):
+            raise errors.EstimationError(
+                "Regression requires finite positive precision in the last row. "
+                "Check the projection or enable the default set."
+            )
+
+    def step_post_hook(self, optimizer, args, kwargs) -> None:
+        """Check the unconstrained iterate when optional projection is off."""
+        super().step_post_hook(optimizer, args, kwargs)
+        if not self.hp.project or self.hp.projection_set == "none":
+            self._check_precision(self.weight)
+
+    def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
+        """Check custom projections before committing a learned precision."""
+        if self.noise_var is not None or self.hp.projection_set == "default":
+            super().project_parameters(project)
+            return
+        projected = project(self.weight)
+        self._check_precision(projected)
+        self.weight.copy_(projected)
+
     def pre_phase_hook(self) -> None:
         """Build or resize the projection set, and zero the branch counts.
 
@@ -449,7 +486,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             metrics["censor_oblivious"] = self._oblivious_pairs
         return metrics
 
-    def train_batch(self, batch) -> Optional[dict]:
+    def prepare_batch(self, batch: tuple[ch.Tensor, ch.Tensor]) -> None:
         """Grow dependent data's Sigma by the batch, then let the trainer step.
 
         Here rather than in forward, which evaluation also calls.
@@ -458,7 +495,6 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             X, _ = batch  # pylint: disable=invalid-name
             with ch.no_grad():
                 self.Sigma += X.T @ X  # pylint: disable=no-member
-        return None
 
     def evaluate(self) -> dict:
         """Return the loss over the pairs the descent steps on.
@@ -513,12 +549,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             return ellipsoid.ConfidenceEllipsoid(
                 self.emp_start, self._sigma_0(), metric, radius
             )
-        hp = self.hyperparameters
         anchor = self.emp_start
-        if hp.weight_bound is not None and float(anchor.norm()) > hp.weight_bound:
+        if (
+            self.hp.weight_bound is not None
+            and float(anchor.norm()) > self.hp.weight_bound
+        ):
             raise ValueError(
                 f"emp_weight has norm {float(anchor.norm()):.4f} in the scaled "
-                f"coordinates, outside weight_bound {hp.weight_bound}."
+                f"coordinates, outside weight_bound {self.hp.weight_bound}."
             )
         if self.noise_var is None:
             residual_var = self._residual_var(anchor)
@@ -526,7 +564,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 residual_var,
                 radius,
                 ch.cat([anchor / residual_var, 1.0 / residual_var[None]]),
-                hp.weight_bound,
+                self.hp.weight_bound,
             )
         variance = float(linear_model.require_fitted(self.noise_var, "noise_var"))
         projection = residual.ResidualSpectralSet(
@@ -535,12 +573,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             variance,
             radius,
             anchor,
-            hp.weight_bound,
-            bisection_steps=hp.bisection_steps,
-            max_quadratic_entries=hp.max_quadratic_entries,
+            self.hp.weight_bound,
+            bisection_steps=self.hp.bisection_steps,
+            max_quadratic_entries=self.hp.max_quadratic_entries,
         )
         while not projection.contains(anchor):
-            projection.radius = cast(float, projection.radius) * hp.rate
+            projection.radius = (
+                cast(float, projection.radius) * self.START_RADIUS_GROWTH
+            )
             self.logger.warning(
                 f"emp_weight lies outside D_{{r,B}}; r -> {projection.radius:.4f}."
             )
@@ -667,7 +707,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         params = self._trained_weight(estimate)
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         information = X.size(0) * self._information(params)
-        jacobian = torch.autograd.functional.jacobian(self._flat_estimates, params)
+        jacobian = functional.jacobian(self._flat_estimates, params)
         covariance = jacobian @ ch.linalg.solve(information, jacobian.T)  # pylint: disable=not-callable
         return (covariance + covariance.T) / 2
 

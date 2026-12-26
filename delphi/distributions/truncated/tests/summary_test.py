@@ -3,7 +3,7 @@
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_exponential
 from delphi.distributions.truncated.tests import helpers
@@ -12,7 +12,7 @@ from delphi.utils import constants
 
 def _fitted():
     ch.manual_seed(0)
-    target = torch.distributions.Exponential(ch.tensor([1.0, 2.0]))
+    target = distributions.Exponential(ch.tensor([1.0, 2.0]))
 
     def phi(z):
         return z[:, 0] > 0.5

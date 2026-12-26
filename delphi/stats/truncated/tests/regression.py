@@ -17,6 +17,7 @@ import math
 from typing import Optional, Union
 
 import torch as ch
+from torch import distributions
 
 from delphi.utils import constants
 
@@ -102,7 +103,7 @@ def simulate(  # pylint: disable=too-many-arguments,too-many-locals
     ch.manual_seed(seed)
     weight = ch.tensor(coef)[:, None]
     covariance = ch.eye(weight.size(0)) if covariance is None else covariance
-    sampler = ch.distributions.MultivariateNormal(ch.zeros(weight.size(0)), covariance)
+    sampler = distributions.MultivariateNormal(ch.zeros(weight.size(0)), covariance)
     kept_X: list[ch.Tensor] = []  # pylint: disable=invalid-name
     kept_y: list[ch.Tensor] = []
     survived, drawn = 0, 0

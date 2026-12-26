@@ -1,8 +1,10 @@
 # Author: pstefanou12@
 """Multivariate normal distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 from delphi.utils import helpers
@@ -10,7 +12,7 @@ from delphi.utils import helpers
 
 class MultivariateNormal(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.MultivariateNormal,
+    distributions.MultivariateNormal,
 ):
     """Multivariate normal parameterized by natural parameters.
 
@@ -19,7 +21,9 @@ class MultivariateNormal(
     ``Cov[T(x)]`` singular.
     """
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
         size = helpers.vech_size(dims)
@@ -30,7 +34,7 @@ class MultivariateNormal(
         # PositiveDefinite check rejects.
         covariance_matrix = 0.5 * (covariance_matrix + covariance_matrix.T)
         mu = (covariance_matrix @ v).view(dims)
-        super().__init__(mu, covariance_matrix)
+        super().__init__(mu, covariance_matrix, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

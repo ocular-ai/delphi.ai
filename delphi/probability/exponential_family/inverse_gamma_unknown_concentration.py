@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Inverse gamma distribution with unknown shape, in natural form."""
 
+from typing import Optional
+
 import torch as ch
 
 from delphi.probability.exponential_family import inverse_gamma
@@ -13,9 +15,13 @@ class InverseGammaUnknownConcentration(inverse_gamma.InverseGamma):
     which is the known-shape inverse gamma's theta with the shape prepended.
     """
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
-        super().__init__(-theta[:dims] - 1, theta[dims:], dims)
+        super().__init__(
+            -theta[:dims] - 1, theta[dims:], dims, validate_args=validate_args
+        )
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

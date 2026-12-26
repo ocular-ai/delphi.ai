@@ -5,10 +5,10 @@ from collections.abc import Sized
 from typing import Optional, cast
 
 import torch as ch
-import torch.linalg as LA
-import torch.utils.data
+from torch import linalg
+from torch.utils import data
 
-from delphi.configs import dataset as dataset_configs
+from delphi.configs import dataset
 
 
 class Normalize:
@@ -31,7 +31,7 @@ class Normalize:
         Normalize input features truncated regression
         """
         # normalize input features
-        self._l_inf = LA.norm(X, dim=-1, ord=float("inf")).max()  # pylint: disable=not-callable
+        self._l_inf = linalg.norm(X, dim=-1, ord=float("inf")).max()  # pylint: disable=not-callable
         self._beta = self._l_inf * (X.size(1) ** 0.5)
         return self
 
@@ -51,7 +51,7 @@ class Normalize:
 
 
 def make_train_and_val(  # pylint: disable=invalid-name
-    args: dataset_configs.DatasetConfig,
+    args: dataset.DatasetConfig,
     X,
     y,
     generator: Optional[ch.Generator] = None,
@@ -80,23 +80,25 @@ def make_train_and_val(  # pylint: disable=invalid-name
         val_norm = Normalize().fit_transform(x_val)
         x_val = val_norm.transform(x_val)
 
-    train_ds = torch.utils.data.TensorDataset(x_train, y_train)
-    val_ds = torch.utils.data.TensorDataset(x_val, y_val)
+    train_ds = data.TensorDataset(x_train, y_train)
+    val_ds = data.TensorDataset(x_val, y_val)
 
     batch_size = len(train_ds) if args.batch_size == -1 else args.batch_size
 
-    train_loader = torch.utils.data.DataLoader(
+    # The loaders, like DataLoader(shuffle=True), take the generator too: each
+    # epoch draws a worker seed from it before the sampler draws the order.
+    train_loader = data.DataLoader(
         train_ds,
-        batch_size=batch_size,
+        sampler=batch_sampler(train_ds, batch_size, args.shuffle, generator),
+        batch_size=None,
         num_workers=args.workers,
-        shuffle=args.shuffle,
         generator=generator,
     )
-    val_loader = torch.utils.data.DataLoader(
+    val_loader = data.DataLoader(
         val_ds,
-        batch_size=len(val_ds),
+        sampler=batch_sampler(val_ds, len(val_ds), args.shuffle, generator),
+        batch_size=None,
         num_workers=args.workers,
-        shuffle=args.shuffle,
         generator=generator,
     )
 
@@ -104,7 +106,7 @@ def make_train_and_val(  # pylint: disable=invalid-name
 
 
 def make_train_and_val_distr(  # pylint: disable=invalid-name
-    args: dataset_configs.DatasetConfig,
+    args: dataset.DatasetConfig,
     S,
     ds,
     kwargs=None,
@@ -130,13 +132,13 @@ def make_train_and_val_distr(  # pylint: disable=invalid-name
     train_ds = ds(x_train, **kwargs)
     val_ds = ds(x_val, **kwargs)
     batch_size = len(train_ds) if args.batch_size == -1 else args.batch_size
-    train_loader = torch.utils.data.DataLoader(train_ds, batch_size=batch_size)
-    val_loader = torch.utils.data.DataLoader(val_ds, batch_size=len(val_ds))
+    train_loader = batch_loader(train_ds, batch_size, shuffle=False)
+    val_loader = batch_loader(val_ds, len(val_ds), shuffle=False)
 
     return train_loader, val_loader
 
 
-class TruncatedExponentialDistributionDataset(ch.utils.data.Dataset):
+class TruncatedExponentialDistributionDataset(data.Dataset):
     """Dataset for truncated exponential distribution samples and sufficient statistics."""
 
     def __init__(self, S, calc_suff_stat):  # pylint: disable=invalid-name
@@ -152,14 +154,14 @@ class TruncatedExponentialDistributionDataset(ch.utils.data.Dataset):
         return self.S.size(0)
 
     def __getitem__(self, idx):
-        """Return a (dummy, data) pair for sample at idx."""
+        """Return a (dummy, rows) pair; idx may be a list, for a whole batch."""
         return [
             ch.empty([]),
             self.data[idx],
         ]
 
 
-class UnknownTruncationMultivariateNormalDataset(ch.utils.data.Dataset):
+class UnknownTruncationMultivariateNormalDataset(data.Dataset):
     """Samples of a normal under unknown truncation, as the objective's rows.
 
     Each row is ``[T(z), c(z), psi_k(z)]`` for one whitened sample z,
@@ -186,17 +188,45 @@ class UnknownTruncationMultivariateNormalDataset(ch.utils.data.Dataset):
         return [ch.empty([]), self.data[idx]]
 
 
-def batch_loader(
-    dataset: ch.utils.data.Dataset,
+def batch_sampler(
+    dataset: data.Dataset,
     batch_size: int,
     shuffle: bool,
     generator: Optional[ch.Generator] = None,
-) -> ch.utils.data.DataLoader:
-    """Return a loader that fetches each batch with one index.
+) -> data.BatchSampler:
+    """Return the index lists of the batches a DataLoader would draw.
 
-    A plain DataLoader fetches rows one at a time and stacks them, which made
-    a full-batch step over ten thousand rows take a tenth of a second. Any
-    dataset whose ``__getitem__`` accepts a list of indices can use this.
+    A DataLoader given this as its sampler, with ``batch_size=None``, fetches
+    each batch with one index instead of fetching rows one at a time and
+    stacking them, which made a full-batch step over ten thousand rows take a
+    tenth of a second. The dataset's ``__getitem__`` must accept a list.
+
+    Args:
+        dataset: The dataset, indexable by a list of indices.
+        batch_size: Rows per batch.
+        shuffle: Draw the rows in random order.
+        generator: The source of the order; None draws from torch's default
+            generator.
+
+    Returns:
+        The batch sampler, which keeps a last short batch.
+    """
+    sized = cast(Sized, dataset)
+    sampler: data.Sampler = (
+        data.RandomSampler(sized, generator=generator)
+        if shuffle
+        else data.SequentialSampler(sized)
+    )
+    return data.BatchSampler(sampler, batch_size, drop_last=False)
+
+
+def batch_loader(
+    dataset: data.Dataset,
+    batch_size: int,
+    shuffle: bool,
+    generator: Optional[ch.Generator] = None,
+) -> data.DataLoader:
+    """Return a loader over ``batch_sampler``'s batches.
 
     Args:
         dataset: The dataset, indexable by a list of indices.
@@ -208,14 +238,8 @@ def batch_loader(
     Returns:
         The loader.
     """
-    sized = cast(Sized, dataset)
-    sampler: ch.utils.data.Sampler = (
-        ch.utils.data.RandomSampler(sized, generator=generator)
-        if shuffle
-        else ch.utils.data.SequentialSampler(sized)
-    )
-    return ch.utils.data.DataLoader(
+    return data.DataLoader(
         dataset,
-        sampler=ch.utils.data.BatchSampler(sampler, batch_size, drop_last=False),
+        sampler=batch_sampler(dataset, batch_size, shuffle, generator),
         batch_size=None,
     )

@@ -2,16 +2,18 @@
 """Tests for the step rule shared by the truncated exponential families."""
 
 import torch as ch
-import torch.nn
+from torch import nn
 
-from delphi.distributions.truncated import truncated_exponential
+from delphi.distributions.truncated import (
+    truncated_exponential,
+)
 
 
 def test_the_domain_set_takes_its_bisections_from_the_config():
     model = truncated_exponential.TruncatedExponential(
         lambda z: z[:, 0] > 0.0, hyperparameters={"boundary_bisections": 2}
     )
-    model.theta = torch.nn.Parameter(ch.tensor([-1.0]))
+    model.theta = nn.Parameter(ch.tensor([-1.0]))
     model.step_pre_hook(None, (), {})
     with ch.no_grad():
         model.theta.fill_(2.0)

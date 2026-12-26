@@ -1,221 +1,203 @@
 # Author: pstefanou12@
-"""Learning-rate scheduler configuration.
+"""Learning-rate scheduler configs.
 
-One section per scheduler, combined into ``OptimizerConfig``. Every field a
-section owns is named ``<section>_<torch name>`` and declares
-``serialization_alias`` carrying torch's own parameter name, so
-``delphi.delphi`` can derive each scheduler's keyword arguments from the
-section rather than restating them. The prefix is required rather than
-stylistic: torch reuses ``gamma`` across StepLR, MultiStepLR, ExponentialLR
-and CyclicLR with different defaults, ``mode`` across CyclicLR and
-ReduceLROnPlateau, and ``eps`` across Adam and ReduceLROnPlateau as well as
-the estimators' own truncation constant, while the hyperparameter dict callers
-pass is flat.
-
-Defaults are transcribed from the ``getattr`` call sites that previously lived
-in ``delphi.delphi``, which were the operative values.
+One section per scheduler, selected by its ``name``. A section's fields are
+torch's own parameter names, so ``kwargs()`` is what the scheduler's
+constructor takes; the fields in ``model_only`` are read by delphi instead.
 """
 
-from typing import Literal, Optional
+from typing import Annotated, ClassVar, Literal, Optional, Union
 
 import pydantic
 
 
-class StepLRConfig(pydantic.BaseModel):
-    """Configuration for torch.optim.lr_scheduler.StepLR.
+class SchedulerConfig(pydantic.BaseModel):
+    """Fields shared by every scheduler section.
 
     Attributes:
-        step_lr_step_size: Epochs between learning-rate decays.
-        step_lr_gamma: Multiplicative decay factor.
+        name: The scheduler, a ``constants.SchedulerType`` value.
+        warmup_steps: Steps of linear warmup before the scheduler, which
+            delphi implements by wrapping it in a SequentialLR; 0 disables
+            it. A plateau scheduler takes no warmup.
     """
 
-    step_lr_step_size: int = pydantic.Field(
-        default=100, ge=1, serialization_alias="step_size"
-    )
-    step_lr_gamma: float = pydantic.Field(
-        default=0.1, ge=0.0, le=1.0, serialization_alias="gamma"
-    )
+    model_config = pydantic.ConfigDict(extra="forbid")
 
-
-class MultiStepLRConfig(pydantic.BaseModel):
-    """Configuration for torch.optim.lr_scheduler.MultiStepLR.
-
-    Attributes:
-        multi_step_milestones: Epoch indices at which to decay.
-        multi_step_gamma: Multiplicative decay factor.
-    """
-
-    multi_step_milestones: list[int] = pydantic.Field(
-        default_factory=lambda: [30, 60, 90], serialization_alias="milestones"
-    )
-    multi_step_gamma: float = pydantic.Field(
-        default=0.1, ge=0.0, le=1.0, serialization_alias="gamma"
-    )
-
-
-class ExponentialLRConfig(pydantic.BaseModel):
-    """Configuration for torch.optim.lr_scheduler.ExponentialLR.
-
-    Attributes:
-        exponential_gamma: Multiplicative decay factor applied every epoch.
-    """
-
-    exponential_gamma: float = pydantic.Field(
-        default=0.95, ge=0.0, le=1.0, serialization_alias="gamma"
-    )
-
-
-class CosineLRConfig(pydantic.BaseModel):
-    """Configuration for torch.optim.lr_scheduler.CosineAnnealingLR.
-
-    T_max is supplied by delphi from the trainer's epochs, so it is not a
-    field here.
-
-    Attributes:
-        cosine_eta_min: Minimum learning rate.
-    """
-
-    cosine_eta_min: float = pydantic.Field(
-        default=0.0, ge=0.0, serialization_alias="eta_min"
-    )
-
-
-class LinearLRConfig(pydantic.BaseModel):
-    """Configuration for torch.optim.lr_scheduler.LinearLR.
-
-    total_iters is supplied by delphi from the trainer's epochs, so it is not
-    a field here.
-
-    Attributes:
-        linear_start_factor: Starting multiplier for the learning rate.
-        linear_end_factor: Final multiplier for the learning rate.
-    """
-
-    linear_start_factor: float = pydantic.Field(
-        default=1.0, ge=0.0, serialization_alias="start_factor"
-    )
-    linear_end_factor: float = pydantic.Field(
-        default=0.0, ge=0.0, serialization_alias="end_factor"
-    )
-
-
-class CyclicLRConfig(pydantic.BaseModel):
-    """Configuration for torch.optim.lr_scheduler.CyclicLR.
-
-    Attributes:
-        cyclic_base_lr: Lower learning-rate bound.
-        cyclic_max_lr: Upper learning-rate bound; None makes delphi use the
-            optimizer's current learning rate, which is only known once the
-            optimizer exists.
-        cyclic_step_size_up: Steps in the ascending half-cycle.
-        cyclic_step_size_down: Steps in the descending half-cycle; None
-            mirrors the ascending half.
-        cyclic_mode: Cycle shape.
-        cyclic_gamma: Decay factor for the 'exp_range' mode.
-    """
-
-    cyclic_base_lr: float = pydantic.Field(
-        default=0.0, ge=0.0, serialization_alias="base_lr"
-    )
-    cyclic_max_lr: Optional[float] = pydantic.Field(
-        default=None, gt=0.0, serialization_alias="max_lr"
-    )
-    cyclic_step_size_up: int = pydantic.Field(
-        default=2000, ge=1, serialization_alias="step_size_up"
-    )
-    cyclic_step_size_down: Optional[int] = pydantic.Field(
-        default=None, ge=1, serialization_alias="step_size_down"
-    )
-    cyclic_mode: Literal["triangular", "triangular2", "exp_range"] = pydantic.Field(
-        default="triangular2", serialization_alias="mode"
-    )
-    cyclic_gamma: float = pydantic.Field(
-        default=1.0, ge=0.0, serialization_alias="gamma"
-    )
-
-
-class PlateauLRConfig(pydantic.BaseModel):
-    """Configuration for torch.optim.lr_scheduler.ReduceLROnPlateau.
-
-    Attributes:
-        plateau_mode: Whether the tracked metric is minimized or maximized.
-        plateau_factor: Multiplicative decay factor.
-        plateau_patience: Epochs without improvement before decaying.
-        plateau_threshold: Minimum change counted as an improvement.
-        plateau_threshold_mode: Whether the threshold is relative or absolute.
-        plateau_cooldown: Epochs to wait after a decay before resuming.
-        plateau_min_lr: Learning-rate floor.
-        plateau_eps: Minimum decay; smaller updates are ignored.
-    """
-
-    plateau_mode: Literal["min", "max"] = pydantic.Field(
-        default="min", serialization_alias="mode"
-    )
-    plateau_factor: float = pydantic.Field(
-        default=0.1, ge=0.0, le=1.0, serialization_alias="factor"
-    )
-    plateau_patience: int = pydantic.Field(
-        default=10, ge=1, serialization_alias="patience"
-    )
-    plateau_threshold: float = pydantic.Field(
-        default=1e-4, ge=0.0, serialization_alias="threshold"
-    )
-    plateau_threshold_mode: Literal["rel", "abs"] = pydantic.Field(
-        default="rel", serialization_alias="threshold_mode"
-    )
-    plateau_cooldown: int = pydantic.Field(
-        default=0, ge=0, serialization_alias="cooldown"
-    )
-    plateau_min_lr: float = pydantic.Field(
-        default=0.0, ge=0.0, serialization_alias="min_lr"
-    )
-    plateau_eps: float = pydantic.Field(default=1e-8, ge=0.0, serialization_alias="eps")
-
-
-class WarmupConfig(pydantic.BaseModel):
-    """Configuration for the optional linear warmup prepended to a scheduler.
-
-    This has no torch counterpart; delphi implements the warmup by wrapping
-    the chosen scheduler in a SequentialLR.
-
-    Attributes:
-        warmup_steps: Steps of linear warmup; 0 disables it.
-    """
-
+    model_only: ClassVar[frozenset[str]] = frozenset({"name", "warmup_steps"})
+    name: str
     warmup_steps: int = pydantic.Field(default=0, ge=0)
 
+    def kwargs(self) -> dict:
+        """Return the keyword arguments of the torch scheduler."""
+        return self.model_dump(exclude=set(self.model_only), exclude_none=True)
 
-class InverseTimeLRConfig(pydantic.BaseModel):
-    """Configuration for delphi.optim.lr_scheduler.inverse_time.InverseTimeLR.
+
+class StepLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.StepLR.
 
     Attributes:
-        inverse_time_tau: Steps over which the rate falls by half.
+        step_size: Epochs between learning-rate decays.
+        gamma: Multiplicative decay factor.
     """
 
-    inverse_time_tau: float = pydantic.Field(
-        default=100.0, gt=0.0, serialization_alias="tau"
-    )
+    name: Literal["step"] = "step"
+    step_size: int = pydantic.Field(default=100, ge=1)
+    gamma: float = pydantic.Field(default=0.1, ge=0.0, le=1.0)
 
 
-class FisherLRConfig(pydantic.BaseModel):
-    """Configuration for delphi.optim.lr_scheduler.fisher.FisherLR.
-
-    Both constants are read off the model's Hessian when omitted, which is the
-    point of this schedule; setting either overrides that derivation.
+class MultiStepLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.MultiStepLR.
 
     Attributes:
-        fisher_mu: Strong-convexity constant, the smallest Hessian eigenvalue.
-        fisher_smoothness: Smoothness constant, the largest eigenvalue.
-        fisher_refresh_every: Steps between re-measuring both at the current
+        milestones: Epoch indices at which to decay.
+        gamma: Multiplicative decay factor.
+    """
+
+    name: Literal["multi_step"] = "multi_step"
+    milestones: list[int] = pydantic.Field(default_factory=lambda: [30, 60, 90])
+    gamma: float = pydantic.Field(default=0.1, ge=0.0, le=1.0)
+
+
+class ExponentialLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.ExponentialLR.
+
+    Attributes:
+        gamma: Multiplicative decay factor applied every epoch.
+    """
+
+    name: Literal["exponential"] = "exponential"
+    gamma: float = pydantic.Field(default=0.95, ge=0.0, le=1.0)
+
+
+class CosineLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.CosineAnnealingLR.
+
+    ``T_max`` comes from the trainer's budget, so it is not a field.
+
+    Attributes:
+        eta_min: Minimum learning rate.
+    """
+
+    name: Literal["cosine"] = "cosine"
+    eta_min: float = pydantic.Field(default=0.0, ge=0.0)
+
+
+class LinearLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.LinearLR.
+
+    ``total_iters`` comes from the trainer's budget, so it is not a field.
+
+    Attributes:
+        start_factor: Starting multiplier for the learning rate.
+        end_factor: Final multiplier for the learning rate.
+    """
+
+    name: Literal["linear"] = "linear"
+    start_factor: float = pydantic.Field(default=1.0, ge=0.0)
+    end_factor: float = pydantic.Field(default=0.0, ge=0.0)
+
+
+class CyclicLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.CyclicLR.
+
+    Attributes:
+        base_lr: Lower learning-rate bound.
+        max_lr: Upper learning-rate bound; None takes the optimizer's
+            learning rate, known only once it exists.
+        step_size_up: Steps in the ascending half-cycle.
+        step_size_down: Steps in the descending half-cycle; None mirrors the
+            ascending half.
+        mode: Cycle shape.
+        gamma: Decay factor for the ``exp_range`` mode.
+    """
+
+    name: Literal["cyclic"] = "cyclic"
+    base_lr: float = pydantic.Field(default=0.0, ge=0.0)
+    max_lr: Optional[float] = pydantic.Field(default=None, gt=0.0)
+    step_size_up: int = pydantic.Field(default=2000, ge=1)
+    step_size_down: Optional[int] = pydantic.Field(default=None, ge=1)
+    mode: Literal["triangular", "triangular2", "exp_range"] = "triangular2"
+    gamma: float = pydantic.Field(default=1.0, ge=0.0)
+
+
+class PlateauLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.ReduceLROnPlateau.
+
+    Attributes:
+        mode: Whether the tracked metric is minimized or maximized.
+        factor: Multiplicative decay factor.
+        patience: Epochs without improvement before decaying.
+        threshold: Minimum change counted as an improvement.
+        threshold_mode: Whether the threshold is relative or absolute.
+        cooldown: Epochs to wait after a decay before resuming.
+        min_lr: Learning-rate floor.
+        eps: Minimum decay; smaller updates are ignored.
+    """
+
+    name: Literal["reduce_on_plateau"] = "reduce_on_plateau"
+    mode: Literal["min", "max"] = "min"
+    factor: float = pydantic.Field(default=0.1, ge=0.0, le=1.0)
+    patience: int = pydantic.Field(default=10, ge=1)
+    threshold: float = pydantic.Field(default=1e-4, ge=0.0)
+    threshold_mode: Literal["rel", "abs"] = "rel"
+    cooldown: int = pydantic.Field(default=0, ge=0)
+    min_lr: float = pydantic.Field(default=0.0, ge=0.0)
+    eps: float = pydantic.Field(default=1e-8, ge=0.0)
+
+
+class InverseTimeLRConfig(SchedulerConfig):
+    """Configuration of delphi.optim.lr_scheduler.inverse_time.InverseTimeLR.
+
+    Attributes:
+        tau: Steps over which the rate falls by half.
+    """
+
+    name: Literal["inverse_time"] = "inverse_time"
+    tau: float = pydantic.Field(default=100.0, gt=0.0)
+
+
+class FisherLRConfig(SchedulerConfig):
+    """Configuration of delphi.optim.lr_scheduler.fisher.FisherLR.
+
+    Both constants are read off the model's Hessian when omitted; setting
+    either overrides that derivation.
+
+    Attributes:
+        mu: Strong-convexity constant, the smallest Hessian eigenvalue.
+        smoothness: Smoothness constant, the largest eigenvalue.
+        refresh_every: Steps between re-measuring both at the current
             iterate; 0 keeps the initial ones. Ignored when either is set.
     """
 
-    fisher_mu: Optional[float] = pydantic.Field(
-        default=None, gt=0.0, serialization_alias="mu"
-    )
-    fisher_smoothness: Optional[float] = pydantic.Field(
-        default=None, gt=0.0, serialization_alias="smoothness"
-    )
-    fisher_refresh_every: int = pydantic.Field(
-        default=100, ge=0, serialization_alias="refresh_every"
-    )
+    name: Literal["fisher"] = "fisher"
+    mu: Optional[float] = pydantic.Field(default=None, gt=0.0)
+    smoothness: Optional[float] = pydantic.Field(default=None, gt=0.0)
+    refresh_every: int = pydantic.Field(default=100, ge=0)
+
+
+Scheduler = Annotated[
+    Union[
+        StepLRConfig,
+        MultiStepLRConfig,
+        ExponentialLRConfig,
+        CosineLRConfig,
+        LinearLRConfig,
+        CyclicLRConfig,
+        PlateauLRConfig,
+        InverseTimeLRConfig,
+        FisherLRConfig,
+    ],
+    pydantic.Field(discriminator="name"),
+]
+
+SCHEMAS: dict[str, type[SchedulerConfig]] = {
+    "step": StepLRConfig,
+    "multi_step": MultiStepLRConfig,
+    "exponential": ExponentialLRConfig,
+    "cosine": CosineLRConfig,
+    "linear": LinearLRConfig,
+    "cyclic": CyclicLRConfig,
+    "reduce_on_plateau": PlateauLRConfig,
+    "inverse_time": InverseTimeLRConfig,
+    "fisher": FisherLRConfig,
+}

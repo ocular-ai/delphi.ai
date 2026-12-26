@@ -5,8 +5,8 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.distributions.transforms
-import torch.nn
+from torch import nn
+from torch.distributions import transforms
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import gamma_unknown_concentration
@@ -49,9 +49,9 @@ class TruncatedInverseGammaUnknownConcentration(
             phi, alpha, hyperparameters=hyperparameters, generator=generator
         )
 
-    def _truncation_set_transform(self) -> torch.distributions.transforms.Transform:
+    def _truncation_set_transform(self) -> transforms.Transform:
         """Learn the set in log x, where the heavy right tail is tame."""
-        return torch.distributions.transforms.ExpTransform().inv
+        return transforms.ExpTransform().inv
 
     def _calc_emp_model(self):
         """Start at the Gamma moment estimate of ``1 / x``, then warm start.
@@ -63,7 +63,7 @@ class TruncatedInverseGammaUnknownConcentration(
         self.emp_theta = unknown_shape.InverseGammaUnknownConcentration.to_natural(
             ch.cat([mean**2 / var, mean / var]).clamp(min=1e-3)
         )
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Keep the shape positive and the negated rate negative."""

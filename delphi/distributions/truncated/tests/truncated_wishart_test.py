@@ -13,9 +13,9 @@ import torch as ch
 
 from delphi.distributions.truncated import truncated_wishart
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.probability.exponential_family import wishart
-from delphi.utils import helpers as helpers_lib
+from delphi.utils import helpers as utils_helpers
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -23,7 +23,7 @@ _SCALE = ch.tensor([[2.0, 0.5], [0.5, 1.0]])
 
 
 def _wishart(df: ch.Tensor, scale: ch.Tensor) -> wishart.Wishart:
-    canonical = ch.cat([ch.atleast_1d(df), helpers_lib.vech(scale)])
+    canonical = ch.cat([ch.atleast_1d(df), utils_helpers.vech(scale)])
     return wishart.Wishart(wishart.Wishart.to_natural(canonical), canonical.numel() - 1)
 
 
@@ -88,7 +88,7 @@ def test_first_diagonal_threshold(known):
 )
 def test_determinant_threshold(known):
     def phi(z):
-        return ch.linalg.det(helpers_lib.unvech(z, 2)) > 60.0  # pylint: disable=not-callable
+        return ch.linalg.det(utils_helpers.unvech(z, 2)) > 60.0  # pylint: disable=not-callable
 
     _recovers(df=ch.tensor([5.0]), scale=_SCALE, phi=phi, known=known)
 
@@ -120,7 +120,7 @@ def test_identity(known):
     _recovers(
         df=ch.tensor([5.0]),
         scale=_SCALE,
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -133,7 +133,7 @@ def test_three_by_three_identity(known):
     _recovers(
         df=ch.tensor([6.0]),
         scale=ch.tensor([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -196,14 +196,14 @@ def test_indistinguishable_pair(known):
     shift = 2.0
     second = wishart.Wishart(
         first.theta
-        + ch.cat([ch.tensor([shift]), -shift * helpers_lib.vech(center.inverse())]),
+        + ch.cat([ch.tensor([shift]), -shift * utils_helpers.vech(center.inverse())]),
         3,
     )
-    point = helpers_lib.vech(center)
+    point = utils_helpers.vech(center)
     # Var(X_ij) = df (scale_ij^2 + scale_ii scale_jj).
     variance = 5.0 * (
-        helpers_lib.vech(_SCALE) ** 2
-        + helpers_lib.vech(ch.outer(_SCALE.diagonal(), _SCALE.diagonal()))
+        utils_helpers.vech(_SCALE) ** 2
+        + utils_helpers.vech(ch.outer(_SCALE.diagonal(), _SCALE.diagonal()))
     )
     half_width = 0.5 * variance.sqrt()
 

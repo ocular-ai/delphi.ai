@@ -6,7 +6,7 @@ from functools import partial
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -66,7 +66,7 @@ class TruncatedMultinomial(
         # A category never observed would give an infinite log-ratio.
         probs = (dataset_s.mean(0) / self.total_count).clamp(min=1e-6)
         self.emp_theta = multinomial.Multinomial.to_natural(probs / probs.sum())
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _canonical(self, theta: ch.Tensor) -> tuple[ch.Tensor, ...]:
         """Return the canonical estimate theta encodes."""

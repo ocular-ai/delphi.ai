@@ -5,11 +5,12 @@ import functools
 
 import pytest
 import torch as ch
-import torch.utils.data
+from torch import nn
+from torch.utils import data
 
-from delphi.configs import base
-import delphi.delphi
-import delphi.trainer
+from delphi import delphi, trainer, training
+from delphi.algorithms import base, convergence, gradient_descent, plan
+from delphi.configs import base as base_configs
 from delphi.utils import constants
 
 _TARGET = 3.0
@@ -19,14 +20,14 @@ def _squared_error(pred, targ, offset=0.0):
     return ((pred - (targ + offset)) ** 2).mean()
 
 
-class Mean(delphi.delphi.DelphiModel[base.DelphiConfig]):
+class Mean(delphi.DelphiModel[base_configs.DelphiConfig]):
     """Estimates a mean by squared error, keeping the base class's hooks."""
 
-    defaults = base.DelphiConfig
+    defaults = base_configs.DelphiConfig
 
     def __init__(self, hyperparameters: dict):
         super().__init__(hyperparameters=hyperparameters)
-        self.mu = ch.nn.Parameter(ch.zeros(1))
+        self.mu = nn.Parameter(ch.zeros(1))
         self.criterion = _squared_error
 
     def forward(self, x):
@@ -55,26 +56,27 @@ class PhasedMean(Mean):
     def run_metrics(self):
         return {"phase": len(self.phase_results) + 1}
 
-    def post_training_hook(self):
+    def adopt(self, procedure):
+        super().adopt(procedure)
         self.trainings_finished += 1
 
 
-def _loader() -> torch.utils.data.DataLoader:
-    ch.manual_seed(0)
-    samples = _TARGET + 0.1 * ch.randn(200)
-    return torch.utils.data.DataLoader(
-        torch.utils.data.TensorDataset(ch.zeros(200, 1), samples), batch_size=20
-    )
+def _loader() -> data.DataLoader:
+    generator = ch.Generator().manual_seed(0)
+    samples = _TARGET + 0.1 * ch.randn(200, generator=generator)
+    return data.DataLoader(data.TensorDataset(ch.zeros(200, 1), samples), batch_size=20)
 
 
-def _fit(model: Mean) -> delphi.trainer.ProcedureResult:
+def _fit(model: Mean) -> training.ProcedureResult:
     loader = _loader()
-    return delphi.trainer.Trainer(model, model.hyperparameters).train_model(
-        loader, loader
-    )
+    return trainer.Trainer.fit(model, loader, loader)
 
 
-_SETTINGS: dict = {"iterations": 100, "lr": 0.1, "record_params_every": 1}
+_SETTINGS: dict = {
+    "iterations": 100,
+    "optimizer": {"name": "sgd", "lr": 0.1},
+    "record_params_every": 1,
+}
 
 
 def _phased(phases: int = 1, **hyperparameters) -> PhasedMean:
@@ -106,13 +108,13 @@ def test_the_warm_start_trains_its_own_criterion_and_hands_over_its_record():
     result = _fit(model)
     (warm,) = model.warm_start_results
     assert warm is result.warm_start
-    assert warm.stage == "warm start"
+    assert warm.stage is constants.StageKind.WARM_START and warm.phase is None
     assert warm.iterations == 100
     assert _estimate(warm.final_params) == pytest.approx(_TARGET + 7.0, abs=0.05)
     # The phases went back to the model's own criterion and settings.
     assert _estimate(result.final.avg_params) == pytest.approx(_TARGET, abs=0.05)
     assert result.final.iterations == 100
-    assert model.hyperparameters.iterations == 100
+    assert model.hp.iterations == 100
 
 
 def test_the_warm_start_stops_on_its_own_criteria():
@@ -124,10 +126,14 @@ def test_the_warm_start_stops_on_its_own_criteria():
     model.warm_start_criterion = _squared_error
     result = _fit(model)
     assert result.warm_start is not None
-    assert result.warm_start.stop_reason == constants.StopReason.GRAD_TOL
+    assert (
+        result.warm_start.convergence.criterion
+        == convergence.StopCriterion.GRADIENT_NORM
+    )
+    assert result.warm_start.limit is None
     assert result.warm_start.iterations < 10_000
     assert result.warm_start.config.early_stopping
-    # The phases keep their own budget rather than the stage's criteria.
+    # The phases keep their own budget rather than the stage's convergence.
     assert result.final.iterations == 100
     assert not result.final.config.early_stopping
 
@@ -158,8 +164,8 @@ def test_training_finishes_once_however_many_runs():
 def test_the_trainer_reads_its_estimates_from_the_last_run():
     model = _phased(phases=2)
     loader = _loader()
-    procedure = delphi.trainer.Trainer(model, model.hyperparameters)
-    result = procedure.train_model(loader, loader)
+    procedure = trainer.Trainer(plan.TrainingPlan(model))
+    result = procedure.run(loader, loader)
     assert ch.equal(procedure.avg_params, result.final.avg_params)
     assert ch.equal(procedure.best_params, result.final.best_params)
 
@@ -185,7 +191,7 @@ def _curved() -> CurvedMean:
         {
             "iterations": 50,
             "record_params_every": 1,
-            "scheduler": "fisher",
+            "optimizer": {"name": "sgd", "scheduler": "fisher"},
             "warm_start_iterations": 50,
         }
     )
@@ -207,10 +213,10 @@ def test_the_warm_start_takes_its_step_sizes_from_its_own_hessian():
     assert set(model.curvature_calls[first_main:]) == {"main"}
 
 
-class NewtonSquareRoot(delphi.delphi.DelphiModel[base.DelphiConfig]):
+class NewtonSquareRoot(delphi.DelphiModel[base_configs.DelphiConfig]):
     """Newton's iteration for sqrt(2): a procedure that owns its updates."""
 
-    defaults = base.DelphiConfig
+    defaults = base_configs.DelphiConfig
     owns_updates = True
 
     def __init__(self, hyperparameters: dict):
@@ -220,10 +226,17 @@ class NewtonSquareRoot(delphi.delphi.DelphiModel[base.DelphiConfig]):
     def train_batch(self, batch):
         del batch
         self.root = 0.5 * (self.root + 2.0 / self.root)
-        return {"loss": ch.tensor(abs(self.root**2 - 2.0))}
+        return training.StepResult(
+            loss=ch.tensor(abs(self.root**2 - 2.0)), updates={"solver": 1}
+        )
 
     def should_stop(self):
-        return abs(self.root**2 - 2.0) < 1e-12, "converged"
+        error = abs(self.root**2 - 2.0)
+        if error >= 1e-12:
+            return None
+        return convergence.Convergence(
+            True, convergence.StopCriterion.MODEL, error, 1e-12, 1, message="converged"
+        )
 
     def run_metrics(self):
         return {"root": self.root}
@@ -231,11 +244,10 @@ class NewtonSquareRoot(delphi.delphi.DelphiModel[base.DelphiConfig]):
 
 def test_a_model_owning_its_updates_trains_without_an_optimizer():
     model = NewtonSquareRoot({"iterations": 50})
-    procedure = delphi.trainer.Trainer(model, model.hyperparameters).train_model(
-        None, None
-    )
+    procedure = trainer.Trainer.fit(model, None, None)
     assert model.optimizer is None and model.schedule is None
-    assert procedure.final.stop_reason == constants.StopReason.MODEL_STOP
+    assert procedure.final.convergence.criterion == convergence.StopCriterion.MODEL
+    assert procedure.final.convergence.message == "converged"
     assert procedure.iterations < 10
     assert abs(procedure.series("root")[-1] - 2.0**0.5) < 1e-12
 
@@ -284,7 +296,137 @@ def test_a_checkpoint_carries_the_generator_state(tmp_path):
 def test_converged_reads_how_the_last_fit_stopped(iterations, converged):
     model = NewtonSquareRoot({"iterations": iterations})
     assert not model.converged_
-    model.procedure = delphi.trainer.Trainer(model, model.hyperparameters).train_model(
-        None, None
-    )
+    trainer.Trainer.fit(model, None, None)
     assert model.converged_ is converged
+
+
+def test_custom_algorithm_controls_a_loader_free_step_without_an_optimizer():
+    class Alternating(base.Algorithm):
+        def step(self, batch):
+            assert batch is None
+            return training.StepResult(
+                metrics={"score": 2.0},
+                updates={"first": 1, "second": 3},
+                convergence=convergence.Convergence(
+                    True, convergence.StopCriterion.MODEL, 0.0, 0.0, 1, message="done"
+                ),
+            )
+
+    model = Mean(_SETTINGS)
+    result = trainer.Trainer.fit(model, None, None, algorithm=Alternating)
+    assert model.optimizer is None
+    assert result.iterations == 1
+    assert result.final.algorithm == "Alternating"
+    assert result.final.updates == {"first": 1, "second": 3}
+    assert result.final.convergence.message == "done"
+    assert not result.final.train_losses.numel()
+
+
+def test_accumulation_counts_batches_and_updates_separately():
+    model = _phased(iterations=25, accumulate_grad_batches=2, record_params_every=2)
+    assert plan.TrainingPlan(model).algorithm is gradient_descent.GradientDescent
+    run = _fit(model).final
+    assert run.updates == {"optimizer": 12}
+    assert run.iterations == 25
+    assert run.epochs == 3
+    assert run.param_history.size(0) == 6
+
+
+def test_validation_records_the_pass_average_even_when_training_stops_early():
+    model = _phased(iterations=1)
+    loader = data.DataLoader(
+        data.TensorDataset(ch.zeros(2, 1), ch.tensor([0.0, 5.0])),
+        batch_size=1,
+    )
+    run = trainer.Trainer.fit(model, loader, loader).final
+    assert run.val_losses.tolist() == [12.5]
+    assert run.best_loss.item() == 12.5
+    assert run.limit == training.Limit.ITERATIONS
+    assert run.convergence is None
+
+
+def test_loss_free_updates_cannot_trigger_loss_convergence():
+    class Counter(base.Algorithm):
+        def step(self, batch):
+            return training.StepResult(updates={"counter": 1})
+
+    model = Mean({"iterations": 3, "early_stopping": True, "loss_tol": 1})
+    runner = trainer.Trainer(plan.TrainingPlan(model, algorithm=Counter))
+    run = runner.run(None, None).final
+    assert run.limit == training.Limit.ITERATIONS
+    assert runner.epoch_train_losses == []
+    assert run.train_losses.numel() == 0
+
+
+def test_empty_batch_sampler_cannot_spin_forever():
+    loader = data.DataLoader(_loader().dataset, batch_size=201, drop_last=True)
+    with pytest.raises(ValueError, match="no batches"):
+        trainer.Trainer.fit(_phased(), loader, None)
+
+
+def test_a_limit_and_a_criterion_met_on_the_same_step_are_both_recorded():
+    stop = [{"name": "gradient_norm", "tol": 1e9, "window": 1}]
+    model = Mean(_SETTINGS | {"iterations": 1, "stop": stop})
+    run = _fit(model).final
+    assert run.limit == training.Limit.ITERATIONS
+    assert run.convergence.criterion == convergence.StopCriterion.GRADIENT_NORM
+    assert run.iterations == 1
+
+
+def test_a_budget_alone_leaves_the_convergence_unset():
+    run = _fit(_phased(iterations=3)).final
+    assert run.limit == training.Limit.ITERATIONS
+    assert run.convergence is None
+
+
+def test_the_epoch_budget_is_recorded_as_a_limit():
+    run = _fit(_phased(iterations=None, epochs=2)).final
+    assert (run.limit, run.convergence, run.epochs) == (
+        training.Limit.EPOCHS,
+        None,
+        2,
+    )
+
+
+def test_early_stopping_gates_the_default_gradient_test_in_a_fit():
+    settings = {"grad_tol": 1e9, "grad_tol_window": 1}
+    assert _fit(_phased(**settings)).final.convergence is None
+    run = _fit(_phased(early_stopping=True, **settings)).final
+    assert run.iterations == 1
+    assert run.convergence.converged
+
+
+def test_sparse_recording_keeps_the_best_and_final_iterates():
+    def fit(every: int) -> training.RunResult:
+        model = _phased(
+            iterations=4,
+            optimizer={"name": "sgd", "lr": 1.5},
+            record_params_every=every,
+            validation_pass="interval",
+            val_interval=1,
+        )
+        return _fit(model).final
+
+    dense, sparse = fit(1), fit(5)
+    assert len(sparse.param_history) == 1
+    assert dense.best_index != len(dense.val_losses) - 1
+    assert ch.equal(sparse.best_params, dense.best_params)
+    assert ch.equal(sparse.final_params, dense.final_params)
+
+
+def test_interval_patience_stops_at_the_validation_pass_that_meets_it():
+    model = _phased(
+        iterations=100,
+        early_stopping=True,
+        patience=1,
+        validation_pass="interval",
+        val_interval=10,
+    )
+    loader = data.DataLoader(
+        data.TensorDataset(ch.zeros(200, 1), ch.zeros(200)),
+        batch_size=1,
+    )
+    run = trainer.Trainer.fit(model, loader, loader).final
+    assert run.iterations == 20
+    assert run.convergence is not None
+    assert run.convergence.criterion is convergence.StopCriterion.PATIENCE
