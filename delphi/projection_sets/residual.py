@@ -6,10 +6,10 @@ from typing import Optional, cast
 
 import torch as ch
 
-from delphi.projection_sets.projection_set import ProjectionSet
+from delphi.projection_sets import projection_set
 
 
-class ResidualBall(ProjectionSet):
+class ResidualBall(projection_set.ProjectionSet):
     """The set ``E_r = {w : ||X w - y||_2 <= r sqrt(n)}``.
 
     A projection returns the Euclidean nearest point, ``(I + mu X^T X)^-1
@@ -94,7 +94,7 @@ class ResidualBall(ProjectionSet):
         return (point + self._basis.T @ step).to(weight.dtype)
 
 
-class ResidualSpectralSet(ProjectionSet):
+class ResidualSpectralSet(projection_set.ProjectionSet):
     """The projection set D_{r,B} of a known noise variance.
 
     ``{w : sum_i ((y_i - w^T x_i) / sigma)^2 x_i x_i^T <= r sum_i x_i x_i^T,

@@ -4,14 +4,14 @@
 from typing import Optional, Union
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class Binomial(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Binomial,
+    distributions.Binomial,
 ):
     """Binomial distribution with known trials, parameterized by log-odds."""
 

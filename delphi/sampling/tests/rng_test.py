@@ -2,11 +2,11 @@
 """Tests for delphi.sampling.rng."""
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.sampling import rng
 
-_NORMAL = torch.distributions.Normal(0.0, 1.0)
+_NORMAL = distributions.Normal(0.0, 1.0)
 
 
 def test_sample_repeats_under_the_same_seed_and_restores_the_global_rng():

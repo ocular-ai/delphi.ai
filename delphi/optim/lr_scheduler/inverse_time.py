@@ -4,10 +4,10 @@
 from typing import Union
 
 import torch as ch
-import torch.optim.lr_scheduler
+from torch.optim import lr_scheduler
 
 
-class InverseTimeLR(torch.optim.lr_scheduler.LRScheduler):
+class InverseTimeLR(lr_scheduler.LRScheduler):
     """Decay the learning rate as ``lr / (1 + t / tau)``.
 
     Geometric schedules such as StepLR sum to a finite total step, so they can
@@ -33,7 +33,7 @@ class InverseTimeLR(torch.optim.lr_scheduler.LRScheduler):
         """
         if tau <= 0.0:
             raise ValueError(f"tau must be positive; got {tau}.")
-        self.tau = tau
+        self.tau: float = tau
         super().__init__(optimizer, last_epoch)
 
     def get_lr(self) -> list[Union[float, ch.Tensor]]:

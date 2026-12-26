@@ -9,8 +9,8 @@ draws, while the powers of ``log x`` are not.
 """
 
 import torch as ch
-import torch.distributions
-import torch.distributions.transforms
+from torch import distributions
+from torch.distributions import transforms
 
 from delphi.torchnomials import polynomial
 
@@ -32,7 +32,7 @@ class Transformed(polynomial.Polynomial):
     def __init__(
         self,
         base: polynomial.Polynomial,
-        transform: torch.distributions.transforms.Transform,
+        transform: transforms.Transform,
     ):
         """Initialize from a base family and a change of coordinates.
 
@@ -51,8 +51,8 @@ class Transformed(polynomial.Polynomial):
         """Return the base's norms, which the change of variables keeps."""
         return self.base.squared_norms()
 
-    def weight(self) -> torch.distributions.Distribution:
+    def weight(self) -> distributions.Distribution:
         """Return the base's weight, pulled back to the samples' coordinates."""
-        return torch.distributions.TransformedDistribution(
+        return distributions.TransformedDistribution(
             self.base.weight(), [self.transform.inv]
         )

@@ -10,14 +10,12 @@ from typing import Optional
 import torch as ch
 
 from delphi.configs import base
-from delphi.distributions.truncated.unknown_truncated_multivariate_normal import (
-    UnknownTruncationMultivariateNormalBase,
-)
+from delphi.distributions.truncated import unknown_truncated_multivariate_normal
 from delphi.transformations import standardization
 
 
 class UnknownTruncationMultivariateNormalKnownCovariance(
-    UnknownTruncationMultivariateNormalBase
+    unknown_truncated_multivariate_normal.UnknownTruncationMultivariateNormalBase
 ):
     """Mean of a normal with known covariance truncated to an unknown set.
 
@@ -63,7 +61,12 @@ class UnknownTruncationMultivariateNormalKnownCovariance(
             )
         self.covariance_matrix = covariance_matrix
 
-    def fit(self, S: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        S: ch.Tensor,  # pylint: disable=invalid-name
+        *,
+        callbacks=None,
+    ):
         """Fit as the base class does, to samples as wide as the covariance.
 
         Raises:
@@ -76,7 +79,7 @@ class UnknownTruncationMultivariateNormalKnownCovariance(
                 f"covariance_matrix is {side} by {side}, but the samples have "
                 f"{S.size(1)} columns."
             )
-        return super().fit(S)
+        return super().fit(S, callbacks=callbacks)
 
     def _num_params(self) -> int:
         return self.dims

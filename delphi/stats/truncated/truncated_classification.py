@@ -13,14 +13,14 @@ import math
 from typing import ClassVar, Generic, Optional, TypeVar
 
 import torch as ch
-import torch.optim
+from torch import optim
 
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
 from delphi.stats import linear_model
-from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
+from delphi.stats.truncated import truncated_linear_model
 from delphi.utils import constants
 
 _ClassificationConfigT = TypeVar(
@@ -34,7 +34,7 @@ _NAIVE_ITERATIONS = 200
 
 
 class TruncatedClassification(
-    TruncatedLinearModel[_ClassificationConfigT],
+    truncated_linear_model.TruncatedLinearModel[_ClassificationConfigT],
     Generic[_ClassificationConfigT],
     abc.ABC,
 ):
@@ -52,7 +52,7 @@ class TruncatedClassification(
 
     references: ClassVar[tuple[papers.Paper, ...]] = (papers.IZD20,)
 
-    loss: type[ch.autograd.Function]
+    loss_function: type[ch.autograd.Function]
     # Built with num_samples when the caller passes no sampler.
     default_sampler: Callable[[int], object]
 
@@ -97,14 +97,12 @@ class TruncatedClassification(
             hyperparameters=hyperparameters,
             generator=generator,
         )
-        self.sampler = sampler or type(self).default_sampler(
-            self.hyperparameters.num_samples
-        )
-        self.criterion = self.loss.apply
+        self.sampler = sampler or type(self).default_sampler(self.hp.num_samples)
+        self.criterion = self.loss_function.apply
         self._batch_accuracy: Optional[float] = None
 
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
-        return [self.phi, self.sampler, self.hyperparameters.eps]
+        return [self.phi, self.sampler, self.hp.eps]
 
     def forward(self, X: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
         """Return the loss's latent means for each row of the design matrix."""
@@ -165,7 +163,7 @@ class TruncatedClassification(
         design = X.double()
         k = linear_model.require_fitted(self.k, "k")
         weight = ch.zeros(X.size(1), k, dtype=ch.float64, requires_grad=True)
-        optimizer = torch.optim.LBFGS(
+        optimizer = optim.LBFGS(
             [weight],
             max_iter=_NAIVE_ITERATIONS,
             tolerance_grad=1e-9,
@@ -227,7 +225,7 @@ class TruncatedClassification(
                     "no R_alpha holds emp_weight: phi leaves a label no mass "
                     "at its latent means."
                 )
-            radius = min(radius * self.hyperparameters.rate, _MAX_START_RADIUS)
+            radius = min(radius * self.START_RADIUS_GROWTH, _MAX_START_RADIUS)
             projection.radius = radius
             self.logger.warning(f"emp_weight lies outside R_alpha; r -> {radius:.4f}.")
         return projection
@@ -245,6 +243,6 @@ class TruncatedClassification(
 
     def _hessian(self, X: ch.Tensor, weight: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
         """Return the NLL's Fisher information."""
-        return self.loss.hessian(  # type: ignore[attr-defined]
+        return self.loss_function.hessian(  # type: ignore[attr-defined]
             self._latent_mean(X @ weight), X, self.phi, self.sampler
         )

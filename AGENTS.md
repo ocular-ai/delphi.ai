@@ -17,6 +17,64 @@ This file defines coding conventions for delphi.ai. All code must follow the
   abstraction.
 - Tests live alongside modules in `tests/`, named `<module>_test.py`.
 
+## Development order
+
+Follow the test-first process of MIT's
+[6.031](https://web.mit.edu/6.031/www/sp22/): spec, test, implement. The
+tests exist and run before any implementation is written. Once the
+requirements and expected behavior are clear, use this order for each change.
+Exploratory work and timing spikes may start in a scratch directory outside
+the repo and are never committed; the code that lands still follows this
+order.
+
+1. **Specify the interface first.** Define the modules, classes, typed
+   function and method signatures, and docstrings before writing
+   implementation logic. Document inputs, outputs, state changes, errors, and
+   the constraints callers must meet. Leave new bodies as stubs.
+   For existing code, update the contract without removing working behavior.
+2. **Write tests against that contract, then run them.** Design them as
+   described in [Test design](#test-design). For a bug fix, reproduce the
+   defect with a focused regression test. A bug fix or a change to existing
+   behavior must fail for the expected reason, not an import error or an
+   unimplemented stub; a behavior-preserving refactor must pass.
+   For new code, check that each test fails against a deliberately wrong
+   result.
+3. **Implement the behavior.** Fill in the stubs or change the existing
+   implementation, then rerun the tests from step 2.
+4. **Run the affected suites.** Use the targeted checks below. Investigate
+   failures, correct the implementation or an incorrect expectation, and
+   rerun the relevant tests. Time a change aimed at speed under a protocol
+   fixed before measuring: the same command and machine load, at least two
+   runs per side, the median, and the threshold that counts as a change.
+   Report the checks run and any remaining gaps.
+
+## Test design
+
+A failing test should point to the one component that broke. Aim for the
+fewest, simplest tests that give confidence in each part of the software.
+
+- **Test one component at a time.** Use the smallest input that exercises it,
+  and do not go through the components that use it. Test a parser on a short
+  string with a known result, not by running the program that calls it.
+- **Give each test a purpose.** It covers a distinct behavior or catches a
+  plausible failure. Do not write a separate test for every small variation:
+  choose one representative input per kind of behavior, and use a short
+  parameter table when several cases share the same check.
+- **Test each behavior once, in the suite of the module that owns it.** Other
+  suites rely on it: a component's tests do not recheck its dependencies.
+- **Cover general behavior and edge cases.** Include the boundaries, invalid
+  inputs, and failure modes the spec names, such as an empty input or the
+  largest allowed value.
+- **Test the spec, not the implementation.** Derive expected values
+  independently of the code, for example by hand, and check public
+  behavior rather than private helpers or call order.
+- **Limit side effects.** Tests do not depend on each other or on order. Seed
+  randomness, write only to temporary directories, and restore any
+  global state. Prefer a small real input to a mock.
+- **Keep integration tests few and separate.** They check only what unit
+  tests cannot: that components work together and produce the right result
+  end to end. Keep them in their own files, apart from the unit tests.
+
 ## Linting and testing
 
 The pre-push hooks check the pushed files; CI runs every check and the whole
@@ -43,10 +101,15 @@ just test <changed test files> -m "not slow"
 
 ## Imports
 
-- Use `import x` for packages and modules.
-- Use `from x import y` to import a specific name from a module.
-- Use `from x import y as z` only when two modules named `y` would conflict, or
-  when `y` is inconveniently long.
+Follow the [Google style guide's import rules](https://google.github.io/styleguide/pyguide.html#22-imports).
+
+- Import packages and modules only, never classes, functions or constants.
+  Only `typing`, `collections.abc` and `typing_extensions` are exempt.
+- Use `import x` for a top-level package or module, and `from x import y`
+  for a module `y` in package `x`.
+- Use `from x import y as z` only when `y` clashes with another name in the
+  file, or when `y` is inconveniently long. Use `import y as z` only for a
+  standard abbreviation such as `import torch as ch`.
 - Never use relative imports; always use the full package path.
 - Separate import groups with a blank line: standard library first, then
   third-party packages, then first-party (`delphi`) imports.
@@ -69,7 +132,7 @@ from delphi.utils import helpers
 
 # wrong
 from . import helpers
-from delphi.utils.helpers import *
+from delphi.utils.helpers import vech
 from typing import Iterable
 ```
 
@@ -130,34 +193,38 @@ from typing import Iterable
   from delphi.stats.losses import TruncatedProbitMLE
   ```
 
-- **Top-level `delphi` modules** (e.g. `trainer`, `oracle`): use
-  `import delphi.X` and reference as `delphi.X.Y`.
+- **Top-level `delphi` modules** (e.g. `trainer`, `training`): use
+  `from delphi import X` and reference as `X.Y`. When a local variable would
+  shadow `X`, rename the variable rather than alias the module.
 
   ```python
   # correct
-  import delphi.trainer
-  delphi.trainer.Trainer(...)
+  from delphi import trainer
+  trainer.Trainer(...)
 
   # wrong
+  import delphi.trainer
   from delphi.trainer import Trainer
   ```
 
-- **torch submodules**: import the submodule, not names from it.
+- **torch submodules**: import the submodule from its package.
+  `just lint-check` rejects `import torch.x`.
 
   ```python
   # correct
-  import torch.distributions
-  import torch.nn
+  from torch import distributions, nn
+  from torch.utils import data
 
   # wrong
+  import torch.distributions
   from torch.nn import Softmax
   ```
 
 - **Tensors**: construct them with `ch.tensor(...)` or `torch.tensor(...)`,
   not `Tensor(...)`.
 
-- **Exception**: `from delphi.X import Y` is acceptable when `Y` is used
-  directly as a base class in a class definition.
+- **Base classes and errors** follow the same rule: import the module and
+  write `class Foo(delphi.DelphiModel)` or `raise errors.EstimationError`.
 
 
 ## Naming
@@ -172,6 +239,9 @@ from typing import Iterable
 
 - Avoid single-character names except `i`, `j`, `k` (loop counters), `e`
   (exception handlers), and `f` (file handles).
+- Name a design matrix `X` and its targets `y`, in solvers and estimators
+  alike, and disable pylint's `invalid-name` on that line.
+- A pydantic section ends in `Config`, never `Options` or `Spec`.
 - Do not embed type information in names (e.g., use `mapping` not `name_dict`).
 
 ## Docstrings
@@ -328,6 +398,8 @@ message = "Epoch " + str(epoch) + ": loss=" + str(loss)
 ## Type Annotations
 
 - Annotate all public function signatures.
+- Annotate instance attributes where `__init__` assigns them, private ones
+  included: `self.solves: int = 0`.
 - Use `Optional[X]` instead of `X | None`; use `Union[X, Y]` for other unions.
 - Do not annotate `self`, `cls`, or the return type of `__init__`.
 - Prefer abstract types from `collections.abc`: `Sequence` over `list`,
@@ -340,7 +412,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from delphi.statistical_model import StatisticalModel
+    from delphi.models import statistical
 ```
 
 ## Exceptions
@@ -400,6 +472,13 @@ def build_loader(dataset, extras=[]):
 - A single `for` clause with an optional filter is fine.
 - Multiple `for` clauses make comprehensions hard to read; use an explicit loop
   instead.
+
+## Randomness
+
+- Library code draws from a `ch.Generator` the caller passes as `generator`,
+  and never seeds the global state.
+- Tests do the same: `ch.Generator().manual_seed(0)`. Use `ch.manual_seed`
+  only for `torch.distributions` sampling, which takes no generator.
 
 ## Global State
 

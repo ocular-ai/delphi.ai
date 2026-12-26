@@ -4,14 +4,14 @@
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class Geometric(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Geometric,
+    distributions.Geometric,
 ):
     """Geometric distribution over failures before the first success.
 

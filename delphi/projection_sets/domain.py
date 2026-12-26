@@ -11,10 +11,10 @@ from collections.abc import Callable
 
 import torch as ch
 
-from delphi.projection_sets.projection_set import ProjectionSet
+from delphi.projection_sets import projection_set
 
 
-class DomainSet(ProjectionSet):
+class DomainSet(projection_set.ProjectionSet):
     """The points a constraint map leaves unchanged, anchored at the last one.
 
     A point outside moves to halfway along the segment from the anchor to

@@ -14,11 +14,11 @@ orthogonal polynomials and fitted coordinate changes, each usable on its own.
 | `delphi.probability` | Distributions to sample from: exponential families, and truncated normal and Gumbel |
 | `delphi.pu_learning` | Learning a set from positive samples and reference distributions |
 | `delphi.detection` | Testing whether a sample was truncated |
-| `delphi.learning` | L1 (quantile) regression and constrained regression |
+| `delphi.algorithms` | L1 (quantile) regression and constrained regression |
 | `delphi.torchnomials` | Orthogonal polynomial bases: Hermite, Laguerre, orthonormal under any distribution |
 | `delphi.transformations` | Coordinate changes fit to data, such as standardization |
 | `delphi.sampling` | Rejection and inverse-transform sampling |
-| `delphi.oracle`, `delphi.truncation_set` | Membership oracles, and learning one from samples |
+| `delphi.oracles.oracle`, `delphi.pu_learning.truncation_set` | Membership oracles, and learning one from samples |
 | `delphi.trainer` | The training loop every model runs through |
 
 ## Table of Contents
@@ -35,7 +35,6 @@ orthogonal polynomials and fitted coordinate changes, each usable on its own.
   - [Sparse regression](#sparse-regression)
   - [Classification](#classification)
 - [Architecture](#architecture)
-  - [The trainer](#the-trainer)
   - [Models](#models)
   - [Polynomials](#polynomials)
   - [Adding a distribution](#adding-a-distribution)
@@ -158,7 +157,7 @@ A correlated Gaussian, observed only where `x0 + x1 > 1`:
 
 ```python
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_multivariate_normal
 
@@ -167,7 +166,7 @@ ch.manual_seed(0)
 # Ground truth: a correlated 2-D Gaussian.
 loc = ch.tensor([0.0, 0.0])
 covariance_matrix = ch.tensor([[1.0, 0.5], [0.5, 1.0]])
-population = torch.distributions.MultivariateNormal(loc, covariance_matrix).sample(
+population = distributions.MultivariateNormal(loc, covariance_matrix).sample(
     [100000]
 )
 
@@ -216,7 +215,9 @@ match the sample's width.
 population inside the set, and it sizes the region the optimizer is kept in.
 Omit it if you cannot measure it: the budget then starts at `min_radius` and
 grows by a factor of `rate` per phase, while the projection still binds, up to
-`max_radius`. `alpha=1` is rejected: with nothing truncated there is nothing
+`max_radius`, both set in the config's
+[`phases` section](docs/training.md#configuration). `alpha=1` is rejected: with
+nothing truncated there is nothing
 to correct, so fit the distribution directly.
 
 **Hyperparameters are a keyword argument.** Every model runs on its config's
@@ -225,7 +226,8 @@ defaults; override any of them with `hyperparameters={"iterations": 5000}`.
 **The Fisher schedule is the default.** It sets the step size from the
 Hessian of the truncated likelihood, starting at `1 / L` and decaying as
 `1 / (L + mu t)`, and re-measures both as the fit moves, so neither needs
-tuning. Pass `hyperparameters={"scheduler": None}` for a constant rate.
+tuning. Pass `hyperparameters={"optimizer": {"name": "sgd", "scheduler": None}}`
+for a constant rate.
 
 **Standardize multivariate normals first.** Fit on `(S - mean) / std` with
 `phi` composed with the inverse transform, as above, and map the estimates
@@ -251,9 +253,8 @@ Monte Carlo losses to shuffles and validation splits, takes
 `generator=torch.Generator().manual_seed(0)`; the same seed gives the same
 estimates, and fitting leaves torch's global RNG as it was. Without one a
 model draws from the global RNG, so a fit is reproducible only after
-`torch.manual_seed`. A checkpoint saves the
-generator's state, but a fit resumed from one is not bit-identical to one run
-without stopping: the training block's draws were seeded when it began.
+`torch.manual_seed`. A checkpoint saves the random states, so a resumed fit
+[continues the same draws](docs/training.md#results-and-resume).
 
 **Hyperparameters are a dict or a config instance.** A dict is validated
 against the model's pydantic config, and keys the config does not declare
@@ -282,14 +283,14 @@ Leave out `phi`:
 
 ```python
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_multivariate_normal
 
 ch.manual_seed(0)
 
 # Observed only where x0 > -0.5 and x1 > -0.5; the fit is never told so.
-population = torch.distributions.MultivariateNormal(ch.zeros(2), ch.eye(2)).sample(
+population = distributions.MultivariateNormal(ch.zeros(2), ch.eye(2)).sample(
     [50000]
 )
 inside = (population[:, 0] > -0.5) & (population[:, 1] > -0.5)
@@ -345,14 +346,14 @@ the Hermite expansion.
 
 ```python
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_exponential
 
 ch.manual_seed(0)
 
 # Observed only above 1; the fit is never told so.
-population = torch.distributions.Exponential(ch.tensor([1.0])).sample([20000])
+population = distributions.Exponential(ch.tensor([1.0])).sample([20000])
 S = population[population[:, 0] > 1.0][:5000]
 
 model = truncated_exponential.TruncatedExponential(None)
@@ -398,7 +399,7 @@ holds at least `1 - sqrt(rho)` of the positives. The program's Lagrangian is a
 weighted quantile regression, at level 1/2 on U and 1 on P, which the same
 interior point solver as the L1 regression solves; a search on the multiplier
 meets the constraint. That program is
-`delphi.learning.constrained_regression.ConstrainedRegression`. The learner runs
+`delphi.algorithms.constrained_regression.ConstrainedRegression`. The learner runs
 this in rounds, each restricting the positives and the reference to the
 intersection of the sets so far, and returns the intersection. Given several
 references, at least one of them close to the positives' distribution, it learns
@@ -408,20 +409,20 @@ them.
 
 ```python
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.pu_learning import constrained_regression_set
 from delphi.torchnomials import hermite
 
 ch.manual_seed(0)
 
-truth = torch.distributions.MultivariateNormal(ch.zeros(2), ch.eye(2))
+truth = distributions.MultivariateNormal(ch.zeros(2), ch.eye(2))
 population = truth.sample([50000])
 # Observed only inside a disc.
 positive = population[(population - ch.tensor([0.5, 0.0])).norm(dim=1) <= 1.0]
 
 # The reference: any distribution, here a Gaussian close to the truth.
-reference = torch.distributions.MultivariateNormal(
+reference = distributions.MultivariateNormal(
     ch.full((2,), 0.2), 1.3 * ch.eye(2)
 )
 learner = constrained_regression_set.ConstrainedRegressionSet(
@@ -441,9 +442,9 @@ truncated unless the learned set holds more than `1 - beta / 2` of the
 reference.
 
 ```python
-import delphi.detection.truncation
+from delphi.detection import truncation
 
-detector = delphi.detection.truncation.TruncationDetector(
+detector = truncation.TruncationDetector(
     hermite.Hermite(4, 2, prob=True, norm=True), beta=0.2
 ).fit(positive, truth)
 detector.truncated_, detector.reference_mass_
@@ -556,7 +557,7 @@ model.coef_.abs().topk(5).indices
   `radius` hyperparameter is given; `None` grows it by `rate` each phase
   until the projection stops binding.
 - **The step** is `3 / (mean_i ||x_i||^2 sqrt(N / p))` for `N` `iterations`
-  over `p` columns, unless `lr` is given.
+  over `p` columns, unless the optimizer section sets `lr`.
 - **`delphi.stats.linear.lasso.Lasso`** is the untruncated lasso the start
   comes from, and `fit_constrained` its constrained form.
 
@@ -603,13 +604,13 @@ are zero, so `coef_` holds classes 1 to K - 1.
 
 ```python
 import torch as ch
-import torch.nn.functional
+from torch.nn import functional
 
 from delphi.stats.truncated import truncated_multinomial_logistic_regression
 
 X = ch.randn(20000, 10)
 coef = ch.randn(2, 10) / 3.0
-logits = torch.nn.functional.pad(X @ coef.T + 0.5, (1, 0))
+logits = functional.pad(X @ coef.T + 0.5, (1, 0))
 z = logits + ch.distributions.Gumbel(0.0, 1.0).sample(logits.shape)
 
 
@@ -652,60 +653,20 @@ decisions rely on.
 
 ## Architecture
 
-delphi separates *how a model is fit*, which the trainer owns, from *what is
-fit*, which each model describes.
-
-### The trainer
-
-`delphi/trainer.py` fits any model built on the `DelphiModel` base class
-(`delphi/delphi.py`). Its one entry point, `Trainer.train_model`, runs a
-**procedure**:
-
-1. **An optional warm start.** If the config sets a budget,
-   `warm_start_iterations` or `warm_start_epochs`, the trainer first trains
-   the model's `warm_start_criterion`. `warm_start_`-prefixed settings
-   override the main run's stop criteria for this stage only. Its result is
-   handed to the model's `post_warm_start_hook`.
-2. **Phases.** Each phase trains the model's own `criterion` from the current
-   parameters, with a fresh optimizer and scheduler. After each one, the
-   model's `post_phase_hook` either stops the procedure, giving a reason, or
-   changes the problem for the next phase, such as widening a projection
-   budget. `max_phases` caps the number. A model that never changes its
-   problem keeps the default hook and trains once.
-Each run, warm start or phase, is one **stage**: a config, a criterion and
-that criterion's Hessian, which the Fisher learning-rate schedule sizes its
-steps from. `train_model` returns a `ProcedureResult` with the warm start,
-the phases in order and why the procedure stopped. Each run is a `RunResult`
-holding the config it ran under, its loss, gradient and iterate histories,
-its stop reason and wall time, and any `metrics` the model reports through
-`run_metrics`. The best, final, moving-average and averaged estimates are
-computed from the iterates.
-
-Within a run the trainer steps the optimizer and records every iterate. It
-stops on the first of the iteration or epoch budget, the gradient or loss
-tolerances, patience, or the model's own `should_stop`.
+A **model** states the problem, an **algorithm** makes one run's updates, a
+**projector** keeps them in a feasible set, a **phase policy** decides
+whether another run follows, and the **trainer** loops over all of them.
+[`docs/training.md`](docs/training.md) explains each part, the
+configuration, the stopping rules, checkpoints and how to write your own
+model.
 
 ### Models
 
-A model subclasses `DelphiModel` and supplies:
-
-| piece | role |
-|---|---|
-| `defaults` | its pydantic config class |
-| `criterion`, `criterion_params` | the loss the phases train |
-| `hessian()` | the criterion's curvature, needed by the Fisher schedule |
-| `warm_start_criterion`, `warm_start_hessian` | the warm start's loss, its parameters bound, and its curvature |
-| `pre_phase_hook`, `post_phase_hook` | prepare each phase; decide after it whether another runs |
-| `post_warm_start_hook`, `post_training_hook` | adopt the warm start's result; finish after the whole procedure |
-| `step_post_hook`, `run_metrics` | act after each step (e.g. project); report facts about a run |
-
-`hyperparameters` may be a dict of overrides or an instance of the model's
-config class; the model keeps its own copy, so the instance can be reused:
-
-```python
-config = regression.TruncatedRegressionConfig(iterations=5000)
-model = truncated_linear_regression.TruncatedLinearRegression(phi, alpha, hyperparameters=config)
-```
+A projected model supplies `default_projection_set` and
+`project_parameters`, which the projector calls. The solvers behind L1 and
+constrained regression are algorithm modules of their own: `fista.py` (the
+lasso), `interior_point.py` (quantile regression) and `multiplier_search.py`
+(the phase policy of constrained regression), each usable without a model.
 
 The truncated distributions add two layers on top of this:
 
@@ -721,15 +682,10 @@ The truncated distributions add two layers on top of this:
   `avg_loc_`, ...). `avg_`, `ema_`, `final_` and `best_` return the fitted
   torch distribution itself.
 
-The truncated linear models follow the same pattern. `delphi/models/` holds
-the bases under them. `delphi/models/statistical.py`'s `StatisticalModel`:
-once the trainer has fit a model, `refine()` takes `newton_steps` Newton
-steps with its `hessian()`. `delphi/models/psgd.py`'s `PSGDModel` runs
-projected SGD for both the truncated linear models and the exponential
-families: it takes the model's `default_projection_set()` on the first
-phase, projects in `step_post_hook`, counts the projections, and widens the
-radius phase by phase unless the model sets `fixed_radius`, as the truncated
-models do when alpha is known.
+The truncated linear models also supply a `default_projection_set()` and
+a `project_parameters()` method. The projector handles when to project and
+the phase policy how to adjust the radius. `StatisticalModel.refine()` can take optional
+Newton steps after fitting a model that supplies its Hessian.
 `delphi/stats/linear_model.py`'s `LinearModel` owns the prediction
 `h_W(x) = x W`, the design matrix and the `avg_`, `ema_`, `final_` and
 `best_` estimates of `coef_` and `intercept_`.
@@ -742,7 +698,7 @@ model supplies its criterion from `delphi/stats/truncated/losses.py`
 the `ProjectionSet` base, whose `project` bisects towards the set's anchor
 for a set that defines only `contains`, and one module per set.
 
-Truncation sets are plain callables. `delphi/oracle.py` holds the stateful
+Truncation sets are plain callables. `delphi/oracles/oracle.py` holds the stateful
 ones: `Identity`, which admits every sample, and `RecoveredSet`, the set an
 unknown-truncation fit implies. The Hermite polynomials that fit uses live
 in `delphi/torchnomials/`.
@@ -785,11 +741,11 @@ other distribution that can be sampled, `EmpiricalOrthonormal` makes a family
 orthonormal under draws from it, with the same `fit` and evaluation:
 
 ```python
-import torch.distributions
+from torch import distributions
 
 from delphi.torchnomials import empirical, laguerre
 
-reference = torch.distributions.Independent(torch.distributions.Gamma(conc, rate), 1)
+reference = distributions.Independent(distributions.Gamma(conc, rate), 1)
 poly = empirical.EmpiricalOrthonormal(laguerre.Laguerre(degree=6, dims=2), reference)
 ```
 
@@ -799,11 +755,11 @@ poly = empirical.EmpiricalOrthonormal(laguerre.Laguerre(degree=6, dims=2), refer
 `log x` for a heavy-tailed sample:
 
 ```python
-import torch.distributions.transforms
+from torch.distributions import transforms
 
 from delphi.torchnomials import hermite, transformed
 
-log = torch.distributions.transforms.ExpTransform().inv
+log = transforms.ExpTransform().inv
 poly = transformed.Transformed(hermite.Hermite(4, prob=True, norm=True), log)
 ```
 

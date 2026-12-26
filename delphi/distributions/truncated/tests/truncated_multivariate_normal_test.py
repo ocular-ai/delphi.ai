@@ -10,7 +10,7 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.base import errors
 from delphi.configs.distributions.truncated import multivariate_normal
@@ -27,7 +27,7 @@ from delphi.distributions.truncated import (
 from delphi.distributions.truncated import (
     unknown_truncated_multivariate_normal_known_covariance as unknown_mvn_known_cov,
 )
-import delphi.oracle
+from delphi.oracles import oracle
 
 _COVARIANCE = ch.tensor([[1.0, 0.3], [0.3, 1.0]])
 _ESTIMATES = ("avg", "ema", "final", "best")
@@ -42,9 +42,9 @@ def _half_plane(x: ch.Tensor) -> ch.Tensor:
 
 def _sample(phi: Callable, size: int = 2000) -> ch.Tensor:
     ch.manual_seed(0)
-    population = torch.distributions.MultivariateNormal(
-        ch.zeros(2), _COVARIANCE
-    ).sample([4 * size])
+    population = distributions.MultivariateNormal(ch.zeros(2), _COVARIANCE).sample(
+        [4 * size]
+    )
     return population[phi(population)][:size]
 
 
@@ -83,7 +83,7 @@ def test_arguments_select_the_estimator(phi, covariance_matrix, estimator):
     model = _model(phi, covariance_matrix)
     assert type(model.estimator_) is estimator
     expected = _UNKNOWN_HYPERPARAMETERS if phi is None else _KNOWN_HYPERPARAMETERS
-    assert model.estimator_.hyperparameters.iterations == expected["iterations"]
+    assert model.estimator_.hp.iterations == expected["iterations"]
 
 
 @pytest.mark.parametrize(
@@ -116,7 +116,7 @@ def test_estimates_come_back_as_torch_normals():
     model = _model(_half_plane, None).fit(_sample(_half_plane))
     for name in _ESTIMATES:
         normal = getattr(model, f"{name}_")
-        assert isinstance(normal, torch.distributions.MultivariateNormal)
+        assert isinstance(normal, distributions.MultivariateNormal)
         assert ch.allclose(normal.loc, getattr(model, f"{name}_loc_"))
         assert ch.allclose(
             normal.covariance_matrix, getattr(model, f"{name}_covariance_matrix_")
@@ -128,7 +128,7 @@ def test_the_estimator_returns_its_own_family():
     estimator = model.estimator_
     for name in _ESTIMATES:
         normal = getattr(estimator, f"{name}_")
-        assert isinstance(normal, torch.distributions.MultivariateNormal)
+        assert isinstance(normal, distributions.MultivariateNormal)
         assert ch.allclose(normal.loc, getattr(estimator, f"{name}_loc_"))
         assert ch.allclose(
             normal.covariance_matrix,
@@ -143,7 +143,7 @@ def test_known_truncation_set_is_phi():
 
 def test_unknown_truncation_set_is_recovered():
     model = _model(None, None).fit(_sample(_half_plane))
-    assert isinstance(model.truncation_set(), delphi.oracle.RecoveredSet)
+    assert isinstance(model.truncation_set(), oracle.RecoveredSet)
 
 
 def test_alpha_reaches_the_estimator():
@@ -196,7 +196,7 @@ def test_l1_truncation_set_is_learned():
     with pytest.raises(RuntimeError, match="learned by fit"):
         model.truncation_set()
     model.fit(_sample(_half_plane))
-    assert isinstance(model.truncation_set(), delphi.oracle.PolynomialThreshold)
+    assert isinstance(model.truncation_set(), oracle.PolynomialThreshold)
     assert model.truncation_set() is model.estimator_.phi
 
 
@@ -207,9 +207,9 @@ def test_a_config_instance_reaches_the_estimator_as_a_copy():
     model = truncated_multivariate_normal.TruncatedMultivariateNormal(
         phi=_half_plane, hyperparameters=given
     )
-    expected = _model(_half_plane, None).estimator_.hyperparameters
-    assert model.estimator_.hyperparameters == expected
-    assert model.estimator_.hyperparameters is not given
+    expected = _model(_half_plane, None).estimator_.hp
+    assert model.estimator_.hp == expected
+    assert model.estimator_.hp is not given
 
 
 def test_the_other_estimators_config_raises():
