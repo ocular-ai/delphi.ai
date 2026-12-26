@@ -2,7 +2,7 @@
 """Tests for refining the initialization to the untruncated MLE."""
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_beta, truncated_chi2
 from delphi.distributions.truncated.tests import helpers
@@ -15,13 +15,13 @@ def _phi(z):
 
 def _sample():
     ch.manual_seed(0)
-    target = torch.distributions.Beta(ch.tensor([2.0]), ch.tensor([5.0]))
+    target = distributions.Beta(ch.tensor([2.0]), ch.tensor([5.0]))
     return helpers.generate_truncated_distribution_dataset(target, _phi, 10000)
 
 
 def _untruncated_log_likelihood(theta, sample):
     concentration1, concentration0 = beta.Beta.to_canonical(theta)
-    return torch.distributions.Beta(concentration1, concentration0).log_prob(sample.S)
+    return distributions.Beta(concentration1, concentration0).log_prob(sample.S)
 
 
 def test_raises_the_untruncated_likelihood():
@@ -52,13 +52,13 @@ def test_leaves_the_truncation_and_settings_alone():
     model.fit(sample.S)
     assert model.phi is _phi
     assert model.criterion_params[0] is _phi
-    assert model.hyperparameters.iterations == 1
+    assert model.hp.iterations == 1
     assert model.procedure.warm_start.iterations == 1000
 
 
 def test_families_without_a_closed_form_warm_start_by_default():
     model = truncated_chi2.TruncatedChi2(_phi)
-    assert model.hyperparameters.warm_start_iterations == 1000
+    assert model.hp.warm_start_iterations == 1000
     sample = _sample()
     off = truncated_chi2.TruncatedChi2(
         _phi,

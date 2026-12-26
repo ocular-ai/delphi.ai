@@ -6,24 +6,24 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.distributions
-import torch.distributions.kl
+from torch import distributions
+from torch.distributions import kl
 
 from delphi.distributions.truncated import truncated_log_normal
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
 
 def _fit(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    target: torch.distributions.LogNormal,
+    target: distributions.LogNormal,
     phi: helpers.Oracle,
     hyperparameters: Optional[dict] = None,
     pass_alpha: bool = True,
     known: helpers.Known = True,
     set_tolerance: float = helpers.SET_TOLERANCE,
-) -> tuple[torch.distributions.LogNormal, dict[str, torch.distributions.LogNormal]]:
+) -> tuple[distributions.LogNormal, dict[str, distributions.LogNormal]]:
     """Fit on data standardized in log space and map the estimates back.
 
     Unstandardized, the Hessian's condition number is about 270 and 2500
@@ -63,13 +63,13 @@ def _fit(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             to_model=lambda z: ch.exp((ch.log(z) - mean) / std),
         )
     fits = {
-        name: torch.distributions.LogNormal(
+        name: distributions.LogNormal(
             getattr(truncated, f"{name}_loc_") * std + mean,
             getattr(truncated, f"{name}_scale_") * std,
         )
         for name in helpers.TOLERANCES
     }
-    return torch.distributions.LogNormal(mean, std), fits
+    return distributions.LogNormal(mean, std), fits
 
 
 def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -85,11 +85,11 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
     unknown_tolerances: Optional[dict[str, float]] = None,
     set_tolerance: float = helpers.SET_TOLERANCE,
 ) -> None:
-    target = torch.distributions.LogNormal(loc, scale)
+    target = distributions.LogNormal(loc, scale)
     naive, fits = _fit(target, phi, hyperparameters, pass_alpha, known, set_tolerance)
     helpers.assert_recovers(
         estimate=lambda name: fits[name],
-        divergence=lambda fitted: torch.distributions.kl.kl_divergence(fitted, target),
+        divergence=lambda fitted: kl.kl_divergence(fitted, target),
         baseline=naive,
         baseline_must_fail=baseline_must_fail,
         **(
@@ -127,7 +127,7 @@ def test_two_dimensions(known):
     loc, scale = ch.tensor([0.0, 0.5]), ch.tensor([1.0, 0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.LogNormal(loc, scale),
+        distributions.LogNormal(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 100.0),
     )
@@ -140,7 +140,7 @@ def test_two_dimensions_random_half_space(known):
     loc, scale = ch.tensor([0.0, 0.5]), ch.tensor([1.0, 0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.LogNormal(loc, scale),
+        distributions.LogNormal(loc, scale),
         bounds=(-50.0, 50.0),
     )
     _recovers(loc=loc, scale=scale, phi=calibrated.phi, known=known)
@@ -152,7 +152,7 @@ def test_one_dimension_identity(known):
     _recovers(
         loc=ch.tensor([0.0]),
         scale=ch.tensor([1.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -165,7 +165,7 @@ def test_ten_dimensions_identity(known):
     _recovers(
         loc=ch.linspace(-0.5, 0.5, 10),
         scale=ch.linspace(0.5, 1.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -180,7 +180,7 @@ def test_one_dimension_small_mass(known):
     loc, scale = ch.tensor([0.0]), ch.tensor([1.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.LogNormal(loc, scale),
+        distributions.LogNormal(loc, scale),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 100.0),
     )
@@ -202,7 +202,7 @@ def test_ten_dimensions_sum_threshold(known):
     loc, scale = ch.linspace(-0.5, 0.5, 10), ch.linspace(0.5, 1.0, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.LogNormal(loc, scale),
+        distributions.LogNormal(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 500.0),
     )
@@ -228,8 +228,8 @@ def test_indistinguishable_pair(known):
     # Two parameters need a window wide enough to carry curvature: on
     # (1.5, 1.8) the Cramer-Rao bound on the natural parameters is 4.05.
     targets = (
-        torch.distributions.LogNormal(ch.tensor([0.3]), ch.tensor([0.4])),
-        torch.distributions.LogNormal(ch.tensor([0.0]), ch.tensor([0.8])),
+        distributions.LogNormal(ch.tensor([0.3]), ch.tensor([0.4])),
+        distributions.LogNormal(ch.tensor([0.0]), ch.tensor([0.8])),
     )
 
     def phi(z):
@@ -241,7 +241,7 @@ def test_indistinguishable_pair(known):
             targets=targets,
             recovered=(results[0][1][name], results[1][1][name]),
             naive=(results[0][0], results[1][0]),
-            divergence=torch.distributions.kl.kl_divergence,
+            divergence=kl.kl_divergence,
         )
 
 
@@ -251,7 +251,7 @@ def test_twenty_dimensions_sum_threshold():
     loc, scale = ch.linspace(-0.5, 0.5, 20), ch.linspace(0.5, 1.0, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.LogNormal(loc, scale),
+        distributions.LogNormal(loc, scale),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 1000.0),
     )

@@ -9,6 +9,7 @@ from collections.abc import Callable
 import logging
 
 import torch as ch
+from torch.autograd import functional
 
 from delphi.sampling import rejection
 
@@ -159,7 +160,7 @@ class ExponentialFamilyDistributionNLL:
         Returns:
             The Hessian, shaped (k, k).
         """
-        return ch.autograd.functional.hessian(
+        return functional.hessian(
             lambda point: ExponentialFamilyDistributionNLL.apply(
                 point, data, dims, dist
             ).sum(),

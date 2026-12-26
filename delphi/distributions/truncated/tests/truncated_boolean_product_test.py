@@ -6,11 +6,11 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_boolean_product
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -26,7 +26,7 @@ def _recovers(
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_boolean_product.TruncatedBooleanProduct,
-        target=torch.distributions.Bernoulli(probability),
+        target=distributions.Bernoulli(probability),
         phi=phi,
         parameter="probs_",
         empirical=lambda s: s.mean(0),
@@ -56,7 +56,11 @@ def test_two_dimensions(known):
     _recovers(
         probability=ch.tensor([0.5, 0.75]),
         phi=_not_both_set,
-        hyperparameters={"batch_size": 1, "lr": 1e-1, "project": False},
+        hyperparameters={
+            "batch_size": 1,
+            "optimizer": {"name": "sgd", "lr": 1e-1},
+            "project": False,
+        },
         known=known,
     )
 
@@ -67,7 +71,7 @@ def test_twenty_dimensions(known):
     _recovers(
         probability=ch.tensor([0.5, 0.75, 0.3, 0.4, 0.8]).repeat(4),
         phi=_not_both_set,
-        hyperparameters={"batch_size": 1, "lr": 1e-1},
+        hyperparameters={"batch_size": 1, "optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -79,13 +83,17 @@ def test_five_dimensions_random_polytope(known):
     probability = ch.tensor([0.5, 0.75, 0.3, 0.4, 0.8])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_polytope, 0, 5, 4),
-        torch.distributions.Bernoulli(probability),
+        distributions.Bernoulli(probability),
         bounds=(-25.0, 25.0),
     )
     _recovers(
         probability=probability,
         phi=calibrated.phi,
-        hyperparameters={"batch_size": 1, "lr": 1e-1, "project": False},
+        hyperparameters={
+            "batch_size": 1,
+            "optimizer": {"name": "sgd", "lr": 1e-1},
+            "project": False,
+        },
         known=known,
     )
 
@@ -94,7 +102,7 @@ def test_five_dimensions_random_polytope(known):
 def test_one_dimension_identity(known):
     _recovers(
         probability=ch.tensor([0.4]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -107,7 +115,7 @@ def test_one_dimension_identity(known):
 def test_ten_dimensions_identity(known):
     _recovers(
         probability=ch.linspace(0.3, 0.7, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -123,14 +131,14 @@ def test_ten_dimensions_sum_threshold(known):
     # coordinate instead of one.
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Bernoulli(probability),
+        distributions.Bernoulli(probability),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 200.0),
     )
     _recovers(
         probability=probability,
         phi=calibrated.phi,
-        hyperparameters={"lr": 1e-1},
+        hyperparameters={"optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -144,8 +152,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_boolean_product.TruncatedBooleanProduct,
         targets=(
-            torch.distributions.Bernoulli(ch.full((5,), 0.3)),
-            torch.distributions.Bernoulli(ch.full((5,), 0.6)),
+            distributions.Bernoulli(ch.full((5,), 0.3)),
+            distributions.Bernoulli(ch.full((5,), 0.6)),
         ),
         phi=lambda z: (z.sum(-1) >= 2) & (z.sum(-1) <= 3),
         parameter="probs_",
@@ -158,7 +166,7 @@ def test_indistinguishable_pair(known):
 def test_unknown_truncation_raises():
     # On {0, 1} every power of a coordinate equals the coordinate.
     ch.manual_seed(0)
-    sample = torch.distributions.Bernoulli(ch.tensor([0.3, 0.6])).sample([500])
+    sample = distributions.Bernoulli(ch.tensor([0.3, 0.6])).sample([500])
     model = truncated_boolean_product.TruncatedBooleanProduct(None)
     with pytest.raises(ValueError, match="truncation_set_degree"):
         model.fit(sample[_not_both_set(sample)])

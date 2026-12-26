@@ -4,14 +4,14 @@
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class MultivariateNormalKnownCovariance(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.MultivariateNormal,
+    distributions.MultivariateNormal,
 ):
     """Multivariate normal parameterized by natural parameters with known covariance."""
 

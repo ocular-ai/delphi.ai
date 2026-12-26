@@ -7,7 +7,7 @@ from typing import Optional
 
 import cox
 import torch as ch
-import torch.linalg as LA
+from torch import linalg
 
 
 def vech_size(dims: int) -> int:
@@ -171,10 +171,10 @@ class AverageMeter:
 
 def calc_spectral_norm(A):  # pylint: disable=invalid-name
     """Calculate the spectral norm (largest singular value) of matrix A."""
-    _, s, _ = LA.svd(A)  # pylint: disable=not-callable
+    _, s, _ = linalg.svd(A)  # pylint: disable=not-callable
     return s.max()
 
 
 def calc_thickness(X):  # pylint: disable=invalid-name
     """Return the thickness (minimum real eigenvalue) of a PSD matrix X."""
-    return LA.eig(X).eigenvalues.real.min()  # pylint: disable=not-callable
+    return linalg.eig(X).eigenvalues.real.min()  # pylint: disable=not-callable

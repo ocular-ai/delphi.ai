@@ -6,11 +6,12 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
+from torch.distributions import kl
 
 from delphi.distributions.truncated import truncated_poisson
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -27,7 +28,7 @@ def _recovers(
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_poisson.TruncatedPoisson,
-        target=torch.distributions.Poisson(rate),
+        target=distributions.Poisson(rate),
         phi=phi,
         parameter="rate_",
         empirical=lambda s: s.mean(0),
@@ -58,7 +59,7 @@ def test_two_dimensions(known):
     # so the band is wider than the continuous families use.
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Poisson(rate),
+        distributions.Poisson(rate),
         target_alpha=(0.10, 0.30),
         bounds=(0.0, 30.0),
     )
@@ -76,7 +77,7 @@ def test_twenty_dimensions(known):
     rate = 2 * ch.ones(20)
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Poisson(rate),
+        distributions.Poisson(rate),
         target_alpha=(0.10, 0.30),
         bounds=(0.0, 30.0),
     )
@@ -102,7 +103,7 @@ def test_two_dimensions_random_half_space(known):
     rate = ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.Poisson(rate),
+        distributions.Poisson(rate),
         bounds=(-25.0, 25.0),
     )
     _recovers(
@@ -124,7 +125,7 @@ def test_five_dimensions_random_polytope(known):
     rate = 2 * ch.ones(5)
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_polytope, 0, 5, 4),
-        torch.distributions.Poisson(rate),
+        distributions.Poisson(rate),
         bounds=(-25.0, 25.0),
     )
     _recovers(
@@ -139,7 +140,7 @@ def test_five_dimensions_random_polytope(known):
 def test_one_dimension_identity(known):
     _recovers(
         rate=ch.tensor([1.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -151,7 +152,7 @@ def test_one_dimension_identity(known):
 def test_ten_dimensions_identity(known):
     _recovers(
         rate=ch.linspace(1.0, 3.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -167,14 +168,14 @@ def test_ten_dimensions_sum_threshold(known):
     # coordinate instead of one.
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Poisson(rate),
+        distributions.Poisson(rate),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 200.0),
     )
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"lr": 1e-1},
+        hyperparameters={"optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -187,7 +188,7 @@ def test_one_dimension_small_mass(known):
     # suite goes near it.
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Poisson(rate),
+        distributions.Poisson(rate),
         target_alpha=(0.005, 0.03),
         bounds=(0.0, 50.0),
     )
@@ -208,8 +209,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_poisson.TruncatedPoisson,
         targets=(
-            torch.distributions.Poisson(ch.tensor([2.0])),
-            torch.distributions.Poisson(ch.tensor([5.0])),
+            distributions.Poisson(ch.tensor([2.0])),
+            distributions.Poisson(ch.tensor([5.0])),
         ),
         phi=lambda z: (z[:, 0] >= 3) & (z[:, 0] <= 4),
         parameter="rate_",
@@ -221,7 +222,7 @@ def test_indistinguishable_pair(known):
 
 @pytest.mark.long
 def test_phases_widen_a_budget_too_small_for_the_fit():
-    target = torch.distributions.Poisson(ch.tensor([3.0]))
+    target = distributions.Poisson(ch.tensor([3.0]))
 
     def phi(z):
         return z[:, 0] >= 4
@@ -230,7 +231,11 @@ def test_phases_widen_a_budget_too_small_for_the_fit():
     sample = helpers.generate_truncated_distribution_dataset(target, phi, 10000)
     # Without alpha the budget is min_radius, here far below the log(1 / alpha)
     # of 1.04 the fit needs, so one phase is pinned near the naive start.
-    hyperparameters = {"min_radius": 0.05, "rate": 2.0, "iterations": 500}
+    hyperparameters = {
+        "min_radius": 0.05,
+        "phases": {"name": "widening_sublevel", "rate": 2.0},
+        "iterations": 500,
+    }
     fits = {}
     for label, cap in (("one phase", {"max_phases": 1}), ("phases", {})):
         ch.manual_seed(1)
@@ -240,8 +245,8 @@ def test_phases_widen_a_budget_too_small_for_the_fit():
         fits[label] = model.fit(sample.S)
 
     def divergence(model):
-        fitted = torch.distributions.Poisson(model.avg_rate_)
-        return float(torch.distributions.kl.kl_divergence(fitted, target).sum())
+        fitted = distributions.Poisson(model.avg_rate_)
+        return float(kl.kl_divergence(fitted, target).sum())
 
     assert divergence(fits["one phase"]) > 0.1
     assert divergence(fits["phases"]) < 0.01

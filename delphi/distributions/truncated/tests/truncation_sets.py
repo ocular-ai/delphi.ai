@@ -25,7 +25,7 @@ import math
 from typing import NamedTuple
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated.tests import helpers
 
@@ -451,7 +451,7 @@ class CalibratedSet(NamedTuple):
 
 
 def _reference_draw(
-    reference: torch.distributions.Distribution, num_samples: int, seed: int
+    reference: distributions.Distribution, num_samples: int, seed: int
 ) -> ch.Tensor:
     """Return a draw from reference that depends only on seed.
 
@@ -473,7 +473,7 @@ def _reference_draw(
 
 def calibrate(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     predicate_factory: Callable[[float], helpers.Oracle],
-    reference: torch.distributions.Distribution,
+    reference: distributions.Distribution,
     target_alpha: tuple[float, float] = (0.2, 0.4),
     bounds: tuple[float, float] = (1e-3, 1e2),
     num_samples: int = 20000,

@@ -9,10 +9,9 @@ import torch as ch
 from delphi.configs import base
 from delphi.probability.exponential_family import gumbel as exponential_family_gumbel
 from delphi.probability.truncated import truncated
-from delphi.probability.truncated.truncated import Truncated
 
 
-class Gumbel(Truncated, exponential_family_gumbel.Gumbel):
+class Gumbel(truncated.Truncated, exponential_family_gumbel.Gumbel):
     """A Gumbel with known scale in natural parameterization, on a set.
 
     Supports rejection and inverse transform sampling.

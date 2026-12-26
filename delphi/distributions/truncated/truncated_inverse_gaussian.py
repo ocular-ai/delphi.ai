@@ -5,8 +5,8 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.distributions.transforms
-import torch.nn
+from torch import nn
+from torch.distributions import transforms
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -49,9 +49,9 @@ class TruncatedInverseGaussian(
             phi, alpha, hyperparameters=hyperparameters, generator=generator
         )
 
-    def _truncation_set_transform(self) -> torch.distributions.transforms.Transform:
+    def _truncation_set_transform(self) -> transforms.Transform:
         """Learn the set in log x, where the heavy right tail is tame."""
-        return torch.distributions.transforms.ExpTransform().inv
+        return transforms.ExpTransform().inv
 
     def _calc_emp_model(self):
         """Initialize theta at the MLE, ``mean(x)`` and ``1 / mean(1/x - 1/loc)``."""
@@ -61,7 +61,7 @@ class TruncatedInverseGaussian(
         self.emp_theta = inverse_gaussian.InverseGaussian.to_natural(
             ch.cat([loc, concentration])
         )
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Clamp theta to be strictly negative, so both parameters are positive."""

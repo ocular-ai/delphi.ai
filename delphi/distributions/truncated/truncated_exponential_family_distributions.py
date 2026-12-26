@@ -15,27 +15,29 @@ import math
 from typing import Any, ClassVar, Generic, Optional, TypeVar, Union, cast
 
 import torch as ch
-import torch.distributions
-import torch.distributions.constraints
-import torch.distributions.transforms
-import torch.utils.data
+from torch import distributions as torch_distributions
+from torch import nn
+from torch.distributions import constraints, transforms
+from torch.utils import data
 
-from delphi.base import papers
-from delphi.configs import base as base_configs
+from delphi import callbacks, trainer, training
+from delphi.algorithms import phases, widening_sublevel
+from delphi.base import errors, papers
+from delphi.configs import base, optimizers
 from delphi.configs.distributions.truncated import exponential_family
+from delphi.configs.models import projected
 from delphi.distributions.truncated import distributions, losses, summary
-from delphi.models.psgd import PSGDModel
-import delphi.oracle
+from delphi.models import statistical
+from delphi.oracles import oracle
 from delphi.probability.exponential_family import exponential_family_distribution
-from delphi.projection_sets import domain, sublevel
-from delphi.sampling import rng
+from delphi.projection_sets import domain, projection_set, sublevel
+from delphi.pu_learning import truncation_set
+from delphi.sampling import draw_budget, rng
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transformed
-import delphi.trainer
-import delphi.truncation_set
 from delphi.utils import constants, datasets, helpers
 
 # Called as dist(theta, dims) in losses.py on every step.
-DistributionFactory = Callable[[ch.Tensor, int], torch.distributions.Distribution]
+DistributionFactory = Callable[[ch.Tensor, int], torch_distributions.Distribution]
 
 SufficientStatistic = Callable[[ch.Tensor], ch.Tensor]
 
@@ -53,9 +55,9 @@ _T = TypeVar("_T")
 
 
 def _flatten_draws(
-    dist: torch.distributions.Distribution,
+    dist: torch_distributions.Distribution,
     generator: Optional[ch.Generator] = None,
-) -> torch.distributions.Distribution:
+) -> torch_distributions.Distribution:
     """Return dist with each draw flattened to a vector, so n draw as (n, d).
 
     The set learners and oracles take (n, d) batches, but some families draw
@@ -73,12 +75,10 @@ def _flatten_draws(
     if draw.dim() == 1:
         return dist
     if dist.batch_shape:
-        dist = torch.distributions.Independent(dist, len(dist.batch_shape))
-    return torch.distributions.TransformedDistribution(
+        dist = torch_distributions.Independent(dist, len(dist.batch_shape))
+    return torch_distributions.TransformedDistribution(
         dist,
-        torch.distributions.transforms.ReshapeTransform(
-            draw.shape, ch.Size([draw.numel()])
-        ),
+        transforms.ReshapeTransform(draw.shape, ch.Size([draw.numel()])),
     )
 
 
@@ -88,7 +88,7 @@ _ConfigT = TypeVar(
 
 
 class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instance-attributes
-    PSGDModel[_ConfigT],
+    statistical.StatisticalModel[_ConfigT],
     distributions.Distribution[_ConfigT],
     Generic[_ConfigT],
     abc.ABC,
@@ -149,7 +149,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
     dist: DistributionFactory
 
     # Created by register_parameter in _calc_emp_model, which mypy cannot see.
-    theta: torch.nn.Parameter
+    theta: nn.Parameter
 
     # Suffixes of the canonical estimates, in _canonical's order, so that
     # f"avg_{suffix}" names one. Read by summary().
@@ -169,7 +169,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         phi: Optional[Callable],
         alpha: Optional[float] = None,
         *,
-        hyperparameters: base_configs.Hyperparameters = None,
+        hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,
     ):
         """Initialize TruncatedExponentialFamilyDistribution.
@@ -189,7 +189,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.logger = logging.getLogger(type(self).__module__)
         self.phi = phi
         self.learns_truncation_set = phi is None
-        self.truncation_set_: Optional[delphi.oracle.Oracle] = None
+        self.truncation_set_: Optional[oracle.Oracle] = None
         if alpha is not None and not 0.0 < alpha < 1.0:
             raise ValueError(
                 "alpha is the survival probability and must lie in (0, 1); got "
@@ -212,21 +212,24 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self.avg_params: Optional[ch.Tensor] = None
 
         # Attributes initialized during fit.
-        self.train_loader_: Optional[torch.utils.data.DataLoader] = None
-        self.val_loader_: Optional[torch.utils.data.DataLoader] = None
-        self.trainer: Optional[delphi.trainer.Trainer] = None
-        self.procedure: Optional[delphi.trainer.ProcedureResult] = None
+        self.train_loader_: Optional[data.DataLoader] = None
+        self.val_loader_: Optional[data.DataLoader] = None
+        self.trainer: Optional[trainer.Trainer] = None
+        self.procedure: Optional[training.ProcedureResult] = None
         self.n_samples_: Optional[int] = None
         self._emp_theta: Optional[ch.Tensor] = None
         # The projection's level, set once the start point is final.
         self.nll_init: Optional[float] = None
-        self._previous_phase_loss: Optional[float] = None
+        self.radius: Optional[float] = None
+        self.projection_set: Optional[projection_set.ProjectionSet] = None
         # The inverse curvature each step multiplies the gradient by, when
         # the config asks for preconditioning; set per run.
         self._preconditioner: Optional[ch.Tensor] = None
-        self._gradient_hook: Optional[ch.utils.hooks.RemovableHandle] = None
         # The domain anchored at theta before the current step.
         self._domain_set: Optional[domain.DomainSet] = None
+        # Each fit starts a new sampling budget. A warm start uses exact moments.
+        self._budget: Optional[draw_budget.DrawBudget] = None
+        self._warm_starting: bool = False
 
     @property
     def emp_theta(self) -> ch.Tensor:
@@ -242,33 +245,33 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self._emp_theta = value
 
     @property
-    def best_(self) -> torch.distributions.Distribution:
+    def best_(self) -> torch_distributions.Distribution:
         """The fitted distribution at the lowest-loss iterate."""
         return self._distribution_at(self.best_params, "best_params")
 
     @property
-    def final_(self) -> torch.distributions.Distribution:
+    def final_(self) -> torch_distributions.Distribution:
         """The fitted distribution at the last iterate."""
         return self._distribution_at(self.final_params, "final_params")
 
     @property
-    def ema_(self) -> torch.distributions.Distribution:
+    def ema_(self) -> torch_distributions.Distribution:
         """The fitted distribution at the exponential moving average."""
         return self._distribution_at(self.ema_params, "ema_params")
 
     @property
-    def avg_(self) -> torch.distributions.Distribution:
+    def avg_(self) -> torch_distributions.Distribution:
         """The fitted distribution at the running average."""
         return self._distribution_at(self.avg_params, "avg_params")
 
     def _distribution_at(
         self, theta: Optional[ch.Tensor], name: str
-    ) -> torch.distributions.Distribution:
+    ) -> torch_distributions.Distribution:
         """Return the family's distribution at an iterate that fit sets."""
         return self.dist(_required(theta, name).detach(), self.dims)
 
     @property
-    def _unvalidated_dist(self) -> DistributionFactory:
+    def _distribution_without_arg_checks(self) -> DistributionFactory:
         """Return ``dist`` without torch's argument checks, for every step.
 
         ``step_post_hook`` keeps theta in the domain, fit checks the sample
@@ -276,7 +279,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         only cost time.
         """
         # Every family takes validate_args, which DistributionFactory omits.
-        factory = cast(Callable[..., torch.distributions.Distribution], self.dist)
+        factory = cast(Callable[..., torch_distributions.Distribution], self.dist)
         return functools.partial(factory, validate_args=False)
 
     @property
@@ -285,7 +288,12 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         loader = _required(self.train_loader_, "train_loader_")
         return cast(datasets.TruncatedExponentialDistributionDataset, loader.dataset)
 
-    def fit(self, S: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        S: ch.Tensor,  # pylint: disable=invalid-name
+        *,
+        callbacks: Optional[callbacks.Callbacks] = None,
+    ):
         """Fit the model to the observed (truncated) samples S.
 
         Without a truncation set, learns one first and fits only the samples
@@ -293,6 +301,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         Args:
             S: Observed samples of shape (num_samples, dims).
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Raises:
             TypeError: If S is not a tensor.
@@ -303,51 +312,45 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             raise TypeError(f"S is type: {type(S)}. expected type torch.Tensor.")
         self._check_shape(S)
         self.dims = S.size(1)
-        if self.hyperparameters.batch_size > self.hyperparameters.num_samples:
+        if self.hp.batch_size > self.hp.num_samples:
             raise ValueError(
-                f"batch size ({self.hyperparameters.batch_size}) must be smaller than "
-                f"or equal to the number of samples ({self.hyperparameters.num_samples})."
+                f"batch size ({self.hp.batch_size}) must be smaller than "
+                f"or equal to the number of samples ({self.hp.num_samples})."
             )
 
         self.dist, self.calc_suff_stat = self._build_distribution()
         if self.learns_truncation_set:
             S = self._learn_truncation_set(S)  # pylint: disable=invalid-name
             self._check_shape(S)
-        self.criterion_params = [
-            self.phi,
-            self.dims,
-            self._unvalidated_dist,
-            self.calc_suff_stat,
-            self.hyperparameters.num_samples,
-            self.hyperparameters.eps,
-        ]
         self.warm_start_criterion = functools.partial(
             losses.ExponentialFamilyDistributionNLL.apply,
             dims=self.dims,
-            dist=self._unvalidated_dist,
+            dist=self._distribution_without_arg_checks,
         )
         self.warm_start_hessian = self._untruncated_hessian
 
         self.train_loader_, self.val_loader_ = datasets.make_train_and_val_distr(
-            self.hyperparameters,
+            self.hp,
             S,
             datasets.TruncatedExponentialDistributionDataset,
             {"calc_suff_stat": self.calc_suff_stat},
             self.generator,
         )
 
+        self._budget = draw_budget.DrawBudget(
+            self.hp.num_samples,
+            limit=math.ceil(self.hp.max_draws * len(self._train_dataset)),
+        )
+        self._bind_criterion()
+
         self.n_samples_ = S.size(0)
         self.projection_set, self.radius = None, None
-        self.nll_init, self._previous_phase_loss = None, None
-        # _calc_emp_model registers a fresh theta, which needs its own hook.
-        self._gradient_hook = None
+        self.nll_init = None
         self._calc_emp_model()
         # The steps skip torch's checks, so the sample is checked here once.
         with ch.no_grad():
             self.dist(self.emp_theta.detach(), self.dims).log_prob(S)
-        self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
-        self.procedure = self.trainer.train_model(self.train_loader_, self.val_loader_)
-        self._adopt_results(self.procedure)
+        self._run_trainer(self.train_loader_, self.val_loader_, callbacks=callbacks)
         return self
 
     @staticmethod
@@ -378,7 +381,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         degree = self._truncation_set_degree(S.size(1))
         self.train_loader_, self.val_loader_ = datasets.make_train_and_val_distr(
-            self.hyperparameters,
+            self.hp,
             S,
             datasets.TruncatedExponentialDistributionDataset,
             {"calc_suff_stat": self.calc_suff_stat},
@@ -397,26 +400,26 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             ) from e
 
         reference = _flatten_draws(reference, self.generator)
-        unlabeled: Union[ch.Tensor, torch.distributions.Distribution]
-        if self.hyperparameters.truncation_set_learner == "constrained":
+        unlabeled: Union[ch.Tensor, torch_distributions.Distribution]
+        if self.hp.truncation_set_learner == "constrained":
             unlabeled = reference
-            rho = self.hyperparameters.truncation_set_tolerance
+            rho = self.hp.truncation_set_tolerance
             overrides = {
-                "reference_samples": self.hyperparameters.truncation_set_num_samples,
+                "reference_samples": self.hp.truncation_set_num_samples,
             }
         else:
             unlabeled = rng.sample(
                 reference,
-                (self.hyperparameters.truncation_set_num_samples or S.size(0),),
+                (self.hp.truncation_set_num_samples or S.size(0),),
                 self.generator,
             )
-            rho = self.hyperparameters.truncation_set_rho
+            rho = self.hp.truncation_set_rho
             overrides = None
-        self.truncation_set_ = delphi.truncation_set.learn_truncation_set(
+        self.truncation_set_ = truncation_set.learn_truncation_set(
             S,
             unlabeled,
             basis,
-            learner=self.hyperparameters.truncation_set_learner,
+            learner=self.hp.truncation_set_learner,
             rho=rho,
             hyperparameters=overrides,
             generator=self.generator,
@@ -428,14 +431,14 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     def _truncation_set_degree(self, width: int) -> int:
         """Return the configured degree, or the default for this width."""
-        if self.hyperparameters.truncation_set_degree is not None:
-            return self.hyperparameters.truncation_set_degree
+        if self.hp.truncation_set_degree is not None:
+            return self.hp.truncation_set_degree
         return polynomial.largest_degree(
             width, TRUNCATION_SET_MAX_TERMS, DEFAULT_TRUNCATION_SET_DEGREE
         )
 
     def _truncation_set_basis(
-        self, reference: torch.distributions.Distribution, width: int, degree: int
+        self, reference: torch_distributions.Distribution, width: int, degree: int
     ) -> polynomial.Polynomial:
         """Return the polynomial basis the truncation set is learned over.
 
@@ -469,7 +472,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     def _truncation_set_transform(
         self,
-    ) -> Optional[torch.distributions.transforms.Transform]:
+    ) -> Optional[transforms.Transform]:
         """Return the coordinates to learn the truncation set in, if not x.
 
         A heavy-tailed family returns a log, since on its draws the powers
@@ -477,10 +480,10 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         return None
 
-    def post_warm_start_hook(self, result: delphi.trainer.RunResult) -> None:
+    def post_warm_start_hook(self, result: training.RunResult) -> None:
         """Start the procedure from the warm start's averaged iterate."""
         # The config requires record_params_every >= 1, so there are iterates.
-        start = _required(result.avg_params, "the warm start's avg_params")
+        start = _required(result.avg_params, "the warm start's estimate")
         self.emp_theta = self._constraints(start.detach().clone())
         with ch.no_grad():
             self._write_theta(self.emp_theta)
@@ -491,62 +494,28 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             self.emp_theta,
             self._projection_loss(),
             self._initial_radius(),
-            self.hyperparameters.projection_bisections,
+            self.hp.projection_bisections,
         )
         self.nll_init = sublevel_set.level
         return sublevel_set
 
-    def post_phase_hook(
-        self, result: delphi.trainer.RunResult
-    ) -> tuple[bool, Optional[str]]:
-        """Widen the projection budget, or say why the procedure is done.
+    project_initial = False
 
-        With alpha known the budget is log(1 / alpha), whose sublevel set
-        holds the truth (Karatapanis et al., 2025), so one phase suffices.
-        Without it the budget is a guess, widened by ``rate`` up to
-        ``max_radius``. A budget the phase never projected onto constrained
-        nothing, so widening it would only rerun the same fit, and widening
-        stops once it no longer improves the loss.
+    def make_phase_policy(self, hp: base.DelphiConfig) -> phases.PhasePolicy:
+        """Return the policy the config's ``phases`` section names.
+
+        Args:
+            hp: The procedure's validated config.
+
+        Returns:
+            A new policy, holding the state of one procedure.
         """
-        previous = self.radius
-        stop, reason = super().post_phase_hook(result)
-        if not stop:
-            self.logger.info(
-                f"widening the projection budget {previous:.4f} -> {self.radius:.4f}"
-            )
-        return stop, reason
+        return widening_sublevel.select(cast(projected.ProjectedModelConfig, hp), self)
 
-    def _phase_converged(
-        self, result: delphi.trainer.RunResult
-    ) -> tuple[bool, Optional[str]]:
-        """Compare this phase's best loss with the previous phase's."""
-        previous, self._previous_phase_loss = (
-            self._previous_phase_loss,
-            None if result.best_loss is None else float(result.best_loss),
-        )
-        current = self._previous_phase_loss
-        if previous is None or current is None:
-            return False, None
-        hp = self.hyperparameters
-        improvement = previous - current
-        if hp.phase_loss_tol is not None and abs(improvement) < hp.phase_loss_tol:
-            return True, f"phase_loss_converged ({improvement:.3e})"
-        relative = abs(improvement) / (abs(previous) + 1e-10)
-        if (
-            hp.phase_relative_loss_tol is not None
-            and relative < hp.phase_relative_loss_tol
-        ):
-            return True, f"phase_relative_loss_converged ({relative:.3e})"
-        if (
-            hp.phase_loss_increase_tol is not None
-            and -improvement > hp.phase_loss_increase_tol
-        ):
-            return True, f"phase_loss_increasing ({-improvement:.3e})"
-        return False, None
-
-    def _adopt_results(self, result: delphi.trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: training.ProcedureResult) -> None:
         """Take the estimates from the last phase."""
-        final = result.final
+        super().adopt(procedure)
+        final = procedure.final
         self.best_params, self.best_loss = final.best_params, final.best_loss
         self.final_params, self.final_loss = final.final_params, final.final_loss
         self.ema_params, self.avg_params = final.ema_params, final.avg_params
@@ -590,15 +559,62 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
                 the truncation set.
         """
         theta = self.emp_theta if theta is None else theta
+        # Centering m draws leaves at most m - 1 independent directions.
+        # Give the dense solve headroom without changing the gradient budget.
+        draws = self._draw_budget.draws
+        if self.solves_curvature or not self.independent_coordinates:
+            draws = max(draws, 2 * theta.numel())
         with rng.fork(self.generator):
             return losses.TruncatedExponentialFamilyDistributionNLL.hessian(
                 theta,
                 self.phi,
                 self.dims,
-                self._unvalidated_dist,
+                self._distribution_without_arg_checks,
                 self.calc_suff_stat,
-                self.hyperparameters.num_samples,
+                draws,
             )
+
+    def _bind_criterion(self) -> None:
+        """Bind the criterion's arguments, at the budget's current draws."""
+        self.criterion_params = [
+            self.phi,
+            self.dims,
+            self._distribution_without_arg_checks,
+            self.calc_suff_stat,
+            self._draw_budget.draws,
+            self.hp.eps,
+        ]
+
+    @property
+    def _draw_budget(self) -> draw_budget.DrawBudget:
+        """Return the fit's draw budget, which ``fit`` creates."""
+        return _required(self._budget, "the draw budget")
+
+    def training_state(self) -> dict:
+        """Return the draws the next step uses."""
+        return {"draws": self._draw_budget.draws}
+
+    def load_training_state(self, state: dict) -> None:
+        """Take back what ``training_state`` returned."""
+        self._draw_budget.draws = state["draws"]
+        self._bind_criterion()
+
+    def decrement_tolerance(self) -> float:
+        """Return the squared decrement at which the run has converged.
+
+        The squared decrement estimates twice the NLL above the optimum,
+        whose statistical scale is ``k / n``, so the target is
+        ``tolerance_scale * k / n``. The warm start's moments are exact; the
+        fit's are drawn, so its tolerance also respects their noise.
+        """
+        k, n = self.theta.numel(), len(self._train_dataset)
+        section = self.hp.optimizer
+        if not isinstance(section, optimizers.NewtonConfig):
+            section = optimizers.NewtonConfig()
+        tolerance = section.statistical_tolerance(k, n)
+        if self._warm_starting:
+            return tolerance
+        return self._draw_budget.attainable(tolerance, k)
 
     def _choose_schedule_hessian(
         self, warm_start: bool
@@ -615,30 +631,34 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         curvature at a rough start can be far from the optimum's, and a step
         scaled by it left the Wishart's domain at once.
         """
+        self._warm_starting = warm_start
         self._preconditioner = None
-        if warm_start or not self.hyperparameters.precondition:
+        # A solve with the Hessian already undoes the curvature.
+        if warm_start or self.solves_curvature or not self.hp.precondition:
             return super()._choose_schedule_hessian(warm_start)
         factor = ch.linalg.cholesky(self._empirical_hessian())  # pylint: disable=not-callable
         self._preconditioner = ch.cholesky_inverse(factor)
-        # A tensor hook rather than step_pre_hook, which runs before
-        # optimizer.step's closure recomputes the gradient.
-        if self._gradient_hook is None:
-            self._gradient_hook = self.theta.register_hook(self._precondition)
         return helpers.whitened_hessian(self.hessian, factor)
 
     def _empirical_hessian(self) -> ch.Tensor:
         """Return the covariance of ``T(x)`` over the training sample."""
-        return ch.atleast_2d(self._train_dataset.S_grad.T.cov())
-
-    def _precondition(self, grad: ch.Tensor) -> ch.Tensor:
-        """Return the gradient times the run's preconditioner, if it has one."""
-        return grad if self._preconditioner is None else self._preconditioner @ grad
+        stats = self._train_dataset.S_grad
+        rows, width = stats.shape
+        if rows <= width:
+            raise errors.EstimationError(
+                f"Cannot precondition {rows} training rows with {width} statistics. "
+                f"Use at least {width + 1} training rows or set precondition=False."
+            )
+        return ch.atleast_2d(stats.T.cov())
 
     def _untruncated_hessian(self, theta: Optional[ch.Tensor] = None) -> ch.Tensor:
         """Return the Hessian of the warm-start criterion, as ``hessian`` does."""
         theta = self.emp_theta if theta is None else theta
         return losses.ExponentialFamilyDistributionNLL.hessian(
-            theta, self._train_dataset.S, self.dims, self._unvalidated_dist
+            theta,
+            self._train_dataset.S,
+            self.dims,
+            self._distribution_without_arg_checks,
         )
 
     def mass_on_set(self, theta: ch.Tensor) -> float:
@@ -667,11 +687,11 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
             An explicit ``min_radius``, else ``log(1 / alpha)`` when alpha is
             known, else the ``min_radius`` default.
         """
-        if "min_radius" in self.hyperparameters.model_fields_set:
-            return self.hyperparameters.min_radius
+        if "min_radius" in self.hp.model_fields_set:
+            return self.hp.min_radius
         if self.alpha is not None:
             return math.log(1.0 / self.alpha)
-        return self.hyperparameters.min_radius
+        return self.hp.min_radius
 
     @property
     def nll_threshold(self) -> float:
@@ -702,7 +722,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         """
         with ch.no_grad():
             S = self._train_dataset.S  # pylint: disable=invalid-name
-            D = self._unvalidated_dist(theta, self.dims)  # pylint: disable=invalid-name
+            D = self._distribution_without_arg_checks(theta, self.dims)  # pylint: disable=invalid-name
             return -D.log_prob(S).mean().item()
 
     def _projection_loss(self) -> Callable[[ch.Tensor], float]:
@@ -731,7 +751,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
         def loss(theta: ch.Tensor) -> float:
             with ch.no_grad():
-                log_prob = self._unvalidated_dist(theta, self.dims).log_prob(point)
+                log_prob = self._distribution_without_arg_checks(
+                    theta, self.dims
+                ).log_prob(point)
                 # _compute_nll averages every entry log_prob returns.
                 return float(theta @ shift.to(theta.dtype)) / log_prob.numel() - float(
                     log_prob.mean()
@@ -762,7 +784,19 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         Args:
             x: Input data (unused).
         """
-        return self.theta
+        theta = self.theta
+        if (
+            self._preconditioner is None
+            or not ch.is_grad_enabled()
+            or not theta.requires_grad
+        ):
+            return theta
+        # The Gaussian assembles theta anew from two parameters. Attach the
+        # joint transform to this forward pass, before autograd splits the
+        # gradient. A fresh view keeps hooks off persistent parameters.
+        output = theta.view_as(theta)
+        output.register_hook(self._preconditioner.mv)
+        return output
 
     def _constraints(self, theta):
         """Apply parameter constraints. Override in subclasses if needed."""
@@ -791,25 +825,31 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         self._domain_set = domain.DomainSet(
             self.theta.detach().clone(),
             self._constraints,
-            self.hyperparameters.boundary_bisections,
+            self.hp.boundary_bisections,
         )
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
-        """Keep theta in its domain, and optionally on the NLL sublevel set.
-
-        A step that leaves the domain is shortened by ``DomainSet``'s
-        fraction-to-boundary rule. With ``project`` set, theta is then
-        projected onto ``{θ : L(θ) ≤ nll_threshold}``, per Karatapanis et
-        al. (2025), Algorithm 2, which lies inside the domain since the
-        untruncated NLL is infinite outside it.
-        """
+        """Restore the parameter domain before any optional projection."""
         super().step_post_hook(optimizer, args, kwargs)
         with ch.no_grad():
             domain_set = _required(self._domain_set, "the step's domain set")
             self._write_theta(domain_set.project(self.theta))
-            # A warm start runs before the first phase builds the set.
-            if self.hyperparameters.project and self.projection_set is not None:
-                self._write_theta(self._constraints(self.project(self.theta)))
+        decrement = self.squared_decrement(optimizer)
+        if (
+            decrement is not None
+            and not self._warm_starting
+            and self._draw_budget.grow(decrement, self.theta.numel())
+        ):
+            self._bind_criterion()
+
+    def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
+        """Project the joint natural parameters, preserving their domain."""
+        projected = project(self.theta)
+        if self.hp.projection_set != "default":
+            projected = _required(self._domain_set, "the step's domain set").project(
+                projected
+            )
+        self._write_theta(self._constraints(projected))
 
     def _write_theta(self, value: ch.Tensor) -> None:
         """Write a projected theta value back to the parameter storage."""
@@ -845,9 +885,9 @@ def _required(value: Optional[_T], name: str) -> _T:
     return value
 
 
-def _nonnegative(support: Optional[torch.distributions.constraints.Constraint]) -> bool:
+def _nonnegative(support: Optional[constraints.Constraint]) -> bool:
     """Return whether a support lies in the nonnegative orthant."""
-    while isinstance(support, torch.distributions.constraints.independent):
+    while isinstance(support, constraints.independent):
         support = support.base_constraint
     lower = getattr(support, "lower_bound", None)
     return lower is not None and bool((ch.as_tensor(lower) >= 0.0).all())

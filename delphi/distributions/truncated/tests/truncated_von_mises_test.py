@@ -7,17 +7,17 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_von_mises
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
 
 def von_mises_kl_divergence(
-    fitted: torch.distributions.Distribution, target: torch.distributions.Distribution
+    fitted: distributions.Distribution, target: distributions.Distribution
 ) -> ch.Tensor:
     """Return KL between two von Mises distributions.
 
@@ -55,7 +55,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_von_mises.TruncatedVonMises,
-        target=torch.distributions.VonMises(loc, concentration),
+        target=distributions.VonMises(loc, concentration),
         phi=phi,
         parameter=("loc_", "concentration_"),
         empirical=helpers.untruncated_mle(truncated_von_mises.TruncatedVonMises),
@@ -86,7 +86,7 @@ def test_two_dimensions(known):
     loc, concentration = ch.tensor([0.0, 1.0]), ch.tensor([2.0, 1.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.VonMises(loc, concentration),
+        distributions.VonMises(loc, concentration),
         target_alpha=(0.15, 0.25),
         bounds=(-math.pi, math.pi),
     )
@@ -110,7 +110,7 @@ def test_two_dimensions_random_half_space(known):
     loc, concentration = ch.tensor([0.0, 1.0]), ch.tensor([2.0, 1.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.VonMises(loc, concentration),
+        distributions.VonMises(loc, concentration),
         target_alpha=(0.15, 0.25),
         bounds=(-50.0, 50.0),
     )
@@ -123,7 +123,7 @@ def test_one_dimension_identity(known):
     _recovers(
         loc=ch.tensor([0.0]),
         concentration=ch.tensor([2.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -137,7 +137,7 @@ def test_ten_dimensions_identity(known):
     _recovers(
         loc=loc,
         concentration=concentration,
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -150,7 +150,7 @@ def test_one_dimension_small_mass(known):
     loc, concentration = ch.tensor([0.0]), ch.tensor([2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.VonMises(loc, concentration),
+        distributions.VonMises(loc, concentration),
         target_alpha=(0.008, 0.02),
         bounds=(-math.pi, math.pi),
     )
@@ -170,7 +170,7 @@ def test_ten_dimensions_sum_threshold(known):
     loc, concentration = ch.linspace(-1.0, 1.0, 10), ch.linspace(0.5, 3.0, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.VonMises(loc, concentration),
+        distributions.VonMises(loc, concentration),
         target_alpha=(0.15, 0.25),
         bounds=(-10 * math.pi, 10 * math.pi),
     )
@@ -185,8 +185,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_von_mises.TruncatedVonMises,
         targets=(
-            torch.distributions.VonMises(ch.tensor([0.0]), ch.tensor([2.0])),
-            torch.distributions.VonMises(ch.tensor([0.0]), ch.tensor([0.5])),
+            distributions.VonMises(ch.tensor([0.0]), ch.tensor([2.0])),
+            distributions.VonMises(ch.tensor([0.0]), ch.tensor([0.5])),
         ),
         phi=lambda z: (z[:, 0] > -1.0) & (z[:, 0] < 1.0),
         parameter=("loc_", "concentration_"),
@@ -203,7 +203,7 @@ def test_twenty_dimensions_sum_threshold():
     loc, concentration = ch.linspace(-1.0, 1.0, 20), ch.linspace(0.5, 3.0, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.VonMises(loc, concentration),
+        distributions.VonMises(loc, concentration),
         target_alpha=(0.15, 0.25),
         bounds=(-20 * math.pi, 20 * math.pi),
     )

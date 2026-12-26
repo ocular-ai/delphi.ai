@@ -11,7 +11,7 @@ by its norm, which makes the basis orthonormal under its weight.
 import math
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.torchnomials import polynomial
 
@@ -95,9 +95,9 @@ class Laguerre(polynomial.ProductPolynomial):
         )
         return log_norms.exp()
 
-    def weight(self) -> torch.distributions.Distribution:
+    def weight(self) -> distributions.Distribution:
         """Return ``Gamma(a + 1, 1)`` in every coordinate, independently."""
         concentration = ch.full((self.dims,), self.alpha + 1.0, dtype=ch.float64)
-        return torch.distributions.Independent(
-            torch.distributions.Gamma(concentration, ch.ones_like(concentration)), 1
+        return distributions.Independent(
+            distributions.Gamma(concentration, ch.ones_like(concentration)), 1
         )

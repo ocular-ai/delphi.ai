@@ -5,7 +5,7 @@ import math
 from typing import Optional
 
 import torch as ch
-import torch.distributions.constraints
+from torch.distributions import constraints
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
@@ -20,8 +20,8 @@ class Maxwell(exponential_family_distribution.ExponentialFamilyDistribution):
         scale: Scale, one per coordinate.
     """
 
-    arg_constraints = {"scale": torch.distributions.constraints.positive}
-    support = torch.distributions.constraints.positive
+    arg_constraints = {"scale": constraints.positive}
+    support = constraints.positive
 
     def __init__(
         self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None

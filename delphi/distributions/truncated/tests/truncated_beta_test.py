@@ -6,11 +6,11 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_beta
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -33,7 +33,7 @@ def _recovers(
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_beta.TruncatedBeta,
-        target=torch.distributions.Beta(first, second),
+        target=distributions.Beta(first, second),
         phi=phi,
         parameter=("concentration1_", "concentration0_"),
         empirical=_moments,
@@ -63,7 +63,7 @@ def test_two_dimensions_random_half_space(known):
     first, second = ch.tensor([2.0, 4.0]), ch.tensor([3.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.Beta(first, second),
+        distributions.Beta(first, second),
         bounds=(-25.0, 25.0),
     )
     _recovers(
@@ -83,7 +83,7 @@ def test_one_dimension_identity(known):
     _recovers(
         first=ch.tensor([2.0]),
         second=ch.tensor([3.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -97,7 +97,7 @@ def test_ten_dimensions_identity(known):
     _recovers(
         first=ch.linspace(1.5, 3.0, 10),
         second=ch.linspace(2.0, 4.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -111,7 +111,7 @@ def test_ten_dimensions_sum_threshold(known):
     first, second = ch.linspace(1.5, 3.0, 10), ch.linspace(2.0, 4.0, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Beta(first, second),
+        distributions.Beta(first, second),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 10.0),
     )
@@ -132,8 +132,8 @@ def test_indistinguishable_pair(known):
         # enough to carry the curvature a second parameter needs: on
         # (0.45, 0.55) the Cramer-Rao bound on a is 3.35, more than a itself.
         targets=(
-            torch.distributions.Beta(ch.tensor([2.0]), ch.tensor([2.0])),
-            torch.distributions.Beta(ch.tensor([5.0]), ch.tensor([5.0])),
+            distributions.Beta(ch.tensor([2.0]), ch.tensor([2.0])),
+            distributions.Beta(ch.tensor([5.0]), ch.tensor([5.0])),
         ),
         phi=lambda z: (z[:, 0] > 0.25) & (z[:, 0] < 0.75),
         parameter=("concentration1_", "concentration0_"),
@@ -148,7 +148,7 @@ def test_twenty_dimensions_sum_threshold():
     first, second = ch.linspace(1.5, 3.0, 20), ch.linspace(2.0, 4.0, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Beta(first, second),
+        distributions.Beta(first, second),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 20.0),
     )

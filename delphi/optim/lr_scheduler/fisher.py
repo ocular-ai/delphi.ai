@@ -6,10 +6,10 @@ from typing import Optional
 
 import torch as ch
 
-from delphi.optim.lr_scheduler.inverse_time import InverseTimeLR
+from delphi.optim.lr_scheduler import inverse_time
 
 
-class FisherLR(InverseTimeLR):
+class FisherLR(inverse_time.InverseTimeLR):
     """Set both the initial rate and its decay from the Hessian spectrum.
 
     Starts at ``1 / smoothness``, the largest step that keeps stochastic
@@ -68,17 +68,33 @@ class FisherLR(InverseTimeLR):
             raise ValueError(
                 f"refresh_every must be non-negative; got {refresh_every}."
             )
-        self.mu = mu
-        self.smoothness = smoothness
+        self.mu: float = mu
+        self.smoothness: float = smoothness
         # Before LRScheduler.__init__, which calls step() once.
         self.curvature = curvature
-        self.refresh_every = refresh_every
+        self.refresh_every: int = refresh_every
         # Before LRScheduler.__init__, which captures base_lrs and applies
         # the first rate immediately.
         for group in optimizer.param_groups:
             group["lr"] = 1.0 / smoothness
             group.pop("initial_lr", None)
         super().__init__(optimizer, smoothness / mu, last_epoch)
+
+    def state_dict(self) -> dict:
+        """Return the schedule's state without ``curvature``.
+
+        ``curvature`` is usually a closure over the model, which cannot be
+        pickled into a checkpoint; the model rebuilds it with the schedule.
+        """
+        state = super().state_dict()
+        state.pop("curvature", None)
+        return state
+
+    def load_state_dict(self, state_dict: dict) -> None:
+        """Restore the saved state, keeping this schedule's ``curvature``."""
+        curvature = self.curvature
+        super().load_state_dict(state_dict)
+        self.curvature = curvature
 
     def step(self, epoch=None):  # pylint: disable=arguments-renamed
         """Refresh the constants when one is due, then advance the schedule."""

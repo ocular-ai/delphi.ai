@@ -9,10 +9,9 @@ import torch as ch
 from delphi.configs import base
 from delphi.probability.exponential_family import normal as exponential_family_normal
 from delphi.probability.truncated import truncated
-from delphi.probability.truncated.truncated import Truncated
 
 
-class Normal(Truncated, exponential_family_normal.Normal):
+class Normal(truncated.Truncated, exponential_family_normal.Normal):
     """A normal in natural parameterization, conditioned on a set.
 
     Supports rejection and inverse transform sampling.

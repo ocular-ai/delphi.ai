@@ -4,8 +4,8 @@
 import pytest
 import torch as ch
 
+from delphi.algorithms import convergence
 from delphi.stats.linear import lasso
-from delphi.utils import constants
 
 
 def _sparse_problem(n: int, p: int, seed: int = 0):
@@ -145,7 +145,10 @@ def test_runs_through_the_trainer_without_an_optimizer():
     X, y = _sparse_problem(100, 50, seed=9)
     fit = lasso.Lasso(0.1).fit(X, y)
     assert fit.optimizer is None
-    assert fit.procedure.final.stop_reason == constants.StopReason.MODEL_STOP
+    assert (
+        fit.procedure.final.convergence.criterion
+        == convergence.StopCriterion.DUALITY_GAP
+    )
     assert fit.procedure.series("gap")[-1] == fit.gap_
 
 

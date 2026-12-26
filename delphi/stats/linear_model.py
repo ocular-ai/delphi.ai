@@ -10,11 +10,11 @@ import logging
 from typing import Generic, Optional, TypeVar, Union
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.stats import linear
-from delphi.models.statistical import StatisticalModel
+from delphi.models import statistical
 from delphi.utils import constants
 
 _LinearConfigT = TypeVar("_LinearConfigT", bound=linear.LinearModelConfig)
@@ -37,7 +37,7 @@ def require_fitted(value: Optional[_T], name: str) -> _T:
 
 
 class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attributes
-    StatisticalModel[_LinearConfigT], Generic[_LinearConfigT]
+    statistical.StatisticalModel[_LinearConfigT], Generic[_LinearConfigT]
 ):
     """Abstract base of the delphi linear models.
 
@@ -66,7 +66,7 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
     # Created by register_buffer below, which pylint and mypy cannot see.
     emp_weight: Optional[ch.Tensor]
     # Created by register_parameter during fit, which mypy cannot see.
-    weight: torch.nn.Parameter
+    weight: nn.Parameter
 
     def __init__(
         self,
@@ -82,7 +82,7 @@ class LinearModel(  # pylint: disable=abstract-method,too-many-instance-attribut
             emp_weight: Optional empirical weight initialization.
             fit_intercept: Whether to fit an intercept.
             hyperparameters: Hyperparameter dict, validated and stored as
-                ``self.hyperparameters`` via the subclass ``defaults`` config.
+                ``self.hp`` via the subclass ``defaults`` config.
             generator: The source of the model's randomness; see
                 ``DelphiModel``.
         """

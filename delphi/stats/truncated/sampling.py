@@ -11,7 +11,7 @@ import dataclasses
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch.nn import functional
 
 # Draws per sample a GaussianRejectionSampler may take to collect
 # min_accepted; a sample whose survival mass is below
@@ -206,7 +206,7 @@ GAUSSIAN_NOISE = LatentNoise(
 )
 LOGISTIC_NOISE = LatentNoise(
     cdf=ch.sigmoid,
-    log_cdf=ch.nn.functional.logsigmoid,
+    log_cdf=functional.logsigmoid,
     icdf=ch.logit,
     score=lambda e: ch.tanh(e / 2.0),
 )

@@ -13,9 +13,9 @@ import torch as ch
 
 from delphi.distributions.truncated import truncated_inverse_wishart
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.probability.exponential_family import inverse_wishart
-from delphi.utils import helpers as helpers_lib
+from delphi.utils import helpers as utils_helpers
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -24,7 +24,7 @@ _SCALE = ch.tensor([[10.0, 2.5], [2.5, 5.0]])
 
 
 def _inverse_wishart(df: ch.Tensor, scale: ch.Tensor) -> inverse_wishart.InverseWishart:
-    canonical = ch.cat([ch.atleast_1d(df), helpers_lib.vech(scale)])
+    canonical = ch.cat([ch.atleast_1d(df), utils_helpers.vech(scale)])
     return inverse_wishart.InverseWishart(
         inverse_wishart.InverseWishart.to_natural(canonical), canonical.numel() - 1
     )
@@ -90,7 +90,7 @@ def test_first_diagonal_threshold(known):
 )
 def test_determinant_threshold(known):
     def phi(z):
-        return ch.linalg.det(helpers_lib.unvech(z, 2)) < 0.5  # pylint: disable=not-callable
+        return ch.linalg.det(utils_helpers.unvech(z, 2)) < 0.5  # pylint: disable=not-callable
 
     _recovers(df=ch.tensor([8.0]), scale=_SCALE, phi=phi, known=known)
 
@@ -123,7 +123,7 @@ def test_identity(known):
     _recovers(
         df=ch.tensor([8.0]),
         scale=_SCALE,
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -136,7 +136,7 @@ def test_three_by_three_identity(known):
     _recovers(
         df=ch.tensor([9.0]),
         scale=5.0 * ch.tensor([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -201,9 +201,9 @@ def test_indistinguishable_pair(known):
     center = _SCALE / 5.0
     shift = 2.0
     second = inverse_wishart.InverseWishart(
-        first.theta + shift * ch.cat([ch.ones(1), -helpers_lib.vech(center)]), 3
+        first.theta + shift * ch.cat([ch.ones(1), -utils_helpers.vech(center)]), 3
     )
-    point = helpers_lib.vech(center)
+    point = utils_helpers.vech(center)
     ch.manual_seed(0)
     half_width = 0.3 * first.sample([20000]).std(0)
 

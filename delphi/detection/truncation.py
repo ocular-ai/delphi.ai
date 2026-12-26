@@ -25,16 +25,16 @@ Usage::
 from typing import ClassVar, Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.pu_learning import constrained_regression_set
-import delphi.torchnomials.polynomial
+from delphi.torchnomials import polynomial
 
 
 class TruncationDetector:
@@ -55,7 +55,7 @@ class TruncationDetector:
 
     def __init__(
         self,
-        polynomial: delphi.torchnomials.polynomial.Polynomial,
+        polynomial: polynomial.Polynomial,
         *,
         beta: float,
         hyperparameters: base.Hyperparameters = None,
@@ -78,17 +78,17 @@ class TruncationDetector:
             raise ValueError(f"beta must lie in (0, 1); got {beta}.")
         self.polynomial = polynomial
         self.beta = beta
-        self.hyperparameters = base.resolve(
+        self.hp = base.resolve(
             constrained_regression_set_configs.ConstrainedRegressionSetConfig,
             hyperparameters,
         )
         self.generator = generator
         self.truncated_: Optional[bool] = None
-        self.truncation_set_: Optional[delphi.oracle.Oracle] = None
+        self.truncation_set_: Optional[oracle.Oracle] = None
         self.reference_mass_: Optional[float] = None
 
     def fit(
-        self, sample: ch.Tensor, reference: torch.distributions.Distribution
+        self, sample: ch.Tensor, reference: distributions.Distribution
     ) -> "TruncationDetector":
         """Test whether a sample from the reference was truncated.
 
@@ -101,7 +101,7 @@ class TruncationDetector:
         """
         learned = constrained_regression_set.ConstrainedRegressionSet(
             self.polynomial,
-            hyperparameters=self.hyperparameters,
+            hyperparameters=self.hp,
             generator=self.generator,
         ).fit(sample, [reference])
         mass = learned.reference_mass_[0]

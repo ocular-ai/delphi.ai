@@ -3,13 +3,13 @@
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial
 
 
-def _standard_normal(dims: int) -> torch.distributions.Distribution:
-    return torch.distributions.MultivariateNormal(
+def _standard_normal(dims: int) -> distributions.Distribution:
+    return distributions.MultivariateNormal(
         ch.zeros(dims, dtype=ch.float64), ch.eye(dims, dtype=ch.float64)
     )
 
@@ -19,7 +19,7 @@ def _gram(basis: ch.Tensor) -> ch.Tensor:
 
 
 def _fresh_draw(
-    reference: torch.distributions.Distribution, size: int, seed: int
+    reference: distributions.Distribution, size: int, seed: int
 ) -> ch.Tensor:
     with ch.random.fork_rng():
         ch.manual_seed(seed)
@@ -66,8 +66,8 @@ def test_reproduces_the_normalized_hermite_family():
 
 
 def test_reproduces_the_normalized_laguerre_family():
-    reference = torch.distributions.Independent(
-        torch.distributions.Exponential(ch.ones(1, dtype=ch.float64)), 1
+    reference = distributions.Independent(
+        distributions.Exponential(ch.ones(1, dtype=ch.float64)), 1
     )
     family = empirical.EmpiricalOrthonormal(
         laguerre.Laguerre(3), reference, num_samples=4000000
@@ -81,7 +81,7 @@ def test_reproduces_the_normalized_laguerre_family():
 
 
 def test_orthonormal_under_a_non_product_reference():
-    reference = torch.distributions.MultivariateNormal(
+    reference = distributions.MultivariateNormal(
         ch.tensor([0.5, -0.5], dtype=ch.float64),
         ch.tensor([[1.0, 0.6], [0.6, 1.5]], dtype=ch.float64),
     )
@@ -121,8 +121,8 @@ def test_too_few_draws_raises():
 def test_singular_gram_raises():
     # A binomial with 3 trials has 4 support points, too few to separate the
     # 6 polynomials of degree 5.
-    reference = torch.distributions.Independent(
-        torch.distributions.Binomial(3, probs=ch.full((1,), 0.5, dtype=ch.float64)), 1
+    reference = distributions.Independent(
+        distributions.Binomial(3, probs=ch.full((1,), 0.5, dtype=ch.float64)), 1
     )
     with pytest.raises(ValueError, match="singular"):
         empirical.EmpiricalOrthonormal(hermite.Hermite(5), reference)
@@ -131,8 +131,6 @@ def test_singular_gram_raises():
 def test_a_reference_on_a_lower_dimensional_set_raises():
     # Dirichlet points satisfy x_1 + x_2 + x_3 = 1, so the polynomials are
     # linearly dependent on its support.
-    reference = torch.distributions.Dirichlet(
-        ch.tensor([2.0, 3.0, 4.0], dtype=ch.float64)
-    )
+    reference = distributions.Dirichlet(ch.tensor([2.0, 3.0, 4.0], dtype=ch.float64))
     with pytest.raises(ValueError, match="singular"):
         empirical.EmpiricalOrthonormal(laguerre.Laguerre(2, 3), reference)

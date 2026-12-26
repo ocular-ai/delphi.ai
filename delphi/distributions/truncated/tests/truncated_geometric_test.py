@@ -6,11 +6,11 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_geometric
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -26,7 +26,7 @@ def _recovers(  # pylint: disable=too-many-arguments,too-many-positional-argumen
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_geometric.TruncatedGeometric,
-        target=torch.distributions.Geometric(probs),
+        target=distributions.Geometric(probs),
         phi=phi,
         parameter="probs_",
         empirical=lambda s: 1.0 / (1.0 + s.mean(0)),
@@ -48,7 +48,7 @@ def test_two_dimensions(known):
     probs = ch.tensor([0.3, 0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Geometric(probs),
+        distributions.Geometric(probs),
         target_alpha=(0.10, 0.40),
         bounds=(-1.0, 200.0),
     )
@@ -60,7 +60,7 @@ def test_two_dimensions_random_half_space(known):
     probs = ch.tensor([0.3, 0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 2),
-        torch.distributions.Geometric(probs),
+        distributions.Geometric(probs),
         target_alpha=(0.10, 0.40),
         bounds=(-50.0, 50.0),
     )
@@ -71,7 +71,7 @@ def test_two_dimensions_random_half_space(known):
 def test_one_dimension_identity(known):
     _recovers(
         probs=ch.tensor([0.3]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -83,7 +83,7 @@ def test_ten_dimensions_identity(known):
     probs = ch.linspace(0.2, 0.6, 10)
     _recovers(
         probs=probs,
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -95,7 +95,7 @@ def test_one_dimension_small_mass(known):
     probs = ch.tensor([0.3])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Geometric(probs),
+        distributions.Geometric(probs),
         target_alpha=(0.005, 0.03),
         bounds=(-1.0, 200.0),
     )
@@ -107,7 +107,7 @@ def test_ten_dimensions_sum_threshold(known):
     probs = ch.linspace(0.2, 0.6, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Geometric(probs),
+        distributions.Geometric(probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 400.0),
     )
@@ -125,8 +125,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_geometric.TruncatedGeometric,
         targets=(
-            torch.distributions.Geometric(ch.tensor([0.2])),
-            torch.distributions.Geometric(ch.tensor([0.5])),
+            distributions.Geometric(ch.tensor([0.2])),
+            distributions.Geometric(ch.tensor([0.5])),
         ),
         phi=lambda z: (z[:, 0] > 2.5) & (z[:, 0] < 4.5),
         parameter="probs_",
@@ -141,7 +141,7 @@ def test_twenty_dimensions_sum_threshold():
     probs = ch.linspace(0.2, 0.6, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Geometric(probs),
+        distributions.Geometric(probs),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 800.0),
     )

@@ -3,13 +3,13 @@
 
 import pytest
 import torch as ch
-import torch.utils.data
+from torch.utils import data
 
-from delphi.configs import dataset as dataset_configs
+from delphi.configs import dataset
 from delphi.utils import datasets
 
 
-def _epochs(loader: torch.utils.data.DataLoader) -> list:
+def _epochs(loader: data.DataLoader) -> list:
     """Return two epochs of batches, each batch a list of tensors."""
     return [[list(batch) for batch in loader] for _ in range(2)]
 
@@ -34,14 +34,12 @@ def _assert_same(loader, reference, generator, reference_generator) -> None:
 @pytest.mark.parametrize("batch_size", [7, -1])
 def test_regression_loaders_match_a_row_by_row_loader(shuffle, batch_size):
     x, y = ch.randn(53, 3), ch.randn(53, 1)
-    config = dataset_configs.DatasetConfig(
-        val=0.2, shuffle=shuffle, batch_size=batch_size
-    )
+    config = dataset.DatasetConfig(val=0.2, shuffle=shuffle, batch_size=batch_size)
     generator = ch.Generator().manual_seed(0)
     reference_generator = ch.Generator().manual_seed(0)
     train, val = datasets.make_train_and_val(config, x, y, generator)
     for loader, size in ((train, batch_size), (val, len(val.dataset))):
-        reference = torch.utils.data.DataLoader(
+        reference = data.DataLoader(
             loader.dataset,
             batch_size=len(loader.dataset) if size == -1 else size,
             shuffle=shuffle,
@@ -52,7 +50,7 @@ def test_regression_loaders_match_a_row_by_row_loader(shuffle, batch_size):
 
 @pytest.mark.parametrize("batch_size", [7, -1])
 def test_distribution_loaders_match_a_row_by_row_loader(batch_size):
-    config = dataset_configs.DatasetConfig(val=0.2, batch_size=batch_size)
+    config = dataset.DatasetConfig(val=0.2, batch_size=batch_size)
     train, val = datasets.make_train_and_val_distr(
         config,
         ch.randn(53, 2),
@@ -61,7 +59,7 @@ def test_distribution_loaders_match_a_row_by_row_loader(batch_size):
         ch.Generator().manual_seed(0),
     )
     for loader, size in ((train, batch_size), (val, len(val.dataset))):
-        reference = torch.utils.data.DataLoader(
+        reference = data.DataLoader(
             loader.dataset, batch_size=len(loader.dataset) if size == -1 else size
         )
         # The reference stacks one dummy per row where a batch index gives one.

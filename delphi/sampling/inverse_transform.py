@@ -4,14 +4,14 @@
 from typing import Optional, Union
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
-from delphi.configs.sampling import inverse_transform as inverse_transform_configs
+from delphi.configs.sampling import inverse_transform
 
 
 def box_mass(
-    dist: torch.distributions.Distribution,
-    config: inverse_transform_configs.InverseTransformSamplingConfig,
+    dist: distributions.Distribution,
+    config: inverse_transform.InverseTransformSamplingConfig,
 ) -> ch.Tensor:
     """Return the box's mass under a distribution with independent coordinates.
 
@@ -27,9 +27,9 @@ def box_mass(
 
 
 def inverse_transform_sample(
-    dist: torch.distributions.Distribution,
+    dist: distributions.Distribution,
     num_samples: int,
-    config: inverse_transform_configs.InverseTransformSamplingConfig,
+    config: inverse_transform.InverseTransformSamplingConfig,
     generator: Optional[ch.Generator] = None,
 ) -> tuple[ch.Tensor, ch.Tensor]:
     """Draw exactly from a box by inverting the CDF on ``[F(lower), F(upper)]``.
@@ -58,15 +58,15 @@ def inverse_transform_sample(
 
 
 def _cdf_bounds(
-    dist: torch.distributions.Distribution,
-    config: inverse_transform_configs.InverseTransformSamplingConfig,
+    dist: distributions.Distribution,
+    config: inverse_transform.InverseTransformSamplingConfig,
 ) -> tuple[ch.Tensor, ch.Tensor]:
     """Return the CDF at the box's corners."""
     return _cdf_at(dist, config.lower), _cdf_at(dist, config.upper)
 
 
 def _cdf_at(
-    dist: torch.distributions.Distribution, bound: Union[ch.Tensor, float]
+    dist: distributions.Distribution, bound: Union[ch.Tensor, float]
 ) -> ch.Tensor:
     """Return the CDF at a bound, 0 at ``-inf`` and 1 at ``inf``.
 

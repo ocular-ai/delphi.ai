@@ -4,7 +4,7 @@
 import math
 
 import torch as ch
-import torch.nn.functional
+from torch.nn import functional
 
 from delphi.projection_sets import unknown_variance
 
@@ -30,7 +30,7 @@ def test_unknown_variance_set_projects_to_the_nearest_point():
     ch.manual_seed(0)
     # Feasible points, to check no candidate beats the projection.
     precision = lower + (upper - lower) * ch.rand(20000, 2)
-    direction = torch.nn.functional.normalize(ch.randn(20000, 2, 2), dim=1)
+    direction = functional.normalize(ch.randn(20000, 2, 2), dim=1)
     radius = 1.5 * precision * ch.rand(20000, 2)
     feasible = ch.cat([direction * radius[:, None], precision[:, None]], dim=1)
     for scale in [0.1, 3.0, 100.0]:

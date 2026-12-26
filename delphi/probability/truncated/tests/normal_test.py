@@ -88,8 +88,8 @@ def test_a_sampler_config_instance_is_copied():
     truncated_normal = normal.Normal(
         _STANDARD, sampler="inverse_transform", hyperparameters=given
     )
-    assert truncated_normal.hyperparameters == given
-    assert truncated_normal.hyperparameters is not given
+    assert truncated_normal.hp == given
+    assert truncated_normal.hp is not given
     assert truncated_normal.mass == _half_normal().mass
 
 

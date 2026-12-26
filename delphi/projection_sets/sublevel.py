@@ -5,10 +5,10 @@ from collections.abc import Callable
 
 import torch as ch
 
-from delphi.projection_sets.projection_set import ProjectionSet
+from delphi.projection_sets import projection_set
 
 
-class SublevelSet(ProjectionSet):
+class SublevelSet(projection_set.ProjectionSet):
     """The weights whose loss is at most ``level + radius``.
 
     The exponential families keep the untruncated NLL within a budget of its

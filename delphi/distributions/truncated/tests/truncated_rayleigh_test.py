@@ -9,7 +9,7 @@ import torch as ch
 
 from delphi.distributions.truncated import truncated_rayleigh
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.probability.exponential_family import rayleigh
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -78,7 +78,7 @@ def test_two_dimensions_random_half_space(known):
 def test_one_dimension_identity(known):
     _recovers(
         scale=ch.tensor([1.5]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -90,7 +90,7 @@ def test_one_dimension_identity(known):
 def test_ten_dimensions_identity(known):
     _recovers(
         scale=ch.linspace(0.5, 2.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,

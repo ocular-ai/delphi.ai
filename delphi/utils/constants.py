@@ -21,15 +21,39 @@ class ProcedureStage(StrEnum):
     VAL = "val"
 
 
-class StopReason(StrEnum):
-    """Stop reasons recorded by the Trainer when a stop criterion fires."""
+class ProcedureStop(StrEnum):
+    """Reasons for ending a sequence of optimization phases."""
 
-    GRAD_TOL = "grad_tol"
-    LOSS_TOL = "loss_tol"
-    EARLY_STOP = "early_stop"
-    MAX_ITERATIONS = "max_iterations"
-    MAX_EPOCHS = "max_epochs"
-    MODEL_STOP = "model_stop"
+    SINGLE = "single phase"
+    PHASE_LIMIT = "max_phases"
+    FIXED = "fixed_radius"
+    INACTIVE = "radius_not_binding"
+    RADIUS_LIMIT = "max_radius"
+    ABSOLUTE = "phase_loss_converged"
+    RELATIVE = "phase_relative_loss_converged"
+    INCREASE = "phase_loss_increasing"
+
+
+class StageKind(StrEnum):
+    """The two kinds of run a procedure makes: one warm start, then phases."""
+
+    WARM_START = "warm start"
+    PHASE = "phase"
+
+
+class PhasePolicyType(StrEnum):
+    """Phase policies a ``phases`` config section selects by ``name``."""
+
+    SINGLE = "single"
+    WIDENING_SUBLEVEL = "widening_sublevel"
+
+
+class WideningSchedule(StrEnum):
+    """How ``widening_sublevel`` grows the projection radius between phases."""
+
+    AUTO = "auto"
+    ADDITIVE = "additive"
+    GEOMETRIC = "geometric"
 
 
 class Estimator(StrEnum):
@@ -56,6 +80,7 @@ class OptimizerType(StrEnum):
     LBFGS = "lbfgs"
     ADAM = "adam"
     ADAMW = "adamw"
+    NEWTON = "newton"
 
 
 class SchedulerType(StrEnum):
@@ -76,13 +101,31 @@ class CheckpointKey(StrEnum):
     """Standard keys used in checkpoint dicts."""
 
     MODEL = "model"
-    OPTIMIZER = "optimizer"
-    SCHEDULER = "scheduler"
     EPOCH = "epoch"
     RANDOM_STATES = "random_states"
     TRAINING_STATE = "training_state"
     BEST_LOSS = "best_loss"
+    OPTIMIZERS = "optimizers"
+    SCHEDULERS = "schedulers"
+    ALGORITHM = "algorithm"
+    ITERATIONS = "iterations"
+    BATCH_IN_EPOCH = "batch_in_epoch"
+    PHASE = "phase"
+    PROGRESS = "progress"
+    BEST_MODEL = "best_model"
+    EPOCH_MEANS = "epoch_means"
+    # The runs before this one, the phase policy, and the state the current
+    # run began from, which its setup is rebuilt at.
+    WARM_START = "warm_start"
+    WARM_START_MODEL = "warm_start_model"
+    COMPLETED = "completed"
+    POLICY = "policy"
+    STAGE_START = "stage_start"
 
 
 # The model generator's key in a checkpoint's random-state sub-dict.
 GENERATOR_STATE = "generator"
+# The default torch generator, seeded from the model's for the run.
+GLOBAL_STATE = "global"
+# The global generator as the epoch under way began, so a resume replays it.
+EPOCH_STATE = "epoch"

@@ -1,14 +1,15 @@
 # Author: pstefanou12@
 """Configuration models for the truncated regression estimators."""
 
-from typing import Optional
+from collections.abc import Mapping
+from typing import Any, ClassVar, Optional
 
 import pydantic
 
-from delphi.configs.stats.truncated.linear import TruncatedLinearModelConfig
+from delphi.configs.stats.truncated import linear
 
 
-class TruncatedRegressionConfig(TruncatedLinearModelConfig):
+class TruncatedRegressionConfig(linear.TruncatedLinearModelConfig):
     """Configuration for truncated linear regression with known variance.
 
     One shuffled pass, one small batch per step, steps of 1 / (lambda i)
@@ -29,27 +30,13 @@ class TruncatedRegressionConfig(TruncatedLinearModelConfig):
     batch_size: int = 10
     epochs: Optional[int] = pydantic.Field(default=1, ge=1)
     val: float = pydantic.Field(default=0.0, ge=0.0, le=1.0)
-    scheduler: Optional[str] = "fisher"
-    fisher_refresh_every: int = pydantic.Field(
-        default=0, ge=0, serialization_alias="refresh_every"
-    )
+    optimizer_defaults: ClassVar[Mapping[str, Mapping[str, Any]]] = {
+        "sgd": {"scheduler": {"name": "fisher", "refresh_every": 0}}
+    }
     avg_burn_in: float = pydantic.Field(default=0.0, ge=0.0, lt=1.0)
     weight_bound: Optional[float] = pydantic.Field(default=None, gt=0.0)
     newton_steps: int = pydantic.Field(default=30, ge=0)
     information_samples: int = pydantic.Field(default=1000, ge=2)
-
-    @pydantic.model_validator(mode="after")
-    def drop_default_schedule_off_sgd(self) -> "TruncatedRegressionConfig":
-        """Leave a non-SGD optimizer unscheduled unless a schedule is set.
-
-        The 1 / (lambda i) schedule is SGD's; L-BFGS and Adam scale their
-        own steps, and decaying them as well stalls the descent.
-        """
-        if self.optimizer.lower() != "sgd" and "scheduler" not in (
-            self.model_fields_set
-        ):
-            object.__setattr__(self, "scheduler", None)
-        return self
 
 
 class TruncatedUnknownVarianceRegressionConfig(TruncatedRegressionConfig):
@@ -109,13 +96,14 @@ class TruncatedLinearDynamicalSystemConfig(TruncatedRegressionConfig):
     epochs: Optional[int] = pydantic.Field(default=1, ge=1)
     val: float = pydantic.Field(default=0.0, ge=0.0, le=1.0)
     shuffle: bool = False
-    constant: bool = True
-    scheduler: Optional[str] = None
+    optimizer_defaults: ClassVar[Mapping[str, Mapping[str, Any]]] = {
+        "sgd": {"scheduler": None}
+    }
     avg_burn_in: float = pydantic.Field(default=0.5, ge=0.0, lt=1.0)
     newton_steps: int = pydantic.Field(default=0, ge=0)
 
 
-class TruncatedLassoRegressionConfig(TruncatedLinearModelConfig):
+class TruncatedLassoRegressionConfig(linear.TruncatedLinearModelConfig):
     """Configuration for truncated lasso regression.
 
     One sample per step at a constant step size, as their Algorithm 1, on
@@ -127,5 +115,7 @@ class TruncatedLassoRegressionConfig(TruncatedLinearModelConfig):
     batch_size: int = 1
     iterations: Optional[int] = pydantic.Field(default=20000, ge=1)
     val: float = pydantic.Field(default=0.0, ge=0.0, le=1.0)
-    constant: bool = True
+    optimizer_defaults: ClassVar[Mapping[str, Mapping[str, Any]]] = {
+        "*": {"scheduler": None}
+    }
     scale_covariates: bool = False

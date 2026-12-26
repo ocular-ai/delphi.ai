@@ -18,7 +18,7 @@ import math
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 from typing_extensions import Self
 
 # Rows times terms evaluated at once, which bounds the working memory of an
@@ -134,7 +134,7 @@ class Polynomial(abc.ABC):
         """Return each basis polynomial's squared norm, shaped ``(num_terms,)``."""
 
     @abc.abstractmethod
-    def weight(self) -> torch.distributions.Distribution:
+    def weight(self) -> distributions.Distribution:
         """Return the weight measure in ``dims`` dimensions."""
 
     @property

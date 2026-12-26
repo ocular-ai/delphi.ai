@@ -5,7 +5,6 @@ from collections.abc import Callable
 from typing import Any, Optional, Union, cast
 
 import torch as ch
-import torch.distributions
 
 from delphi.stats.truncated import sampling
 

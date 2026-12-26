@@ -5,7 +5,7 @@ import math
 from typing import Optional
 
 import torch as ch
-import torch.distributions.constraints
+from torch.distributions import constraints
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
@@ -23,10 +23,10 @@ class InverseGaussian(exponential_family_distribution.ExponentialFamilyDistribut
     """
 
     arg_constraints = {
-        "loc": torch.distributions.constraints.positive,
-        "concentration": torch.distributions.constraints.positive,
+        "loc": constraints.positive,
+        "concentration": constraints.positive,
     }
-    support = torch.distributions.constraints.positive
+    support = constraints.positive
 
     def __init__(
         self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None

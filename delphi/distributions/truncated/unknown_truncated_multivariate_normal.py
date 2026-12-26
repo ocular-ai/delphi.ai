@@ -35,18 +35,18 @@ from typing import Optional, cast
 import warnings
 
 import torch as ch
-import torch.distributions
-import torch.nn
-import torch.utils.data
+from torch import distributions as torch_distributions
+from torch import nn
+from torch.utils import data
 
-from delphi.configs import base
+from delphi import callbacks, trainer, training
+from delphi.configs import base, optimizers
 from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
 )
 from delphi.distributions.truncated import distributions, losses
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.torchnomials import polynomial
-import delphi.trainer
 from delphi.transformations import standardization
 from delphi.utils import datasets
 
@@ -90,7 +90,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
     independent_coordinates = False
 
     # Registered by fit, whose sample sets its size.
-    theta: torch.nn.Parameter
+    theta: nn.Parameter
 
     def __init__(
         self,
@@ -120,12 +120,12 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self.criterion = losses.UnknownTruncationMultivariateNormalNLL.apply
 
         self.standardization_: Optional[standardization.Standardization] = None
-        self.recovered_set_: Optional[delphi.oracle.RecoveredSet] = None
+        self.recovered_set_: Optional[oracle.RecoveredSet] = None
         self.emp_theta: Optional[ch.Tensor] = None
-        self.train_loader_: Optional[torch.utils.data.DataLoader] = None
-        self.val_loader_: Optional[torch.utils.data.DataLoader] = None
-        self.trainer: Optional[delphi.trainer.Trainer] = None
-        self.procedure: Optional[delphi.trainer.ProcedureResult] = None
+        self.train_loader_: Optional[data.DataLoader] = None
+        self.val_loader_: Optional[data.DataLoader] = None
+        self.trainer: Optional[trainer.Trainer] = None
+        self.procedure: Optional[training.ProcedureResult] = None
         self.best_params: Optional[ch.Tensor] = None
         self.final_params: Optional[ch.Tensor] = None
         self.ema_params: Optional[ch.Tensor] = None
@@ -162,11 +162,17 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         """Return the largest eigenvalue B may take, which bounds u."""
         return self._max_precision
 
-    def fit(self, S: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        S: ch.Tensor,  # pylint: disable=invalid-name
+        *,
+        callbacks: Optional[callbacks.Callbacks] = None,
+    ):
         """Fit the estimator to samples from the truncated distribution.
 
         Args:
             S: Observed samples of shape (num_samples, dims).
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             self.
@@ -188,17 +194,20 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self.standardization_ = self._standardization().fit(
             ch.cat([hermite_set, descent_set])
         )
-        self.recovered_set_ = delphi.oracle.RecoveredSet(
+        self.recovered_set_ = oracle.RecoveredSet(
             self._degree(len(hermite_set)), self.standardization_
         ).fit(hermite_set)
         self._resolve_projection_set()
 
         train = self._make_dataset(descent_set, S.dtype)
         self._rows = train.data
+        batch_size = self.hp.batch_size
+        if batch_size is None or batch_size == -1:
+            batch_size = len(train)
         self.train_loader_ = datasets.batch_loader(
             train,
-            self.hyperparameters.batch_size or len(train),
-            self.hyperparameters.shuffle,
+            batch_size,
+            self.hp.shuffle,
             self.generator,
         )
         self.val_loader_ = None
@@ -208,13 +217,16 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
 
         emp_theta = self._initial_theta().to(S.dtype)
         self.emp_theta = emp_theta
-        self.theta = torch.nn.Parameter(emp_theta.clone())
-        self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
-        self.procedure = self.trainer.train_model(self.train_loader_, self.val_loader_)
-        final = self.procedure.final
+        self.theta = nn.Parameter(emp_theta.clone())
+        self._run_trainer(self.train_loader_, self.val_loader_, callbacks=callbacks)
+        return self
+
+    def adopt(self, procedure: training.ProcedureResult) -> None:
+        """Take the estimates from the last phase."""
+        super().adopt(procedure)
+        final = procedure.final
         self.best_params, self.final_params = final.best_params, final.final_params
         self.ema_params, self.avg_params = final.ema_params, final.avg_params
-        return self
 
     def _degree(self, num_samples: int) -> int:
         """Return the expansion's degree for a coefficient sample of this size.
@@ -223,20 +235,21 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         more terms than samples adds more noise than the extra degree removes
         bias; the default stays within one term per sample.
         """
-        hp = self.hyperparameters
-        if hp.degree is None:
+        if self.hp.degree is None:
             return polynomial.largest_degree(
-                self.dims, hp.max_terms or num_samples, hp.max_degree
+                self.dims,
+                self.hp.max_terms or num_samples,
+                self.hp.max_degree,
             )
-        terms = polynomial.num_terms(hp.degree, self.dims)
+        terms = polynomial.num_terms(self.hp.degree, self.dims)
         if terms > num_samples:
             warnings.warn(
-                f"a degree-{hp.degree} basis has {terms} terms, more than the "
+                f"a degree-{self.hp.degree} basis has {terms} terms, more than the "
                 f"{num_samples} samples that estimate them; its sampling noise "
                 "may outweigh the bias the degree removes.",
                 stacklevel=3,
             )
-        return hp.degree
+        return self.hp.degree
 
     def _split(self, S: ch.Tensor) -> tuple[ch.Tensor, ch.Tensor, ch.Tensor]:  # pylint: disable=invalid-name
         """Shuffle S into the expansion's, the descent's and the validation set.
@@ -246,9 +259,9 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         at the points the descent evaluates it.
         """
         shuffled = S[ch.randperm(S.size(0), generator=self.generator).to(S.device)]
-        num_val = int(self.hyperparameters.val * S.size(0))
+        num_val = int(self.hp.val * S.size(0))
         train = shuffled[num_val:]
-        num_hermite = int(self.hyperparameters.hermite_fraction * train.size(0))
+        num_hermite = int(self.hp.hermite_fraction * train.size(0))
         return train[:num_hermite], train[num_hermite:], shuffled[:num_val]
 
     def _make_dataset(
@@ -277,12 +290,11 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         """
         alpha = self.alpha if self.alpha is not None else DEFAULT_ALPHA
         log_inverse = math.log(1.0 / alpha)
-        hp = self.hyperparameters
-        self._min_precision = hp.min_precision or alpha**2 / 4.0
-        self._max_precision = hp.max_precision or 2.0 * log_inverse + 2.0
-        self._loc_radius = hp.loc_radius or math.sqrt(self._largest_precision()) * (
-            2.0 * math.sqrt(2.0 * log_inverse) + 1.0
-        )
+        self._min_precision = self.hp.min_precision or alpha**2 / 4.0
+        self._max_precision = self.hp.max_precision or 2.0 * log_inverse + 2.0
+        self._loc_radius = self.hp.loc_radius or math.sqrt(
+            self._largest_precision()
+        ) * (2.0 * math.sqrt(2.0 * log_inverse) + 1.0)
 
     def forward(self, x):  # pylint: disable=unused-argument
         """Return the free natural parameters; the input is unused."""
@@ -309,6 +321,15 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
             raise RuntimeError("the estimator has not been fit.")
         return losses.UnknownTruncationMultivariateNormalNLL.hessian(theta, rows)
 
+    def decrement_tolerance(self) -> float:
+        """Return the squared Newton decrement at which the fit has converged."""
+        rows = self._rows
+        if rows is None:
+            raise RuntimeError("the estimator has not been fit.")
+        return self.hp.config_as(optimizers.NewtonConfig).statistical_tolerance(
+            self.theta.numel(), rows.size(0)
+        )
+
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Project the iterate onto D, as Algorithm 1 does after every step."""
         with ch.no_grad():
@@ -323,7 +344,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
 
     def _fitted(
         self,
-    ) -> tuple[standardization.Standardization, delphi.oracle.RecoveredSet]:
+    ) -> tuple[standardization.Standardization, oracle.RecoveredSet]:
         """Return the standardization and the set estimate.
 
         Raises:
@@ -359,9 +380,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         symmetric = 0.5 * (covariance_matrix + covariance_matrix.T)
         return loc.to(dtype), symmetric.to(dtype)
 
-    def truncation_set(
-        self, theta: Optional[ch.Tensor] = None
-    ) -> delphi.oracle.RecoveredSet:
+    def truncation_set(self, theta: Optional[ch.Tensor] = None) -> oracle.RecoveredSet:
         """Return the set estimate of Theorem 6.
 
         Args:
@@ -379,7 +398,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
             self.avg_params if theta is None else theta
         )
         return recovered.given(
-            torch.distributions.MultivariateNormal(loc, covariance_matrix)
+            torch_distributions.MultivariateNormal(loc, covariance_matrix)
         )
 
     @property

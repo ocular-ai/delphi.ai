@@ -9,12 +9,13 @@ from collections.abc import Callable
 from typing import Generic, Optional, TypeVar
 
 import torch as ch
-import torch.utils.data
+from torch import optim
+from torch.utils import data
 
+from delphi import delphi, trainer, training
+from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import statistical
-from delphi.delphi import DelphiModel
-import delphi.trainer
 from delphi.utils import datasets
 
 _StatisticalConfigT = TypeVar(
@@ -22,7 +23,9 @@ _StatisticalConfigT = TypeVar(
 )
 
 
-class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalConfigT]):
+class StatisticalModel(
+    delphi.DelphiModel[_StatisticalConfigT], Generic[_StatisticalConfigT]
+):
     """A delphi model fit by the trainer, then optionally refined.
 
     A model setting ``newton_steps`` trains one parameter tensor and supplies
@@ -47,7 +50,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
                 ``DelphiModel``.
         """
         super().__init__(hyperparameters=hyperparameters, generator=generator)
-        self.refinement: Optional[delphi.trainer.ProcedureResult] = None
+        self.refinement: Optional[training.ProcedureResult] = None
 
     def hessian(self, theta: Optional[ch.Tensor] = None) -> ch.Tensor:
         """Return the Hessian of the criterion at theta.
@@ -57,8 +60,32 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         """
         raise NotImplementedError(f"{type(self).__name__} has no hessian().")
 
+    def _model_method(self, name: str) -> Callable:
+        """Refuse a model that inherits ``hessian`` without supplying one."""
+        if name == "hessian" and type(self).hessian is StatisticalModel.hessian:
+            raise errors.InvalidArgumentValueError(
+                f"{type(self).__name__} has no hessian(), which the "
+                f"{self._get_optimizer_type()} optimizer needs."
+            )
+        return super()._model_method(name)
+
     @property
-    def final_run(self) -> delphi.trainer.RunResult:
+    def solves_curvature(self) -> bool:
+        """Whether the optimizer's own steps solve with the Hessian."""
+        return getattr(self.optimizer, "solves_curvature", False)
+
+    @staticmethod
+    def squared_decrement(optimizer: optim.Optimizer) -> Optional[float]:
+        """Return ``g^T H^-1 g`` at the optimizer's last step, if it exports it.
+
+        Args:
+            optimizer: An optimizer that may define ``step_metrics``.
+        """
+        export = getattr(optimizer, "step_metrics", None)
+        return None if export is None else export().get("squared_decrement")
+
+    @property
+    def final_run(self) -> training.RunResult:
         """The run the estimates come from: the refinement's, else the fit's.
 
         Raises:
@@ -71,8 +98,8 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
 
     def refine(
         self,
-        train_loader: torch.utils.data.DataLoader,
-    ) -> Optional[delphi.trainer.ProcedureResult]:
+        train_loader: data.DataLoader,
+    ) -> Optional[training.ProcedureResult]:
         """Take ``newton_steps`` Newton steps on the full sample.
 
         Starts from the fit's averaged iterate. Each step moves by
@@ -92,7 +119,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
             ValueError: If the model trains more than one parameter tensor.
         """
         self.refinement = None
-        main = self.hyperparameters
+        main = self.hp
         if main.newton_steps == 0:
             return None
         if self.procedure is None:
@@ -117,12 +144,16 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
         # A tensor hook runs after backward, inside optimizer.step's closure.
         hook = param.register_hook(self._newton_direction(param))
         try:
-            self.refinement = delphi.trainer.Trainer(
-                self, main.refinement_overlay()
-            ).train_model(full_batch, None)
+            # The fit's observers do not watch the refinement.
+            self.refinement = trainer.Trainer.fit(
+                self,
+                full_batch,
+                None,
+                config=main.refinement_overlay().model_copy(update={"callbacks": []}),
+                adopt=False,
+            )
         finally:
             hook.remove()
-            self.hyperparameters = main
         return self.refinement
 
     def _newton_direction(self, param: ch.Tensor) -> Callable[[ch.Tensor], ch.Tensor]:
@@ -132,7 +163,7 @@ class StatisticalModel(DelphiModel[_StatisticalConfigT], Generic[_StatisticalCon
             hess = self.hessian(param.detach())
             flat = grad.reshape(-1, 1).to(hess.dtype)
             step = ch.linalg.solve(hess, flat)  # pylint: disable=not-callable
-            if self.hyperparameters.newton_damped:
+            if self.hp.newton_damped:
                 step = step / (1.0 + float((flat * step).sum().clamp_min(0.0).sqrt()))
             return step.reshape(grad.shape).to(grad.dtype)
 

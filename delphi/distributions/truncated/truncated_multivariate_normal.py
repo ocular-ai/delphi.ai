@@ -20,7 +20,7 @@ from collections.abc import Callable
 from typing import ClassVar, Literal, Optional, Union, cast
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.base import papers
 from delphi.configs import base
@@ -145,11 +145,17 @@ class TruncatedMultivariateNormal:
             alpha, hyperparameters=hyperparameters, generator=generator
         )
 
-    def fit(self, S: ch.Tensor) -> "TruncatedMultivariateNormal":  # pylint: disable=invalid-name
+    def fit(
+        self,
+        S: ch.Tensor,  # pylint: disable=invalid-name
+        *,
+        callbacks=None,
+    ) -> "TruncatedMultivariateNormal":
         """Fit the selected estimator to the truncated sample.
 
         Args:
             S: Samples from the truncated distribution, shaped (n, dims).
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             The fitted model.
@@ -168,7 +174,7 @@ class TruncatedMultivariateNormal:
                 f"covariance_matrix is {covariance.size(0)} by "
                 f"{covariance.size(0)}, but the samples have {S.size(1)} columns."
             )
-        self.estimator_.fit(S)
+        self.estimator_.fit(S, callbacks=callbacks)
         return self
 
     def truncation_set(self) -> Callable:
@@ -200,29 +206,29 @@ class TruncatedMultivariateNormal:
             return self.covariance_matrix
         return getattr(self.estimator_, f"{name}_covariance_matrix_")
 
-    def _distribution(self, name: str) -> torch.distributions.MultivariateNormal:
+    def _distribution(self, name: str) -> distributions.MultivariateNormal:
         """Return the normal an estimate's mean and covariance define."""
-        return torch.distributions.MultivariateNormal(
+        return distributions.MultivariateNormal(
             self._loc(name), covariance_matrix=self._covariance(name)
         )
 
     @property
-    def avg_(self) -> torch.distributions.MultivariateNormal:
+    def avg_(self) -> distributions.MultivariateNormal:
         """The fitted normal at the averaged iterate."""
         return self._distribution("avg")
 
     @property
-    def ema_(self) -> torch.distributions.MultivariateNormal:
+    def ema_(self) -> distributions.MultivariateNormal:
         """The fitted normal at the moving average of the iterates."""
         return self._distribution("ema")
 
     @property
-    def final_(self) -> torch.distributions.MultivariateNormal:
+    def final_(self) -> distributions.MultivariateNormal:
         """The fitted normal at the last iterate."""
         return self._distribution("final")
 
     @property
-    def best_(self) -> torch.distributions.MultivariateNormal:
+    def best_(self) -> distributions.MultivariateNormal:
         """The fitted normal at the iterate with the lowest validation loss."""
         return self._distribution("best")
 

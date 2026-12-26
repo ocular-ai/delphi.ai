@@ -3,7 +3,7 @@
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial
 
@@ -31,7 +31,7 @@ def test_largest_degree_respects_its_cap_and_floor():
 
 
 def _families() -> list[polynomial.Polynomial]:
-    reference = torch.distributions.MultivariateNormal(
+    reference = distributions.MultivariateNormal(
         ch.zeros(2, dtype=ch.float64), ch.eye(2, dtype=ch.float64)
     )
     return [

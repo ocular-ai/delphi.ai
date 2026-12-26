@@ -7,12 +7,12 @@ import pytest
 from delphi.base import errors
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import lqr
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.stats.truncated import truncated_lqr
 
 # import torch as ch
 
-# from delphi import oracle
+# from delphi.oracles import oracle
 # from delphi.stats.truncated.truncated_lqr import TruncatedLQR
 # from delphi.utils.helpers import Parameters, calc_spectral_norm
 
@@ -112,14 +112,14 @@ def test_truncated_lqr():
 
 
 _LQR_HYPERPARAMETERS = {
-    "phi": delphi.oracle.Identity(),
+    "phi": oracle.Identity(),
     "R": 10.0,
     "U_A": 1.0,
     "U_B": 1.0,
     "delta": 0.1,
     "gamma": 2.0,
     "target_thickness": 1.0,
-    "lr": 0.5,
+    "optimizer": {"name": "sgd", "lr": 0.5},
 }
 
 
@@ -129,8 +129,8 @@ def test_a_config_instance_configures_like_its_dict():
     from_dict = truncated_lqr.TruncatedLQR(
         None, 2, 2, hyperparameters=_LQR_HYPERPARAMETERS
     )
-    assert model.hyperparameters == from_dict.hyperparameters
-    assert model.hyperparameters is not given
+    assert model.hp == from_dict.hp
+    assert model.hp is not given
     # pylint: disable-next=protected-access
     assert model._lds_hyperparameters() == from_dict._lds_hyperparameters()
 

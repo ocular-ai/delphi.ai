@@ -19,12 +19,11 @@ from typing import ClassVar, Optional, Union, cast
 import torch as ch
 
 from delphi.base import papers
-from delphi.configs import base
+from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import regression
 from delphi.projection_sets import projection_set, residual
 from delphi.stats.linear import lasso
-from delphi.stats.truncated import losses, sampling
-from delphi.stats.truncated.truncated_linear_model import TruncatedLinearModel
+from delphi.stats.truncated import losses, sampling, truncated_linear_model
 
 # Scales the default step, the lr used unless the config sets one. At 1,
 # their 1 / sqrt(p N) for standard normal rows, the average of 20000 steps
@@ -33,7 +32,9 @@ STEP_SCALE = 3.0
 
 
 class TruncatedLassoRegression(
-    TruncatedLinearModel[regression.TruncatedLassoRegressionConfig]
+    truncated_linear_model.TruncatedLinearModel[
+        regression.TruncatedLassoRegressionConfig
+    ]
 ):
     """Truncated lasso regression ``y = w^T x + b + e``, ``e ~ N(0, sigma^2)``.
 
@@ -84,7 +85,8 @@ class TruncatedLassoRegression(
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
-            ValueError: If l1 or noise_var is not positive.
+            ValueError: If l1 or noise_var is not positive, or the config
+                selects Newton.
         """
         if l1 is not None and l1 <= 0.0:
             raise ValueError(f"l1 must be positive; got {l1}.")
@@ -98,20 +100,32 @@ class TruncatedLassoRegression(
             hyperparameters=hyperparameters,
             generator=generator,
         )
+        if isinstance(self.hp.optimizer, optimizers.NewtonConfig):
+            raise ValueError(
+                "the L1 penalty has no Hessian at zero, so Newton cannot fit it."
+            )
         self.noise_var = float(noise_var)
         self.l1 = l1
         self._l1_given = l1 is not None
         self.intercept_column = 1.0
-        self._lr_given = "lr" in self.hyperparameters.model_fields_set
+        self._lr_given = "lr" in (
+            self.hp.optimizer_sections[optimizers.MAIN_ROLE].model_fields_set
+        )
         self.sampler = sampler or sampling.GaussianRejectionSampler(
-            self.hyperparameters.num_samples, self.hyperparameters.min_accepted
+            self.hp.num_samples, self.hp.min_accepted
         )
         self.criterion = losses.TruncatedGaussianNLL.apply
 
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
-        return [self.latent_phi, 1.0, self.sampler, self.hyperparameters.eps]
+        return [self.latent_phi, 1.0, self.sampler, self.hp.eps]
 
-    def fit(self, X: ch.Tensor, y: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        X: ch.Tensor,  # pylint: disable=invalid-name
+        y: ch.Tensor,
+        *,
+        callbacks=None,
+    ):
         """Fit the model to y divided by the noise's standard deviation.
 
         Args:
@@ -127,7 +141,7 @@ class TruncatedLassoRegression(
             self.l1 = math.sqrt(math.log(d) / n)
         self.response_scale = math.sqrt(self.noise_var)
         self.intercept_column = float(X.pow(2).sum(1).mean().sqrt())
-        return super().fit(X, y / self.response_scale)
+        return super().fit(X, y / self.response_scale, callbacks=callbacks)
 
     def _default_step(self, design: ch.Tensor) -> float:
         """Return ``STEP_SCALE / (mean_i ||x_i||^2 sqrt(N / p))``.
@@ -135,12 +149,11 @@ class TruncatedLassoRegression(
         Args:
             design: The design matrix in the descent's coordinates.
         """
-        hp = self.hyperparameters
-        steps = hp.iterations
+        steps = self.hp.iterations
         if steps is None:
             n = design.size(0)
-            batch = n if hp.batch_size == -1 else hp.batch_size
-            steps = cast(int, hp.epochs) * math.ceil(n / batch)
+            batch = n if self.hp.batch_size == -1 else self.hp.batch_size
+            steps = cast(int, self.hp.epochs) * math.ceil(n / batch)
         energy = float(design.pow(2).sum(1).mean())
         return STEP_SCALE / (energy * math.sqrt(steps / design.size(1)))
 
@@ -167,10 +180,9 @@ class TruncatedLassoRegression(
             y: Targets, shaped (n, 1).
         """
         if not self._lr_given:
-            self.hyperparameters.lr = self._default_step(X)
+            self.hp.config_as(optimizers.LearningRateConfig).lr = self._default_step(X)
         if self.emp_weight is None:
-            hp = self.hyperparameters
-            radius = self.default_radius() if hp.radius is None else hp.radius
+            radius = self.default_radius() if self.hp.radius is None else self.hp.radius
             covariates = X[:, :-1] if self.fit_intercept else X
             start = lasso.Lasso(fit_intercept=self.fit_intercept).fit_constrained(
                 covariates, y[:, 0], radius * math.sqrt(X.size(0))

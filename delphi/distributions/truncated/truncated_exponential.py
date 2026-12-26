@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -50,7 +50,7 @@ class TruncatedExponential(
         dataset_s = self.train_loader_.dataset.S  # pylint: disable=invalid-name
         emp_rate = 1.0 / dataset_s.mean(0)
         self.emp_theta = exponential.Exponential.to_natural(emp_rate)
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Clamp theta to be strictly negative."""
