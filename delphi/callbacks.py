@@ -379,7 +379,7 @@ class _Metadata:
 
     def as_dict(self) -> dict:
         """Return the config with non-scalar values rendered as strings."""
-        values = self._config.model_dump(mode="json")
+        values = self._config.model_dump(mode="json", fallback=str)
         return {
             name: value
             if isinstance(value, (bool, int, float, str)) or value is None

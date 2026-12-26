@@ -3,6 +3,7 @@
 
 from collections.abc import Iterable, Mapping
 import copy
+import dataclasses
 import itertools
 import logging
 import os
@@ -51,6 +52,7 @@ _PROGRESS_FIELDS = (
     "_final_params",
     "_updates",
     "_role_updates",
+    "convergence",
 )
 
 
@@ -102,6 +104,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self.result: Optional[RunResult] = None
         self.procedure: Optional[ProcedureResult] = None
         self.phase_policy: phases_lib.PhasePolicy = plan.phase_policy()
+        # The procedure around the running stage, which a checkpoint adds.
+        self._warm_run: Optional[RunResult] = None
+        self._warm_model: Optional[dict] = None
+        self._completed: list[RunResult] = []
+        self._stage_start: Optional[dict] = None
         self._reset_run_state()
 
     @classmethod
@@ -133,7 +140,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             config: Settings replacing the model's, for a nested fit or a
                 refinement.
             algorithm: Update class replacing the configured one.
-            checkpoint: Checkpoint to resume the first phase from.
+            checkpoint: Checkpoint to resume the procedure from.
             adopt: Whether ``model.adopt`` takes the result. Pass False for
                 a nested solve whose record the caller reads itself.
 
@@ -203,8 +210,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self._train_meters: dict[str, helpers.AverageMeter] = {}
         # A periodic checkpoint waiting for an accumulated update to finish.
         self._checkpoint_due = False
-        self._epoch_rng: Optional[ch.Tensor] = None
-        self._resume_rng: Optional[tuple[ch.Tensor, ch.Tensor]] = None
+        self._epoch_rng: Optional[dict[str, object]] = None
+        self._resume_rng: Optional[tuple[dict, dict]] = None
         self._in_epoch = False
         self._in_step = False
 
@@ -243,7 +250,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             train_loader: DataLoader for the training set, or ``None``.
             val_loader: DataLoader for the validation set, or ``None``.
             store: Optional cox store for logging epoch metrics.
-            checkpoint: Optional checkpoint dict to resume the first phase from.
+            checkpoint: Optional checkpoint dict to resume from, in the
+                warm start or the phase it was saved in.
 
         Returns:
             The record of the procedure.
@@ -287,7 +295,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             train_loader: DataLoader for the training set, or ``None``.
             val_loader: DataLoader for the validation set, or ``None``.
             store: Optional cox store for logging epoch metrics.
-            checkpoint: Optional checkpoint dict to resume the first phase from.
+            checkpoint: Optional checkpoint dict to resume from, in the
+                warm start or the phase it was saved in.
             adopt: Whether ``model.adopt`` takes the result before
                 ``on_fit_end``.
 
@@ -297,7 +306,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         Raises:
             InvalidArgumentValueError: For an unknown callback event.
             ValueError: If train_loader has no samples (mapped datasets only),
-                or a checkpoint is given alongside a warm start.
+                or the checkpoint does not fit this procedure.
         """
         if train_loader is not None:
             try:
@@ -305,11 +314,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                     raise ValueError("No datapoints in train loader.")
             except TypeError:
                 pass  # IterableDataset does not support len().
-        if checkpoint and self.plan.warm_start is not None:
-            raise ValueError(
-                "a checkpoint resumes one run's optimizer and scheduler, and "
-                "cannot resume a procedure that begins with a warm start."
-            )
         self._handlers = self._build_handlers(store or self._store)
 
         try:
@@ -331,14 +335,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     ) -> ProcedureResult:
         """Run the warm start and the phases, and return their record."""
         started = time()
-        warm_start = None
         # Criteria drawing from torch.distributions cannot take a generator.
         with rng.fork(self.model.generator):
-            if self.plan.warm_start is not None:
-                warm_start = self._run_stage(
-                    self.plan.warm_start, train_loader, val_loader
-                )
-                self.model.post_warm_start_hook(warm_start)
+            warm_start = self._run_warm_start(train_loader, val_loader, checkpoint)
+            if checkpoint and _saved_in_warm_start(checkpoint):
+                checkpoint = None
             phases, reason, met, limit = self._train_phases(
                 train_loader, val_loader, checkpoint
             )
@@ -358,6 +359,54 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         )
         self.logger.info(f"stopped after {len(phases)} phase(s): {reason}")
         return self.procedure
+
+    def _run_warm_start(
+        self,
+        train_loader: Optional[torch.utils.data.DataLoader],
+        val_loader: Optional[torch.utils.data.DataLoader],
+        checkpoint: Optional[dict],
+    ) -> Optional[RunResult]:
+        """Run the planned warm start, or take its record from a checkpoint.
+
+        Raises:
+            ValueError: If the checkpoint lacks the planned warm start.
+        """
+        stage = self.plan.warm_start
+        self._warm_run = None
+        self._completed = []
+        if stage is None:
+            return None
+        if checkpoint is None or _saved_in_warm_start(checkpoint):
+            stage = dataclasses.replace(stage, checkpoint=checkpoint)
+            run = self._run_stage(stage, train_loader, val_loader)
+        else:
+            keys = constants.CheckpointKey
+            if checkpoint.get(keys.WARM_START) is None:
+                raise ValueError(
+                    "the checkpoint has no warm start, which this procedure begins with."
+                )
+            run = RunResult(config=stage.config, **checkpoint[keys.WARM_START])
+            # The hook reads the weights the warm start ended at.
+            self.model.load_state_dict(checkpoint[keys.WARM_START_MODEL])
+        self._warm_run = run
+        self._warm_model = copy.deepcopy(self.model.state_dict())
+        self.model.post_warm_start_hook(run)
+        return run
+
+    def _resume_phases(
+        self, checkpoint: Optional[dict], policy: phases_lib.PhasePolicy
+    ) -> list[RunResult]:
+        """Return a checkpoint's finished phases, and restore the policy."""
+        if not checkpoint:
+            return []
+        keys = constants.CheckpointKey
+        phases = [
+            RunResult(config=self.plan.main.model_copy(), **record)
+            for record in checkpoint.get(keys.COMPLETED, ())
+        ]
+        if phases:
+            policy.load_state_dict(checkpoint[keys.POLICY], phases[-1])
+        return phases
 
     def _build_handlers(self, store: Optional[Store]) -> callbacks_module.Handlers:
         """Resolve the callbacks: config-named, the store, then local ones."""
@@ -473,8 +522,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             criterion the last phase met, if any, and ``Limit.PHASES`` when
             ``max_phases`` ended them.
         """
-        phases: list[RunResult] = []
         policy = self.phase_policy = self.plan.phase_policy()
+        phases = self._completed = self._resume_phases(checkpoint, policy)
         while True:
             stage = Stage(
                 phase=len(phases) + 1,
@@ -530,6 +579,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         try:
             self._emit("on_phase_start", callbacks_module.PhaseStartEvent(stage))
             self.model.to(self.settings.device)
+            self._mark_stage_start(stage.checkpoint)
             if not stage.warm_start:
                 self.model.pre_phase_hook()
             self._algorithm = self.plan.algorithm(stage, self.model)
@@ -542,6 +592,25 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 handle.remove()
             self._stage = None
         return self.result
+
+    def _mark_stage_start(self, checkpoint: Optional[dict]) -> None:
+        """Keep the state the stage begins from, after restoring a checkpoint's.
+
+        The stage's optimizer, projection set and preconditioner are built
+        from this state, so a resume must build them from it too.
+        """
+        start = (checkpoint or {}).get(constants.CheckpointKey.STAGE_START)
+        generator = self.model.generator
+        if start is not None:
+            self.model.load_state_dict(start["model"])
+            rng.set_state(start["random"])
+            if generator is not None and start["generator"] is not None:
+                generator.set_state(start["generator"])
+        self._stage_start = {
+            "model": copy.deepcopy(self.model.state_dict()),
+            "random": rng.get_state(),
+            "generator": None if generator is None else generator.get_state(),
+        }
 
     def _run_epochs(
         self,
@@ -567,7 +636,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         if checkpoint:
             self._resume(checkpoint, val_loader)
 
-        while True:
+        while self.limit is None and self.convergence is None:
             self.epoch += 1
             self.model.train()
             self._emit(
@@ -614,15 +683,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 self._checkpoint_due = True
             self._save_due_checkpoint()
 
-            if self.limit is not None or self.convergence is not None:
-                self.t_end = time()
-                self.procedure_duration = self.t_end - self.t_start
-                self.logger.info(
-                    f"stopped due to {self._stop_description()} after "
-                    f"{self.iterations} iterations. total time: "
-                    f"{self.procedure_duration:.2f} seconds"
-                )
-                break
+        self.t_end = time()
+        self.procedure_duration = self.t_end - self.t_start
+        self.logger.info(
+            f"stopped due to {self._stop_description()} after "
+            f"{self.iterations} iterations. total time: "
+            f"{self.procedure_duration:.2f} seconds"
+        )
 
     def run_epoch(
         self,
@@ -714,18 +781,18 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self._epoch_batches, self._in_epoch = skip, True
         if not skip:
             self._train_loss, self._train_meters = helpers.AverageMeter(), {}
-        self._epoch_rng = ch.random.get_rng_state()
+        self._epoch_rng = rng.get_state()
         if not skip:
             return batches
         resumed, self._resume_rng = self._resume_rng, None
         if resumed is None:
             return itertools.islice(batches, skip, None)
         epoch_start, current = resumed
-        ch.random.set_rng_state(epoch_start)
+        rng.set_state(epoch_start)
         iterator = iter(batches)
         for _ in itertools.islice(iterator, skip):
             pass
-        ch.random.set_rng_state(current)
+        rng.set_state(current)
         return iterator
 
     def train_step(self, batch: Optional[Iterable]) -> Optional[ch.Tensor]:
@@ -1016,9 +1083,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         best = self._best_model_state
         if isinstance(best, str):
             best = ch.load(best, weights_only=True)
-        states: dict[str, Optional[ch.Tensor]] = {
-            constants.GLOBAL_STATE: ch.random.get_rng_state()
-        }
+        states: dict[str, object] = {constants.GLOBAL_STATE: rng.get_state()}
         if self._in_epoch:
             states[constants.EPOCH_STATE] = self._epoch_rng
         if self.model.generator is not None:
@@ -1050,6 +1115,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 if self._in_epoch
                 else None
             ),
+            keys.WARM_START: self._warm_run and self._warm_run.state_dict(),
+            keys.WARM_START_MODEL: self._warm_model,
+            keys.COMPLETED: [run.state_dict() for run in self._completed],
+            keys.POLICY: copy.deepcopy(self.phase_policy.state_dict()),
+            keys.STAGE_START: self._stage_start,
         }
 
     def _meter_states(self) -> dict[str, dict]:
@@ -1088,6 +1158,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self._skip_batches = checkpoint[keys.BATCH_IN_EPOCH]
         for name, value in copy.deepcopy(checkpoint[keys.PROGRESS]).items():
             setattr(self, name, value)
+        self._restore_limit()
         self._restore_best(checkpoint.get(keys.BEST_MODEL))
         self._restore_epoch_means(checkpoint.get(keys.EPOCH_MEANS))
         states = checkpoint.get(keys.RANDOM_STATES) or {}
@@ -1097,7 +1168,15 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         if self._skip_batches:
             self._resume_rng = (states[constants.EPOCH_STATE], current)
         else:
-            ch.random.set_rng_state(current)
+            rng.set_state(current)
+
+    def _restore_limit(self) -> None:
+        """Meet the budget of a checkpoint saved as the stage ended."""
+        iterations, epochs = self.settings.iterations, self.settings.epochs
+        if iterations is not None and self.iterations >= iterations:
+            self.limit = training_lib.Limit.ITERATIONS
+        elif epochs is not None and self.epoch >= epochs:
+            self.limit = training_lib.Limit.EPOCHS
 
     def _restore_epoch_means(self, means: Optional[tuple]) -> None:
         """Take back the running means of the epoch the checkpoint was inside."""
@@ -1260,6 +1339,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     def avg_params(self) -> Optional[ch.Tensor]:
         """Return the last run's averaged iterate, or None."""
         return self.result.avg_params if self.result else None
+
+
+def _saved_in_warm_start(checkpoint: dict) -> bool:
+    """Return whether a checkpoint was saved during a warm start."""
+    return (
+        checkpoint.get(constants.CheckpointKey.PHASE) == constants.StageKind.WARM_START
+    )
 
 
 def _count_batches(loader: Optional[torch.utils.data.DataLoader]) -> Optional[int]:

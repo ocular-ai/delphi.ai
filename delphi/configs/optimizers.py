@@ -54,6 +54,9 @@ class OptimizerOptions(pydantic.BaseModel):
     model_only: ClassVar[frozenset[str]] = frozenset({"name", "scheduler"})
     # Values this method takes over the estimator's, under explicit settings.
     method_defaults: ClassVar[Mapping[str, Any]] = {}
+    # Whether averaging the iterates improves on the last: true of a noisy
+    # descent, not of a method that converges, whose early ones only bias it.
+    averages_iterates: ClassVar[bool] = True
     name: str
     scheduler: Optional[schedulers.Scheduler] = None
 
@@ -168,7 +171,8 @@ class LBFGSOptions(LearningRateOptions):
 class NewtonOptions(OptimizerOptions):
     """Options of delphi.optim.newton.Newton.
 
-    Newton's own arguments are ``damping_threshold`` and ``ridge``; the rest
+    Newton's own arguments are ``damping_threshold``, ``ridge`` and
+    ``max_backtracks``; the rest
     are read by the model that supplies its curvature and tolerance. It
     defaults to full batches and a constant step.
 
@@ -186,6 +190,8 @@ class NewtonOptions(OptimizerOptions):
             by ``1 / (1 + decrement)``.
         ridge: Relative diagonal shift. Zero disables regularization and the
             fallback for indefinite curvature.
+        max_backtracks: Halvings of a step that raises the loss; zero accepts
+            every step.
     """
 
     model_only: ClassVar[frozenset[str]] = frozenset(
@@ -199,6 +205,7 @@ class NewtonOptions(OptimizerOptions):
         }
     )
     method_defaults: ClassVar[Mapping[str, Any]] = {"scheduler": None}
+    averages_iterates: ClassVar[bool] = False
     name: Literal["newton"] = "newton"
     max_iter: int = pydantic.Field(default=30, ge=1)
     tolerance: Optional[float] = pydantic.Field(
@@ -208,6 +215,22 @@ class NewtonOptions(OptimizerOptions):
     initial_draws: Optional[int] = pydantic.Field(default=None, ge=1)
     damping_threshold: float = pydantic.Field(default=0.25, ge=0.0)
     ridge: float = pydantic.Field(default=1e-8, ge=0.0)
+    max_backtracks: int = pydantic.Field(default=20, ge=0)
+
+    def statistical_tolerance(self, num_params: int, num_samples: int) -> float:
+        """Return the squared decrement negligible beside the sampling error.
+
+        The squared decrement estimates twice the loss above the optimum,
+        whose statistical scale is ``k / n``.
+
+        Args:
+            num_params: The parameters k.
+            num_samples: The samples n.
+
+        Returns:
+            ``tolerance_scale * k / n``.
+        """
+        return self.tolerance_scale * num_params / num_samples
 
 
 class CustomOptions(LearningRateOptions):
@@ -494,9 +517,18 @@ class OptimizerConfig(pydantic.BaseModel):
         object.__setattr__(self, "optimizer", self._layer(section))
 
     @classmethod
-    def _layer(cls, explicit: OptimizerOptions) -> OptimizerOptions:
-        """Return a section under the estimator and method defaults."""
-        schema = type(explicit)
+    def _layer(
+        cls,
+        explicit: OptimizerOptions,
+        schema: Optional[type[OptimizerOptions]] = None,
+    ) -> OptimizerOptions:
+        """Return a section under the estimator and method defaults.
+
+        Args:
+            explicit: The section, whose set fields win.
+            schema: The class to return; the section's own when None.
+        """
+        schema = schema or type(explicit)
         merged: dict[str, Any] = {
             key: value
             for key, value in cls.estimator_defaults(explicit.name).items()
@@ -515,6 +547,22 @@ class OptimizerConfig(pydantic.BaseModel):
             layered, "__pydantic_fields_set__", set(explicit.model_fields_set)
         )
         return layered
+
+    def adopt_schema(self, role: str, schema: type[OptimizerOptions]) -> None:
+        """Revalidate a role's section as a registered method's options.
+
+        Args:
+            role: The optimizer's role.
+            schema: The method's options class.
+
+        Raises:
+            ValidationError: If the section does not fit the schema.
+        """
+        section = self._layer(self.optimizer_sections[role], schema)
+        if self.optimizers is None:
+            object.__setattr__(self, "optimizer", section)
+        else:
+            self.optimizers[role] = section  # type: ignore[assignment]
 
     @property
     def optimizer_sections(self) -> dict[str, OptimizerOptions]:

@@ -135,6 +135,13 @@ class CheckpointKey(StrEnum):
     PROGRESS = "progress"
     BEST_MODEL = "best_model"
     EPOCH_MEANS = "epoch_means"
+    # The runs before this one, the phase policy, and the state the current
+    # run began from, which its setup is rebuilt at.
+    WARM_START = "warm_start"
+    WARM_START_MODEL = "warm_start_model"
+    COMPLETED = "completed"
+    POLICY = "policy"
+    STAGE_START = "stage_start"
 
 
 # The model generator's key in a checkpoint's random-state sub-dict.

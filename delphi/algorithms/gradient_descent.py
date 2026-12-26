@@ -4,9 +4,10 @@
 from collections.abc import Callable
 import copy
 from typing import Optional
+import warnings
 
 import torch as ch
-import torch.optim.lr_scheduler
+import torch.optim
 
 from delphi import delphi, training
 from delphi.algorithms import base, convergence, phases, projector
@@ -105,6 +106,17 @@ class GradientDescent(base.Algorithm):
             entry = self.model._optimizer_entry(section.name)  # pylint: disable=protected-access
         if specs is None:
             specs = self._default_specs(entry)
+        if (
+            self.hp.early_stopping
+            and not specs
+            and self.hp.loss_tol is None
+            and self.hp.patience is None
+        ):
+            warnings.warn(
+                "early_stopping has no test to run, so only the budget ends "
+                "this run; set grad_tol, loss_tol, patience or stop.",
+                stacklevel=2,
+            )
         criteria = [
             convergence.build(spec, tolerance, self.model.decrement_tolerance)
             for spec in specs
@@ -169,16 +181,6 @@ class GradientDescent(base.Algorithm):
             if param.requires_grad and param.grad is not None
         ]
         return float(ch.stack(norms).norm()) if norms else 0.0
-
-    def after_validation(self, loss: float) -> None:
-        """Advance a metric-based scheduler once per validated epoch.
-
-        Args:
-            loss: Mean loss across the validation batches.
-        """
-        for schedule in self.model.schedules.values():
-            if isinstance(schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
-                schedule.step(loss)
 
     def state_dict(self) -> dict:
         """Return the scaler, the criteria's and the projector's running state."""

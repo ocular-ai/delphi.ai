@@ -167,7 +167,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         self._search = multiplier_search.MultiplierSearch(
             self._solve,
             rho=self.hp.rho,
-            dimension=self._features.size(1),
+            start=self._features.new_zeros(self._features.size(1)),
             tolerance=self.hp.multiplier_tolerance,
         )
         return self._search

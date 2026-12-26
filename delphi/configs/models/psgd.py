@@ -114,7 +114,8 @@ class PSGDModelConfig(statistical.StatisticalModelConfig):
         ``gradient_descent`` also turns the projector off. ``psgd`` keeps
         the baseline's widening schedule without phase tolerances, and
         ``progressive_sublevel`` widens with them. The legacy fields are
-        cleared, so a copy of the config does not translate twice.
+        cleared, so a copy of the config does not translate twice. A choice
+        the caller made counts as set, so converting the config keeps it.
 
         Raises:
             ValueError: If ``phases`` is set alongside ``projection_schedule``.
@@ -129,11 +130,17 @@ class PSGDModelConfig(statistical.StatisticalModelConfig):
             )
             if "phases" in self.model_fields_set:
                 raise ValueError("Set phases or projection_schedule, not both.")
+        chosen = self.algorithm is not None or schedule is not None
         if algorithm == constants.AlgorithmType.GRADIENT:
             object.__setattr__(self, "project", False)
+            self.model_fields_set.add("project")
         if "phases" not in self.model_fields_set:
             phases = self.legacy_phases(algorithm, schedule)
             object.__setattr__(self, "phases", phases)
+            if chosen:
+                self.model_fields_set.add("phases")
+        # The union reads name, which a dump of set fields would leave out.
+        self.phases.model_fields_set.add("name")  # pylint: disable=no-member
         object.__setattr__(self, "algorithm", None)
         object.__setattr__(self, "projection_schedule", None)
 

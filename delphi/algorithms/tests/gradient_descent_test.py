@@ -2,8 +2,10 @@
 """Gradient updates for a scalar quadratic."""
 
 import math
+import warnings
 
 import pytest
+import torch as ch
 
 from delphi.algorithms import gradient_descent
 from delphi.algorithms.tests import quadratic
@@ -49,3 +51,31 @@ def test_invalid_tolerance_prevents_parameter_mutation(monkeypatch):
         algorithm.step(0)
     assert model.weight.item() == 2
     assert algorithm.optimizer.diagnostics is None
+
+
+def test_a_registered_optimizer_honors_grad_tol():
+    class Registered(quadratic.Quadratic):
+        """Owns its registration."""
+
+    Registered.register_optimizer("mine", lambda _, params: ch.optim.SGD(params, lr=1))
+    model = Registered(optimizer="mine", early_stopping=True, grad_tol=1.0)
+    algorithm = gradient_descent.GradientDescent(model.stage(), model)
+    assert algorithm.step(1.5).stop_reason.converged
+
+
+@pytest.mark.parametrize(
+    "settings, warns",
+    [
+        ({"early_stopping": True}, True),
+        ({"early_stopping": True, "patience": 2}, False),
+        ({"early_stopping": True, "grad_tol": 0.1}, False),
+        ({"early_stopping": True, "optimizer": "newton"}, False),
+        ({}, False),
+    ],
+)
+def test_early_stopping_without_a_test_warns(settings, warns):
+    model = quadratic.Quadratic(**settings)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        gradient_descent.GradientDescent(model.stage(), model)
+    assert any("early_stopping" in str(entry.message) for entry in caught) == warns

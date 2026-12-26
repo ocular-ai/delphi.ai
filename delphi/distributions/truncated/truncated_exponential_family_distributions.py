@@ -478,9 +478,9 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return None
 
     def post_warm_start_hook(self, result: trainer.RunResult) -> None:
-        """Start the procedure from the warm start's estimate; see ``_estimates``."""
+        """Start the procedure from the warm start's averaged iterate."""
         # The config requires record_params_every >= 1, so there are iterates.
-        start = _required(self._estimates(result)[1], "the warm start's estimate")
+        start = _required(result.avg_params, "the warm start's estimate")
         self.emp_theta = self._constraints(start.detach().clone())
         with ch.no_grad():
             self._write_theta(self.emp_theta)
@@ -504,20 +504,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         final = procedure.final
         self.best_params, self.best_loss = final.best_params, final.best_loss
         self.final_params, self.final_loss = final.final_params, final.final_loss
-        self.ema_params, self.avg_params = self._estimates(final)
-
-    def _estimates(
-        self, run: trainer.RunResult
-    ) -> tuple[Optional[ch.Tensor], Optional[ch.Tensor]]:
-        """Return a run's (ema, avg) iterates, or its last for both.
-
-        Use the final iterate for a full-batch curvature solve. Earlier
-        iterates would bias this estimate toward its initialization.
-        """
-        main = run.config.optimizer_sections.get("main")
-        if main is not None and main.name == constants.OptimizerType.NEWTON:
-            return run.final_params, run.final_params
-        return run.ema_params, run.avg_params
+        self.ema_params, self.avg_params = final.ema_params, final.avg_params
 
     def _build_distribution(self) -> tuple[DistributionFactory, SufficientStatistic]:
         """Return the distribution factory and its sufficient statistic.
@@ -601,7 +588,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         newton = self.hp.optimizer
         if not isinstance(newton, optimizers.NewtonOptions):
             newton = optimizers.NewtonOptions()
-        tolerance = newton.tolerance_scale * k / n
+        tolerance = newton.statistical_tolerance(k, n)
         if self._warm_starting or self._draws < self._max_draws:
             return tolerance
         return max(tolerance, self._noise_floor)

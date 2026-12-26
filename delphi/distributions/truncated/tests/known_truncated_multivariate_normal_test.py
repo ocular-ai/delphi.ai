@@ -340,3 +340,22 @@ def test_indistinguishable_pair(known):
         naive=(fits[0][1], fits[1][1]),
         divergence=torch.distributions.kl.kl_divergence,
     )
+
+
+@pytest.mark.parametrize("key", ["optimizer", "optimizers"])
+def test_the_covariance_gets_its_own_learning_rate(key):
+    main = {"name": "sgd", "lr": 0.01, "scheduler": None}
+    model = known_truncated_multivariate_normal.KnownTruncationMultivariateNormal(
+        lambda z: z[:, 0] > 0.0,
+        hyperparameters={
+            key: main if key == "optimizer" else {"main": main},
+            "covariance_matrix_lr": 0.1,
+        },
+    )
+    model.register_parameter("T", ch.nn.Parameter(ch.zeros(3)))
+    model.register_parameter("v", ch.nn.Parameter(ch.zeros(2)))
+    optimizer, _ = model.make_optimizer_and_schedule()
+    rates = {
+        group["params"][0].numel(): group["lr"] for group in optimizer.param_groups
+    }
+    assert rates == {3: 0.1, 2: 0.01}

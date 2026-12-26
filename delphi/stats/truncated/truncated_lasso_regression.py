@@ -85,7 +85,8 @@ class TruncatedLassoRegression(
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
-            ValueError: If l1 or noise_var is not positive.
+            ValueError: If l1 or noise_var is not positive, or the config
+                selects Newton.
         """
         if l1 is not None and l1 <= 0.0:
             raise ValueError(f"l1 must be positive; got {l1}.")
@@ -99,6 +100,10 @@ class TruncatedLassoRegression(
             hyperparameters=hyperparameters,
             generator=generator,
         )
+        if isinstance(self.hp.optimizer, optimizers.NewtonOptions):
+            raise ValueError(
+                "the L1 penalty has no Hessian at zero, so Newton cannot fit it."
+            )
         self.noise_var = float(noise_var)
         self.l1 = l1
         self._l1_given = l1 is not None

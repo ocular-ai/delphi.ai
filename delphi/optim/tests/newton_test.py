@@ -279,3 +279,56 @@ def test_roundoff_near_zero_in_float32_covariance_is_symmetrized():
     optimizer.hessian = lambda _: ch.tensor([[1.0, eps], [-eps, 1.0]])
     optimizer.step(closure)
     ch.testing.assert_close(point, _B.float())
+
+
+def test_backtracks_from_a_step_that_raises_the_loss():
+    """On sqrt(1 + w^2) a full step maps w to -w^3, so from 2 it diverges.
+
+    The step is -10. Halving it lands on -3, still above f(2), then on -0.5.
+    """
+    param = ch.nn.Parameter(ch.tensor([2.0], dtype=ch.float64))
+
+    def fit(**options):
+        with ch.no_grad():
+            param.fill_(2.0)
+        optimizer = newton.Newton(
+            [param],
+            lambda w: ((1 + w.square()) ** -1.5).diag(),
+            damping_threshold=math.inf,
+            ridge=0.0,
+            **options,
+        )
+
+        def closure():
+            optimizer.zero_grad()
+            loss = (1 + param.square()).sqrt().sum()
+            loss.backward()
+            return loss
+
+        optimizer.step(closure)
+        return param.item()
+
+    assert fit(max_backtracks=0) == pytest.approx(-8.0)
+    assert fit(max_backtracks=1) == pytest.approx(2.0)
+    assert fit() == pytest.approx(-0.5)
+    # The recorded gradient stays the one the step was taken from.
+    assert param.grad.item() == pytest.approx(2 / math.sqrt(5))
+
+
+def test_a_trial_step_replays_the_losss_draws():
+    """Otherwise sampling noise alone could reject a good step."""
+    param = ch.nn.Parameter(ch.tensor([1.0]))
+    optimizer = newton.Newton([param], lambda w: ch.ones(1, 1))
+    draws = []
+
+    def closure():
+        optimizer.zero_grad()
+        draws.append(ch.randn(1).item())
+        loss = param.square().sum() / 2 + 10 * draws[-1]
+        loss.backward()
+        return loss
+
+    optimizer.step(closure)
+    optimizer.step(closure)
+    assert draws[0] == draws[1] and draws[2] == draws[3]
+    assert draws[0] != draws[2]

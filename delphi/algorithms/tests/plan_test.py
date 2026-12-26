@@ -6,7 +6,11 @@ import pytest
 from delphi.algorithms import gradient_descent, phases
 from delphi.algorithms import plan as plan_lib
 from delphi.algorithms.tests import quadratic
-from delphi.configs.distributions.truncated import exponential_family
+from delphi.configs import base
+from delphi.configs.distributions.truncated import (
+    exponential_family,
+    multivariate_normal,
+)
 from delphi.utils import constants
 
 _ALGORITHM = constants.AlgorithmType
@@ -123,3 +127,14 @@ def test_closure_conflicts_are_rejected_in_the_config(optimizer, options):
 def test_a_plan_requires_one_hard_budget(settings):
     with pytest.raises(ValueError, match="budget"):
         plan_lib.TrainingPlan(quadratic.Quadratic(**settings))
+
+
+def test_a_legacy_phase_choice_survives_conversion_to_another_config():
+    with pytest.warns(DeprecationWarning):
+        given = exponential_family.TruncatedExponentialFamilyDistributionConfig(
+            algorithm=_ALGORITHM.PROJECTED
+        )
+    converted = base.resolve(
+        multivariate_normal.TruncatedMultivariateNormalConfig, given
+    )
+    assert converted.phases.name == _POLICY.SINGLE

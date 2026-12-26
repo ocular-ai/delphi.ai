@@ -103,9 +103,10 @@ class Projector:
         if isinstance(choice, str):
             if selected is None:
                 selected = model.default_projection_set()
+            # A resumed phase sets the radius before the set exists.
+            if model.radius is None:
                 model.radius = selected.radius
-            else:
-                selected.radius = model.radius
+            selected.radius = model.radius
             model.projection_set = selected
             kind, project = _kind(selected), selected.project
         elif isinstance(choice, projection_set_lib.ProjectionSet):

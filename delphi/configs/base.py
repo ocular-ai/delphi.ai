@@ -85,6 +85,7 @@ class TrainerConfig(WarmStartConfig):
         early_stopping: Run the default early-stopping criteria: the
             optimizer's gradient-norm or loss-change test, ``loss_tol`` and
             ``patience``. Convergence tests such as Newton's always run.
+            Warns when none of these is set, since nothing would stop.
         disable_no_grad: Disable torch.no_grad during validation.
         val_interval: Step frequency for mid-epoch validation; None disables it.
         patience: Early-stopping patience in epochs without improvement.
@@ -209,7 +210,8 @@ class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetCon
 
         Raises:
             ValueError: For an unsupported algorithm, Newton or LBFGS with AMP
-                or accumulation, or both an iteration and an epoch budget.
+                or accumulation, Newton with gradient clipping, or both an
+                iteration and an epoch budget.
         """
         self.resolve_optimizers()
         if self.algorithm is not None:
@@ -234,6 +236,11 @@ class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetCon
             raise ValueError(
                 "Newton and LBFGS need closures. Disable AMP and set "
                 "accumulate_grad_batches=1."
+            )
+        if self.max_grad_norm is not None and self._newton_options() is not None:
+            raise ValueError(
+                "Newton measures convergence by its gradient, which "
+                "max_grad_norm would clip; damping already limits its steps."
             )
         if (
             {"epochs", "iterations"} <= self.model_fields_set

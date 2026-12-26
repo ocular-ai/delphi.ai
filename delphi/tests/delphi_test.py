@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from delphi import delphi
+from delphi.algorithms import plan
 from delphi.base import errors
 from delphi.configs import base, optimizers
 from delphi.configs.stats import linear
@@ -423,3 +424,32 @@ def test_building_optimizers_leaves_the_config_and_later_fits_unchanged() -> Non
     swapped = Scalars({"optimizer": "adam", "epochs": 3})
     assert isinstance(swapped.make_optimizer_and_schedule()[0], torch.optim.Adam)
     assert isinstance(Scalars(given).make_optimizer_and_schedule()[0], torch.optim.SGD)
+
+
+class LayeredConfig(base.DelphiConfig):
+    """An estimator with its own default rate and schedule."""
+
+    optimizer_defaults = {"*": {"lr": 0.3, "scheduler": {"name": "cosine"}}}
+
+
+def test_a_registered_schema_keeps_estimator_defaults_in_any_config() -> None:
+    """The model's own config and a procedure's override resolve alike."""
+
+    class Registered(Scalars):
+        """Owns its registration."""
+
+        defaults = LayeredConfig
+
+    Registered.register_optimizer(
+        "rms",
+        lambda model, params, options: torch.optim.RMSprop(params, lr=options.lr),
+        schema=RMSpropOptions,
+    )
+    given = {"optimizer": {"name": "rms", "alpha": 0.5}, "iterations": 3}
+    model = Registered(given)
+    override = plan.TrainingPlan(model, config=LayeredConfig.model_validate(given)).main
+    for config in (model.hp, override):
+        options = config.options_as(RMSpropOptions)
+        assert (options.lr, options.alpha) == (0.3, 0.5)
+        assert options.scheduler is not None and options.scheduler.name == "cosine"
+        assert options.model_fields_set == {"name", "alpha"}

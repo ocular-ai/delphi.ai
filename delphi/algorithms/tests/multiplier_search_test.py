@@ -6,6 +6,7 @@ The problem is ``min_c |c|  s.t.  max(1 - c, 0) <= rho``, whose optimum is
 at c = 0 below lambda = 1 and at c = 1 above it.
 """
 
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -25,7 +26,8 @@ def _lagrangian(multiplier: float, **diagnostics) -> multiplier_search.Fit:
 
 
 def _search(solve=_lagrangian, **options):
-    return multiplier_search.MultiplierSearch(solve, rho=RHO, dimension=1, **options)
+    options = {"start": ch.zeros(1), **options}
+    return multiplier_search.MultiplierSearch(solve, rho=RHO, **options)
 
 
 def _phase(search):
@@ -103,7 +105,7 @@ def test_evaluate_needs_a_solve_and_the_search_is_never_settled():
 
 @pytest.mark.parametrize("options", [{"tolerance": 0.0}, {"rho": 0.0}, {"rho": 1.0}])
 def test_rejects_bad_options(options):
-    options = {"rho": RHO, "dimension": 1, **options}
+    options = {"rho": RHO, "start": ch.zeros(1), **options}
     with pytest.raises(ValueError):
         multiplier_search.MultiplierSearch(_lagrangian, **options)
 
@@ -136,3 +138,26 @@ def test_a_search_with_no_feasible_solve_returns_the_last_fit():
         assert _phase(search) is None
     assert search.high is None
     assert float(search.combination()) == 0.5
+
+
+def test_the_bracket_lives_on_the_device_of_its_start():
+    """The meta device stands in for a GPU: it refuses to mix with the CPU."""
+
+    def solve(multiplier):
+        fit = _lagrangian(multiplier)
+        return dataclasses.replace(fit, coefficients=fit.coefficients.to("meta"))
+
+    search = _search(solve, start=ch.zeros(1, device="meta"))
+    _phase(search)
+    assert search.combination().device.type == "meta"
+
+
+def test_a_restored_search_continues_where_it_stopped():
+    straight = _search()
+    assert _phase(straight) is None
+    restored = _search()
+    restored.load_state_dict(straight.state_dict(), None)
+    assert restored.multiplier == straight.multiplier
+    met = _phase(straight)
+    assert met is not None and _phase(restored) == met
+    assert restored.combination().equal(straight.combination())

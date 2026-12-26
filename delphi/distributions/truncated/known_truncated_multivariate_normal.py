@@ -139,7 +139,7 @@ class KnownTruncationMultivariateNormal(
         if self.hp.covariance_matrix_lr is not None:
             return [
                 {"params": [self.T], "lr": self.hp.covariance_matrix_lr},
-                {"params": [self.v], "lr": self.hp.optimizer.lr},
+                {"params": [self.v]},
             ]
         return self.parameters()
 

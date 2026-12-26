@@ -50,6 +50,19 @@ class PhasePolicy(Protocol):
     def prepare_next(self) -> None:
         """Change the problem for the next phase."""
 
+    def state_dict(self) -> dict:
+        """Return what a resume in a later phase needs."""
+
+    def load_state_dict(
+        self, state: dict, previous: Optional[training.RunResult]
+    ) -> None:
+        """Restore the policy.
+
+        Args:
+            state: What ``state_dict`` returned.
+            previous: The last finished phase, or None in the first.
+        """
+
 
 class SinglePhase:
     """Train once."""
@@ -66,6 +79,15 @@ class SinglePhase:
 
     def prepare_next(self) -> None:
         """Leave the problem as it is."""
+
+    def state_dict(self) -> dict:
+        """Return nothing: a single phase has no state."""
+        return {}
+
+    def load_state_dict(
+        self, state: dict, previous: Optional[training.RunResult]
+    ) -> None:
+        """Restore nothing."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -265,6 +287,17 @@ class WideningSublevel:
                 "A multiplicative projection schedule needs a positive radius."
             )
         self._target.radius = min(widened, self._max_radius)
+
+    def state_dict(self) -> dict:
+        """Return the current radius."""
+        return {"radius": self._target.radius}
+
+    def load_state_dict(
+        self, state: dict, previous: Optional[training.RunResult]
+    ) -> None:
+        """Restore the radius, and the phase the next is compared with."""
+        self._target.radius = state["radius"]
+        self._previous = previous
 
 
 def _met(

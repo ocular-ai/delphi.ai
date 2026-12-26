@@ -1,6 +1,9 @@
 # Author: pstefanou12@
 """Stopping rules shared by learning procedures."""
 
+import pytest
+import torch as ch
+
 from delphi import training
 from delphi.algorithms import base, convergence
 from delphi.algorithms.tests import quadratic
@@ -43,3 +46,16 @@ def test_validation_patience_counts_epochs_since_the_last_best():
     stopped = algorithm.after_epoch([], [3, 1, 2, 1])
     assert stopped.criterion is convergence.StopCriterion.PATIENCE
     assert stopped.steps == 4
+
+
+def test_every_algorithm_steps_the_plateau_schedule():
+    """A solver that owns its updates still follows its schedules."""
+    model = quadratic.Quadratic(lr=1.0)
+    optimizer = ch.optim.SGD(model.parameters(), lr=1.0)
+    model.schedules = {
+        "main": ch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=0)
+    }
+    algorithm = base.Algorithm(model.stage(), model)
+    for loss in (1.0, 1.0):
+        algorithm.after_validation(loss)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(0.1)

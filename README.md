@@ -257,9 +257,8 @@ Monte Carlo losses to shuffles and validation splits, takes
 `generator=torch.Generator().manual_seed(0)`; the same seed gives the same
 estimates, and fitting leaves torch's global RNG as it was. Without one a
 model draws from the global RNG, so a fit is reproducible only after
-`torch.manual_seed`. A checkpoint saves the
-generator's state, but a fit resumed from one is not bit-identical to one run
-without stopping: the training block's draws were seeded when it began.
+`torch.manual_seed`. A checkpoint saves the random states, so a resumed fit
+[continues the same draws](#results-and-resume).
 
 **Hyperparameters are a dict or a config instance.** A dict is validated
 against the model's pydantic config, and keys the config does not declare
@@ -736,8 +735,8 @@ convergence.
 - **Defaults by optimizer.** SGD, Adam and AdamW default to `gradient_norm`,
   LBFGS to `loss_change`, Newton to `decrement`. Only Newton's runs without
   `early_stopping`. `grad_tol` defaults to 0, which leaves the default
-  gradient test out, so `early_stopping=True` adds no gradient test unless
-  `grad_tol` is set or `gradient_norm` is listed in `stop`.
+  gradient test out. `early_stopping=True` warns when it enables no test:
+  set `grad_tol`, `loss_tol`, `patience` or `stop`.
 - **`stop` replaces the defaults.** A listed criterion always runs, whatever
   `early_stopping` says; the first met stops. Each is a section selected by
   `name`, or a bare name for its defaults:
@@ -869,9 +868,12 @@ trainer.Trainer.fit(
 )
 ```
 
-Resume works within the first phase, as one run continues, and not across a
-warm start. It restores the CPU random state and the model's
-generator, not CUDA's.
+The procedure continues in the stage the checkpoint was saved in, the warm
+start or any phase, with the finished stages' records and the phase policy
+restored. The random states of the CPU, the model's generator and, on a
+machine with as many GPUs, CUDA are restored too, so on the CPU the resumed
+fit gives the same iterates as an uninterrupted one. Resume through
+`Trainer.fit`: an estimator's own `fit` takes no checkpoint.
 
 ### Custom models
 

@@ -18,6 +18,8 @@ from delphi.algorithms import (
     plan,
 )
 from delphi.configs import base
+from delphi.configs.models import psgd
+from delphi.projection_sets import projection_set
 from delphi.stats.linear import lasso
 from delphi.utils import constants
 
@@ -384,3 +386,16 @@ def test_constrained_regression_gives_inner_solves_no_outer_callbacks():
         callbacks={"on_fit_start": [lambda t, m, e: starts.append(m)]},
     )
     assert starts == [fit]
+
+
+@pytest.mark.parametrize(
+    "projection", [abs, projection_set.Unconstrained(ch.zeros(1), 1.0)]
+)
+def test_the_store_records_a_config_holding_any_projection(tmp_path, projection):
+    store = Store(str(tmp_path))
+    config = psgd.PSGDModelConfig(projection_set=projection)
+    callbacks.StoreCallback(store=store).on_fit_start(
+        None, None, callbacks.FitStartEvent(config)
+    )
+    assert store["metadata"].df["projection_set"][0]
+    store.close()

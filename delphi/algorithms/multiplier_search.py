@@ -21,7 +21,7 @@ solves, and ``evaluate`` names the count when it reports the search met.
 
 Usage::
 
-    search = MultiplierSearch(solve, rho=1e-3, dimension=k)
+    search = MultiplierSearch(solve, rho=1e-3, start=torch.zeros(k))
     while True:
         search.solve()
         met = search.evaluate(run)
@@ -39,6 +39,19 @@ import torch as ch
 
 from delphi import training
 from delphi.algorithms import convergence
+
+# The search's attributes that change between solves.
+_STATE = (
+    "low",
+    "high",
+    "multiplier",
+    "last",
+    "solves",
+    "failures",
+    "worst_gap",
+    "_meeting",
+    "_infeasible",
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -85,7 +98,7 @@ class MultiplierSearch:
         solve: Callable[[float], Fit],
         *,
         rho: float,
-        dimension: int,
+        start: ch.Tensor,
         tolerance: float = 1e-4,
     ):
         """Bind the Lagrangian solver and the bracket's start.
@@ -94,7 +107,7 @@ class MultiplierSearch:
             solve: Minimizes the Lagrangian at a multiplier, returning its
                 ``Fit``; a failed inner solve returns ``converged=False``.
             rho: The constraint's bound, in (0, 1).
-            dimension: The coefficients' length, for the start at c = 0.
+            start: The zero coefficients, on the solves' device and dtype.
             tolerance: Relative gap between the lines' meeting value and a
                 solve's Lagrangian value at which the search stops.
 
@@ -108,7 +121,7 @@ class MultiplierSearch:
         self._solve = solve
         self.rho = rho
         self._tolerance = tolerance
-        self.low = Fit(ch.zeros(dimension), 0.0, 1.0)
+        self.low = Fit(start, 0.0, 1.0)
         self.high: Optional[Fit] = None
         self.multiplier = 1.0 / rho
         self.last: Optional[Fit] = None
@@ -189,6 +202,18 @@ class MultiplierSearch:
         low, high = self.low, self._feasible()
         self.multiplier = (high.mass - low.mass) / (low.shortfall - high.shortfall)
         self._meeting = low.mass + self.multiplier * low.shortfall
+
+    def state_dict(self) -> dict:
+        """Return the bracket, the multiplier and the counts."""
+        return {name: getattr(self, name) for name in _STATE}
+
+    def load_state_dict(
+        self, state: dict, previous: Optional[training.RunResult]
+    ) -> None:
+        """Restore what ``state_dict`` returned; previous is not needed."""
+        del previous
+        for name in _STATE:
+            setattr(self, name, state[name])
 
     def combination(self) -> ch.Tensor:
         """Return the bracket's combination that meets the constraint.

@@ -9,8 +9,11 @@ import pydantic
 import pytest
 import torch
 
-from delphi.configs import base, optimizers, schedulers
-from delphi.configs.distributions.truncated import exponential_family
+from delphi.configs import base, optimizers, schedulers, stopping
+from delphi.configs.distributions.truncated import (
+    exponential_family,
+    multivariate_normal,
+)
 from delphi.configs.stats.truncated import regression
 from delphi.optim import newton
 from delphi.optim.lr_scheduler import fisher, inverse_time
@@ -301,7 +304,7 @@ def test_kwargs_are_parameters_of_the_torch_class(name) -> None:
 
 def test_newton_kwargs_are_its_own_arguments() -> None:
     kwargs = optimizers.NewtonOptions().kwargs()
-    assert set(kwargs) == {"damping_threshold", "ridge"}
+    assert set(kwargs) == {"damping_threshold", "max_backtracks", "ridge"}
     assert set(kwargs) <= set(inspect.signature(newton.Newton).parameters)
 
 
@@ -319,3 +322,33 @@ def test_legacy_keys_cover_every_old_field_and_no_estimator_field() -> None:
     )
     assert not optimizers.LEGACY_KEYS & set(base.DelphiConfig.model_fields)
     assert not optimizers.LEGACY_KEYS & {"newton_steps", "newton_damped"}
+
+
+def test_newton_rejects_gradient_clipping() -> None:
+    """A clipped gradient would shrink the decrement that certifies convergence."""
+    with pytest.raises(pydantic.ValidationError, match="max_grad_norm"):
+        base.DelphiConfig(optimizer="newton", max_grad_norm=1.0)
+
+
+def test_newton_skips_the_refinement_unless_it_is_requested() -> None:
+    """Newton's own steps already end at the MLE the refinement seeks."""
+    config = regression.TruncatedRegressionConfig
+    assert config(optimizer="newton").training_config().newton_steps == 0
+    explicit = config(optimizer="newton", newton_steps=3).training_config()
+    assert explicit.newton_steps == 3
+
+
+def test_the_refinement_drops_the_fits_stopping_criteria() -> None:
+    """The refinement's SGD exports no decrement for them to read."""
+    config = regression.TruncatedRegressionConfig(
+        optimizer="newton", stop=[stopping.DecrementSpec()], newton_steps=2
+    )
+    assert config.refinement_overlay().stop is None
+
+
+@pytest.mark.parametrize("optimizer", ["newton", {"name": "newton", "tolerance": 1.0}])
+def test_newton_rejects_a_learning_rate_for_the_covariance(optimizer) -> None:
+    with pytest.raises(pydantic.ValidationError, match="covariance_matrix_lr"):
+        multivariate_normal.TruncatedMultivariateNormalConfig(
+            optimizer=optimizer, covariance_matrix_lr=0.1
+        )

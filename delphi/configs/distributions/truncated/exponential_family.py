@@ -79,7 +79,10 @@ class TruncatedExponentialFamilyDistributionConfig(psgd.PSGDModelConfig):
     epochs: Optional[int] = pydantic.Field(default=None, ge=1)
     iterations: Optional[int] = pydantic.Field(default=2500, ge=1)
     optimizer_defaults: ClassVar[Mapping[str, Mapping[str, Any]]] = {
-        "*": {"lr": 1e-2, "scheduler": {"name": "fisher"}}
+        "*": {"lr": 1e-2, "scheduler": {"name": "fisher"}},
+        # The NLL is convex, and at the first draws its noise, about
+        # num_samples ** -0.5, would reject good steps.
+        "newton": {"max_backtracks": 0},
     }
     max_draws: float = pydantic.Field(default=16.0, gt=0.0)
 

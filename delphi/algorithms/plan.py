@@ -42,6 +42,7 @@ class TrainingPlan:
         self.main: configs.DelphiConfig = (
             config if config is not None else model.hp
         ).model_copy()
+        model.adopt_registered_schemas(self.main)
         if self.main.iterations is None and self.main.epochs is None:
             raise errors.InvalidArgumentValueError(
                 "Set an iterations or epochs budget."

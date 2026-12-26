@@ -23,13 +23,18 @@ questions record the alternatives considered.
   `prepare_next`.
 - **Phase criteria reuse `ProcedureStop` string values** cast to
   `StopCriterion`. Follow-up: widen the enum to name them.
-- **`grad_tol` still defaults to 0**, so `early_stopping=True` adds no
-  gradient test unless `grad_tol` is set or `gradient_norm` is listed in
-  `stop`.
+- **`grad_tol` still defaults to 0**, so `early_stopping=True` warns when
+  no test is set for it to run.
 - **A patience stop is a non-converged `Convergence`**: it ends the run
   without certifying convergence.
-- **Resume works only within the first phase** and restores only the CPU
-  random state, with the model's generator; CUDA state is not restored.
+- **Resume works from any stage.** A checkpoint carries the finished
+  stages, the phase policy and the state its own stage began from, which
+  the optimizer, projection and preconditioner are rebuilt at. Estimators'
+  `fit` takes no checkpoint yet; `Trainer.fit` does.
+- **Newton backtracks.** A step that raises the loss is halved on the same
+  draws. A regression or classifier doubles its draws when their noise
+  stalls the decrement. The lasso and dependent-data regression reject
+  Newton.
 - **Constrained regression's first solve counts toward `max_solves`.**
 - **An inner L1 solve that hits its iteration limit is still used.**
   Ending the search on it made learned truncation sets worse; the search

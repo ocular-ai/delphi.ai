@@ -41,7 +41,7 @@ import torch.utils.data
 
 from delphi import callbacks as callbacks_module
 from delphi import oracle, trainer
-from delphi.configs import base
+from delphi.configs import base, optimizers
 from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
 )
@@ -201,9 +201,12 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
 
         train = self._make_dataset(descent_set, S.dtype)
         self._rows = train.data
+        batch_size = self.hp.batch_size
+        if batch_size is None or batch_size == -1:
+            batch_size = len(train)
         self.train_loader_ = datasets.batch_loader(
             train,
-            self.hp.batch_size or len(train),
+            batch_size,
             self.hp.shuffle,
             self.generator,
         )
@@ -317,6 +320,15 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         if theta is None or rows is None:
             raise RuntimeError("the estimator has not been fit.")
         return losses.UnknownTruncationMultivariateNormalNLL.hessian(theta, rows)
+
+    def decrement_tolerance(self) -> float:
+        """Return the squared Newton decrement at which the fit has converged."""
+        rows = self._rows
+        if rows is None:
+            raise RuntimeError("the estimator has not been fit.")
+        return self.hp.options_as(optimizers.NewtonOptions).statistical_tolerance(
+            self.theta.numel(), rows.size(0)
+        )
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
         """Project the iterate onto D, as Algorithm 1 does after every step."""

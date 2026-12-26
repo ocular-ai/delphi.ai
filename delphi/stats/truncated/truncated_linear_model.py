@@ -10,8 +10,9 @@ and the report live here.
 import abc
 from collections.abc import Callable
 import contextlib
+import copy
 import math
-from typing import Generic, Optional, TypeVar
+from typing import Any, Generic, Optional, TypeVar
 
 import torch as ch
 import torch.nn
@@ -20,13 +21,17 @@ import torch.utils.data
 from delphi import callbacks as callbacks_module
 from delphi import trainer as trainer_lib
 from delphi.algorithms import summary as algorithm_summary
-from delphi.configs import base
+from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
+from delphi.optim import newton
 from delphi.projection_sets import projection_set
 from delphi.sampling import rng
 from delphi.stats import linear_model
 from delphi.utils import constants, datasets
+
+# The most a fit multiplies its sampler's draws by, as a power of two.
+_MAX_DRAW_DOUBLINGS = 6
 
 _TruncatedConfigT = TypeVar(
     "_TruncatedConfigT", bound=linear.TruncatedLinearModelConfig
@@ -106,6 +111,10 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self._fixed_seed = rng.draw_seed(self.generator)
         self._train_loader: Optional[torch.utils.data.DataLoader] = None
         self._data: Optional[tuple[ch.Tensor, ch.Tensor]] = None
+        self.sampler: Any = None
+        # The last Newton step's squared decrement, and the doublings so far.
+        self._last_decrement = math.inf
+        self._draw_doublings = 0
 
     @abc.abstractmethod
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
@@ -211,8 +220,44 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.projection_set, self.radius = None, None
         train_loader, val_loader = self._loaders(X, y, self.hp)
         self._train_loader = train_loader
-        self._run_trainer(train_loader, val_loader, callbacks=callbacks)
+        self._last_decrement, self._draw_doublings = math.inf, 0
+        sampler = self.sampler
+        try:
+            self._run_trainer(train_loader, val_loader, callbacks=callbacks)
+        finally:
+            self._use_sampler(sampler)
         return self
+
+    def _use_sampler(self, sampler: Any) -> None:
+        """Estimate the loss with another sampler."""
+        self.criterion_params = [
+            sampler if param is self.sampler else param
+            for param in self.criterion_params
+        ]
+        self.sampler = sampler
+
+    def step_post_hook(self, optimizer, args, kwargs) -> None:
+        """Double a fit's draws once their noise stalls Newton.
+
+        A converging decrement shrinks by far more than half a step, so one
+        that does not, above the tolerance, measures the draws' noise.
+        """
+        super().step_post_hook(optimizer, args, kwargs)
+        if not isinstance(optimizer, newton.Newton) or optimizer.diagnostics is None:
+            return
+        squared = optimizer.diagnostics.squared_decrement
+        stalled = max(self._last_decrement / 2, self.decrement_tolerance()) < squared
+        self._last_decrement = squared
+        if (
+            stalled
+            and self._draw_doublings < _MAX_DRAW_DOUBLINGS
+            and hasattr(self.sampler, "num_samples")
+        ):
+            self._draw_doublings += 1
+            # A copy, since the caller may share the sampler.
+            grown = copy.copy(self.sampler)
+            grown.num_samples *= 2
+            self._use_sampler(grown)
 
     def adopt(self, procedure: trainer_lib.ProcedureResult) -> None:
         """Take the record, then refine the fit with Newton steps."""
@@ -305,6 +350,13 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         k = linear_model.require_fitted(self.k, "k")
         with rng.fork(self.generator):
             return self._hessian(X, weight.reshape(-1, k))
+
+    def decrement_tolerance(self) -> float:
+        """Return the squared Newton decrement at which the fit has converged."""
+        X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
+        return self.hp.options_as(optimizers.NewtonOptions).statistical_tolerance(
+            self.weight.numel(), X.size(0)
+        )
 
     @abc.abstractmethod
     def _hessian(self, X: ch.Tensor, weight: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name

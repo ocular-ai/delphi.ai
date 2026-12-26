@@ -43,6 +43,7 @@ from delphi.base import errors, papers
 from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
+from delphi.optim import newton
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
 from delphi.stats import linear_model
 from delphi.stats.truncated import losses, sampling, truncated_linear_model
@@ -147,7 +148,8 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             hyperparameters: Config overrides, as a mapping or a config.
 
         Raises:
-            ValueError: If dependent data lacks noise_var or alpha.
+            ValueError: If dependent data lacks noise_var or alpha, or
+                selects Newton.
         """
         if dependent and (noise_var is None or alpha is None):
             raise ValueError("dependent data needs noise_var and alpha.")
@@ -179,6 +181,11 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         draws = self.hp.information_samples
         self._information_sampler = sampling.GaussianRejectionSampler(draws, draws)
         if dependent:
+            if isinstance(self.hp.optimizer, optimizers.NewtonOptions):
+                raise ValueError(
+                    "dependent data takes one preconditioned step per pair, in "
+                    "temporal order; Newton's full-sample solves do not apply."
+                )
             lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             known = cast(float, alpha)
             self.hp.options_as(optimizers.LearningRateOptions).lr = (
@@ -361,7 +368,13 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         shrinks with the mass phi keeps, and steps scaled by it overshoot.
         """
         self._preconditioner = None
-        if warm_start or self.noise_var is not None or self._refining:
+        # Newton solves with its own Hessian, which a scaled gradient would skew.
+        if (
+            warm_start
+            or self.noise_var is not None
+            or self._refining
+            or isinstance(self.optimizer, newton.Newton)
+        ):
             return super()._choose_schedule_hessian(warm_start)
         factor = ch.linalg.cholesky(self._untruncated_hessian())  # pylint: disable=not-callable
         self._preconditioner = ch.cholesky_inverse(factor)

@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Optimizers by role, and checkpoints that resume a run exactly."""
 
+from typing import Optional
+
 import pytest
 import torch as ch
 import torch.utils.data
@@ -9,6 +11,9 @@ from delphi import delphi, training
 from delphi import trainer as trainer_lib
 from delphi.base import errors
 from delphi.configs import base
+from delphi.configs.models import psgd
+from delphi.projection_sets import projection_set
+from delphi.sampling import rng
 from delphi.stats.linear import lasso
 from delphi.utils import constants
 
@@ -354,3 +359,104 @@ def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
     resumed = line(tmp_path / "resumed")
     trainer_lib.Trainer.fit(resumed, loader, loader, checkpoint=saved)
     assert ch.equal(resumed.mu, whole.mu)
+
+
+class Widening(delphi.DelphiModel[psgd.PSGDModelConfig]):
+    """A noisy scalar fit in a ball that each phase widens.
+
+    The warm start sets the ball's center, and each phase pulls towards the
+    weight it began at; neither is in a state dict.
+    """
+
+    defaults = psgd.PSGDModelConfig
+    project_initial = False
+    fixed_radius = False
+
+    def __init__(self):
+        super().__init__(
+            hyperparameters={
+                "epochs": 2,
+                "warm_start_epochs": 2,
+                "max_radius": 2.0,
+                "rate": 2.0,
+                "phases": {"name": "widening_sublevel", "loss_tol": None},
+                "optimizer": {"name": "sgd", "lr": 0.1, "momentum": 0.5},
+                "record_params_every": 1,
+            },
+            generator=ch.Generator().manual_seed(3),
+        )
+        self.weight = ch.nn.Parameter(ch.zeros(1, dtype=ch.float64))
+        self.center = ch.zeros(1, dtype=ch.float64)
+        self.began = self.center
+        self.projection_set: Optional[projection_set.ProjectionSet] = None
+        self.radius: Optional[float] = None
+        self.warm_start_criterion = lambda *_: self.weight.sum()
+
+    def forward(self, _batch):
+        return self.weight
+
+    def compute_loss(self, batch, criterion=None):
+        if criterion is not None:
+            return criterion()
+        noise = ch.randn((), dtype=ch.float64)
+        pull = (self.weight - self.began).square().mean()
+        return (self.weight - 9.0 + noise).square().mean() + pull
+
+    def pre_phase_hook(self):
+        self.began = ch.nn.utils.parameters_to_vector([self.weight]).detach()
+
+    def post_warm_start_hook(self, result):
+        self.center = result.final_params.clone()
+
+    def default_projection_set(self):
+        return Ball(self.center, 0.5)
+
+    def project_parameters(self, project):
+        self.weight.copy_(project(self.weight))
+
+
+class Ball(projection_set.ProjectionSet):
+    """The interval of half-width radius around the anchor."""
+
+    def contains(self, weight):
+        return bool((weight - self.anchor).abs() <= self.radius)
+
+    def project(self, weight):
+        return weight.clamp(self.anchor - self.radius, self.anchor + self.radius)
+
+
+def test_a_procedure_resumes_exactly_from_any_stage(tmp_path):
+    """From the warm start, the first phase or a later one."""
+    saved = []
+
+    def save(trainer, _model, _event):
+        path = tmp_path / f"{len(saved)}.pt"
+        ch.save(trainer.checkpoint_state(), path)
+        saved.append(path)
+
+    straight = _fit(Widening(), callbacks={"on_epoch_end": [save]})
+    assert [run.metrics["radius"] for run in straight.phases] == [0.5, 1.0, 2.0]
+    assert len(saved) == 8
+    for path in saved:
+        resumed = _fit(Widening(), checkpoint=ch.load(path, weights_only=False))
+        assert resumed.stop_reason == straight.stop_reason
+        runs = zip(
+            (straight.warm_start, *straight.phases),
+            (resumed.warm_start, *resumed.phases),
+            strict=True,
+        )
+        for expected, actual in runs:
+            assert actual.param_history.equal(expected.param_history)
+            assert actual.val_losses.equal(expected.val_losses)
+            assert actual.metrics == expected.metrics
+
+
+def test_a_checkpoint_restores_the_gpu_random_states(monkeypatch):
+    restored = []
+    states = [ch.tensor([1], dtype=ch.uint8)]
+    monkeypatch.setattr(ch.cuda, "is_initialized", lambda: True)
+    monkeypatch.setattr(ch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(ch.cuda, "get_rng_state_all", lambda: states)
+    monkeypatch.setattr(ch.cuda, "set_rng_state_all", restored.append)
+    rng.set_state(rng.get_state())
+    assert restored == [states]

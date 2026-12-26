@@ -13,7 +13,7 @@ import torch as ch
 
 from delphi.algorithms import convergence as criteria
 from delphi.base import errors
-from delphi.configs import base
+from delphi.configs import base, optimizers
 from delphi.utils import constants
 
 ModelStopReason = Union[str, criteria.Convergence]
@@ -163,16 +163,40 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
             return None
         return self.val_losses[-1]
 
+    def state_dict(self) -> dict:
+        """Return the record without its config, which may hold functions."""
+        return {
+            field.name: getattr(self, field.name)
+            for field in dataclasses.fields(self)
+            if field.name != "config"
+        }
+
+    @property
+    def _averages_iterates(self) -> bool:
+        """Whether the main optimizer's iterates are worth averaging."""
+        main = self.config.optimizer_sections.get(optimizers.MAIN_ROLE)
+        return main is None or main.averages_iterates
+
     @property
     def ema_params(self) -> Optional[ch.Tensor]:
-        """Return the bias-corrected moving average of the iterates, or None."""
+        """Return the bias-corrected moving average of the iterates, or None.
+
+        The final iterate under a method that converges, such as Newton.
+        """
+        if not self._averages_iterates:
+            return self.final_params
         if self.ema_sum is None:
             return None
         return self.ema_sum / (1 - self.config.ema_decay**self.ema_steps)
 
     @property
     def avg_params(self) -> Optional[ch.Tensor]:
-        """Return the mean of the recorded iterates after the burn-in, or None."""
+        """Return the mean of the recorded iterates after the burn-in, or None.
+
+        The final iterate under a method that converges, such as Newton.
+        """
+        if not self._averages_iterates:
+            return self.final_params
         if self.param_history.numel() == 0:
             return None
         start = int(self.config.avg_burn_in * len(self.param_history))

@@ -222,7 +222,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         self.optimizers: dict[str, torch.optim.Optimizer] = {}
         self.procedure: Optional[training.ProcedureResult] = None
         self.trainer: Optional[trainer.Trainer] = None
-        self._adopt_registered_schemas()
+        self.adopt_registered_schemas(self.hp)
 
     @property
     def dtype(self) -> ch.dtype:
@@ -462,7 +462,7 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
         name: str,
         factory: Callable,
         schema: Optional[type[optimizers_configs.OptimizerOptions]] = None,
-        stop: tuple[str, ...] = (),
+        stop: tuple[str, ...] = ("gradient_norm",),
         metrics: tuple[str, ...] = (),
     ) -> None:
         """Register an optimizer selectable by name.
@@ -475,7 +475,9 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
                 options)`` where ``options`` is the validated section.
             schema: Options of the method, validated when the model is built;
                 None accepts ``lr``, ``weight_decay`` and any further key.
-            stop: Names of the method's default stopping criteria.
+            stop: Names of the method's default stopping criteria; the
+                gradient norm's runs only with ``early_stopping`` and
+                ``grad_tol``, as under SGD.
             metrics: Names of the measurements the optimizer exports.
         """
         # Write into this class's own registry, creating it on first use, so
@@ -512,21 +514,19 @@ class DelphiModel(ch.nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-m
             return OPTIMIZERS[name]
         raise ValueError(f"Unsupported optimizer: {name}")
 
-    def _adopt_registered_schemas(self) -> None:
-        """Validate each section against the schema registered for its method."""
-        for role, section in self.hp.optimizer_sections.items():
+    def adopt_registered_schemas(self, hp: base.DelphiConfig) -> None:
+        """Validate each section against the schema registered for its method.
+
+        Args:
+            hp: The config whose sections to replace, in place.
+        """
+        for role, section in hp.optimizer_sections.items():
             try:
                 entry = self._optimizer_entry(section.name)
             except ValueError:
                 continue
             if entry.schema is not None and not isinstance(section, entry.schema):
-                section = entry.schema.model_validate(
-                    section.model_dump(exclude_unset=True)
-                )
-                if role == optimizers_configs.MAIN_ROLE:
-                    object.__setattr__(self.hp, "optimizer", section)
-                elif self.hp.optimizers is not None:
-                    self.hp.optimizers[role] = section  # type: ignore[assignment]
+                hp.adopt_schema(role, entry.schema)
 
     def _model_method(self, name: str) -> Callable:
         """Return the model's method name, which an optimizer needs.

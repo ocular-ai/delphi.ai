@@ -4,6 +4,8 @@
 from collections.abc import Sequence
 from typing import Optional
 
+import torch.optim.lr_scheduler
+
 from delphi import delphi
 from delphi import training as training_lib
 from delphi.algorithms import convergence, phases
@@ -93,11 +95,14 @@ class Algorithm:
         return (reason or constants.StopReason.MODEL_STOP) if stop else None
 
     def after_validation(self, loss: float) -> None:
-        """Observe the validation loss once at the end of an epoch.
+        """Advance the metric-based schedules on a configured validation pass.
 
         Args:
             loss: Mean loss across the validation batches.
         """
+        for schedule in self.model.schedules.values():
+            if isinstance(schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
+                schedule.step(loss)
 
     def after_epoch(
         self, training: Sequence[float], validation: Sequence[float]

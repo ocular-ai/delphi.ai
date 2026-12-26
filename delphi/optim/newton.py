@@ -24,6 +24,10 @@ from torch.optim.optimizer import ParamsT
 
 from delphi.base import errors
 
+# The most a step may raise the loss before backtracking: near the optimum a
+# sampled loss can rise by about the squared decrement from its noise alone.
+_MAX_LOSS_RISE = 1e-3
+
 
 def _factor(hessian: ch.Tensor, ridge: float) -> tuple[ch.Tensor, bool]:
     """Return a Cholesky factor and whether curvature needed a second shift."""
@@ -61,6 +65,13 @@ def _factor(hessian: ch.Tensor, ridge: float) -> tuple[ch.Tensor, bool]:
     return factor, repaired
 
 
+def _write(flat: ch.Tensor, params: list[ch.Tensor]) -> None:
+    """Copy a flat vector into the parameters, in place."""
+    sizes = [param.numel() for param in params]
+    for param, value in zip(params, flat.split(sizes), strict=True):
+        param.copy_(value.view_as(param))
+
+
 @dataclass(frozen=True)
 class NewtonDiagnostics:
     """Numerical measurements at the start of a completed Newton update.
@@ -80,7 +91,10 @@ class Newton(torch.optim.Optimizer):
     """Damped Newton with a single joint solve over all trainable parameters.
 
     A step with decrement above the damping threshold is scaled by
-    1 / (1 + decrement). The algorithm interprets the measured decrement.
+    1 / (1 + decrement). A step that raises the loss is then halved, since
+    away from the optimum the quadratic model can overshoot to a flat region,
+    where a small decrement would pass for convergence. The algorithm
+    interprets the measured decrement.
 
     Attributes:
         hessian: Maps the current point to its square Hessian.
@@ -96,6 +110,7 @@ class Newton(torch.optim.Optimizer):
         *,
         damping_threshold: float = 0.25,
         ridge: float = 1e-8,
+        max_backtracks: int = 20,
     ):
         """Initialize Newton.
 
@@ -109,6 +124,10 @@ class Newton(torch.optim.Optimizer):
                 diagonal entry, floored at machine epsilon when enabled.
                 A failed factorization triggers one larger shift. Zero
                 disables both shifts.
+            max_backtracks: Halvings of a step that raises the loss; when
+                they run out, the parameters stay put. Each trial calls the
+                closure again on the same random draws. Zero accepts every
+                step without a trial.
 
         Raises:
             errors.InvalidArgumentValueError: For invalid settings or more
@@ -116,7 +135,12 @@ class Newton(torch.optim.Optimizer):
         """
         try:
             super().__init__(
-                params, {"damping_threshold": damping_threshold, "ridge": ridge}
+                params,
+                {
+                    "damping_threshold": damping_threshold,
+                    "ridge": ridge,
+                    "max_backtracks": max_backtracks,
+                },
             )
         except ValueError as e:
             raise errors.InvalidArgumentValueError(str(e)) from e
@@ -134,9 +158,11 @@ class Newton(torch.optim.Optimizer):
             group["damping_threshold"] >= 0
             and math.isfinite(group["ridge"])
             and group["ridge"] >= 0
+            and group["max_backtracks"] >= 0
         ):
             raise errors.InvalidArgumentValueError(
-                "damping_threshold and ridge must be nonnegative and ridge finite."
+                "damping_threshold, ridge and max_backtracks must be "
+                "nonnegative and ridge finite."
             )
         if not callable(hessian):
             raise errors.InvalidArgumentTypeError("hessian must be callable.")
@@ -165,6 +191,7 @@ class Newton(torch.optim.Optimizer):
             )
         if not callable(closure):
             raise errors.InvalidArgumentTypeError("closure must be callable.")
+        draws = ch.random.get_rng_state()
         with ch.enable_grad():
             loss = closure()
         group = self.param_groups[0]
@@ -187,11 +214,11 @@ class Newton(torch.optim.Optimizer):
             raise errors.EstimationError(
                 "Newton step would produce nonfinite parameters."
             )
-        offset = 0
-        for param in params:
-            size = param.numel()
-            param.copy_(candidate[offset : offset + size].view_as(param))
-            offset += size
+        if group["max_backtracks"]:
+            limit = float(loss) + min(squared, _MAX_LOSS_RISE)
+            self._backtrack(closure, point, direction, limit, draws)
+        else:
+            _write(candidate, params)
         previous = self.diagnostics
         steps = 1 if previous is None else previous.steps + 1
         self.state[params[0]]["diagnostics"] = NewtonDiagnostics(
@@ -220,6 +247,41 @@ class Newton(torch.optim.Optimizer):
         if decrement > group["damping_threshold"]:
             direction.div_(1.0 + decrement)
         return direction, squared, repaired
+
+    def _backtrack(
+        self,
+        closure: Callable[[], ch.Tensor],
+        point: ch.Tensor,
+        direction: ch.Tensor,
+        limit: float,
+        draws: ch.Tensor,
+    ) -> None:
+        """Halve the step until the loss is within limit, else undo it.
+
+        Args:
+            closure: As for ``step``, whose gradients are put back after.
+            point: The parameters before the step.
+            direction: The full step, already subtracted.
+            limit: The largest acceptable loss.
+            draws: The random state the first loss was drawn from.
+        """
+        group = self.param_groups[0]
+        params = group["params"]
+        grads = [param.grad.clone() for param in params]
+        accepted = False
+        for halvings in range(group["max_backtracks"] + 1):
+            step = direction / 2**halvings
+            _write(point - step, params)
+            ch.random.set_rng_state(draws)
+            with ch.enable_grad():
+                # False for a NaN, which a step out of the domain can give.
+                accepted = float(closure()) <= limit
+            if accepted:
+                break
+        if not accepted:
+            _write(point, params)
+        for param, grad in zip(params, grads, strict=True):
+            param.grad = grad
 
     def step_metrics(self) -> dict[str, float]:
         """Return the last update's ``metric_names``, empty before the first."""

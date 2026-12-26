@@ -13,6 +13,8 @@ from delphi.distributions.truncated import (
     known_truncated_multivariate_normal,
     losses,
     truncated_exponential,
+    unknown_truncated_multivariate_normal,
+    unknown_truncated_multivariate_normal_known_covariance,
 )
 from delphi.optim import newton
 
@@ -166,3 +168,34 @@ def test_newton_recovers_the_conditional_mle_on_the_training_split():
     ch.testing.assert_close(model.avg_rate_, mle, rtol=0.03, atol=0.0)
     status = model.procedure.final.convergence
     assert isinstance(status, convergence.Convergence) and status.converged
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        unknown_truncated_multivariate_normal.UnknownTruncationMultivariateNormal,
+        lambda **options: (
+            unknown_truncated_multivariate_normal_known_covariance.UnknownTruncationMultivariateNormalKnownCovariance(
+                ch.eye(2), **options
+            )
+        ),
+    ],
+    ids=["unknown_covariance", "known_covariance"],
+)
+def test_newton_and_lbfgs_agree_under_unknown_truncation(build):
+    """The objective is convex and has no draws, so both reach one minimum."""
+    draws = ch.randn(6000, 2, generator=ch.Generator().manual_seed(0))
+    samples = draws[draws.sum(1) > 0.0]
+
+    def fit(optimizer):
+        model = build(
+            hyperparameters={"optimizer": optimizer, "max_terms": 30},
+            generator=ch.Generator().manual_seed(1),
+        )
+        return model.fit(samples)
+
+    solved = fit("newton")
+    assert solved.converged_
+    ch.testing.assert_close(
+        solved.avg_params, fit("lbfgs").final_params, rtol=0.0, atol=0.01
+    )
