@@ -134,13 +134,16 @@ def test_ten_dimensions_sum_threshold(known):
 
 @helpers.KNOWN_AND_UNKNOWN
 def test_indistinguishable_pair(known):
+    # On (1.5, 2.5) the exact MLE barely separates the pair, so rounding, which
+    # varies by CPU, decides the test. A learned set fits poorly on (1, 3).
+    lower, upper = (1.5, 2.5) if helpers.learns_set(known) else (1.0, 3.0)
     helpers.assert_family_distinguishes(
         model_class=_MODEL,
         targets=(
             distributions.Gamma(ch.tensor([2.0]), ch.tensor([1.0])),
             distributions.Gamma(ch.tensor([6.0]), ch.tensor([3.0])),
         ),
-        phi=lambda z: (z[:, 0] > 1.5) & (z[:, 0] < 2.5),
+        phi=lambda z: (z[:, 0] > lower) & (z[:, 0] < upper),
         parameter=("concentration_", "rate_"),
         empirical=helpers.untruncated_mle(_MODEL),
         known=known,
