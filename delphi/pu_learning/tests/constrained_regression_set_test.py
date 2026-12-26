@@ -8,7 +8,7 @@ import math
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.base import errors
 from delphi.configs.pu_learning import (
@@ -19,17 +19,17 @@ from delphi.pu_learning import constrained_regression_set
 from delphi.torchnomials import hermite
 
 
-def _normal(shift=(0.0, 0.0), scale: float = 1.0) -> torch.distributions.Distribution:
+def _normal(shift=(0.0, 0.0), scale: float = 1.0) -> distributions.Distribution:
     loc = ch.tensor(shift, dtype=ch.float64)
-    return torch.distributions.Independent(
-        torch.distributions.Normal(loc, ch.full((2,), scale, dtype=ch.float64)), 1
+    return distributions.Independent(
+        distributions.Normal(loc, ch.full((2,), scale, dtype=ch.float64)), 1
     )
 
 
-def _uniform(half_width: float) -> torch.distributions.Distribution:
+def _uniform(half_width: float) -> distributions.Distribution:
     box = ch.full((2,), half_width, dtype=ch.float64)
-    uniform = torch.distributions.Uniform(-box, box)
-    return torch.distributions.Independent(uniform, 1)
+    uniform = distributions.Uniform(-box, box)
+    return distributions.Independent(uniform, 1)
 
 
 def _standard(count: int) -> ch.Tensor:
@@ -204,7 +204,7 @@ def test_a_config_instance_fits_like_its_dict_and_stays_unchanged():
         ).fit(positive[_disc(positive)], [_normal()])
 
     from_instance = fit(given)
-    assert from_instance.hyperparameters == given
+    assert from_instance.hp == given
     assert from_instance.reference_mass_ == fit(overrides).reference_mass_
     assert given == constrained_regression_set_configs.ConstrainedRegressionSetConfig(
         **overrides

@@ -1,23 +1,27 @@
 # Author: pstefanou12@
 """Poisson distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class Poisson(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Poisson,
+    distributions.Poisson,
 ):
     """Poisson distribution parameterized by natural parameters."""
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
         lambda_ = ch.exp(theta)
-        super().__init__(lambda_)
+        super().__init__(lambda_, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

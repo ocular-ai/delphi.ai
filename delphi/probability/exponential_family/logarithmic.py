@@ -1,8 +1,10 @@
 # Author: pstefanou12@
 """Logarithmic (log-series) distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
-import torch.distributions.constraints
+from torch.distributions import constraints
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
@@ -18,16 +20,16 @@ class Logarithmic(exponential_family_distribution.ExponentialFamilyDistribution)
         probs: Success probability, one per coordinate.
     """
 
-    arg_constraints = {
-        "probs": torch.distributions.constraints.half_open_interval(0.0, 1.0)
-    }
-    support = torch.distributions.constraints.positive_integer
+    arg_constraints = {"probs": constraints.half_open_interval(0.0, 1.0)}
+    support = constraints.positive_integer
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
         self.probs = Logarithmic.to_canonical(theta)
-        super().__init__(self.probs.shape)
+        super().__init__(self.probs.shape, validate_args=validate_args)
 
     @property
     def _natural_params(self) -> tuple[ch.Tensor]:

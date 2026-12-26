@@ -6,6 +6,7 @@ import math
 import numpy as np
 import pytest
 import torch as ch
+from torch import distributions
 
 from delphi.torchnomials import laguerre
 
@@ -124,7 +125,7 @@ def test_fit_recovers_a_gamma_ratio(alpha, norm):
     # coefficients are r^n and the normalized ones r^n ||L_n^(a)||.
     ch.manual_seed(0)
     rate = 1.5
-    gamma = ch.distributions.Gamma(
+    gamma = distributions.Gamma(
         ch.tensor([alpha + 1.0], dtype=ch.float64), ch.tensor([rate], dtype=ch.float64)
     )
     samples = gamma.sample((400000,))

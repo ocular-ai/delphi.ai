@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import ClassVar, Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.base import papers
 from delphi.configs import base
@@ -33,8 +33,8 @@ class KnownTruncationMultivariateNormal(
     # Created by register_parameter in _calc_emp_model, which mypy cannot see.
     # Holds the lower triangle, so descent moves dims * (dims + 1) / 2 numbers
     # rather than repeating every off-diagonal.
-    T: torch.nn.Parameter
-    v: torch.nn.Parameter
+    T: nn.Parameter
+    v: nn.Parameter
 
     family = multivariate_normal.MultivariateNormal
     # T(x) mixes coordinates through xx^T, so the Hessian is dense and its
@@ -64,7 +64,7 @@ class KnownTruncationMultivariateNormal(
         super().__init__(
             phi, alpha, hyperparameters=hyperparameters, generator=generator
         )
-        self.eigenvalue_lower_bound = self.hyperparameters.eigenvalue_lower_bound
+        self.eigenvalue_lower_bound = self.hp.eigenvalue_lower_bound
 
         # Attributes set during _calc_emp_model.
         self.emp_T: Optional[ch.Tensor] = None
@@ -87,8 +87,8 @@ class KnownTruncationMultivariateNormal(
         # Clone so that SGD in-place updates to T and v do not corrupt
         # emp_theta, which is used as the fixed anchor in the sublevel-set
         # projection bisection.
-        self.register_parameter("T", torch.nn.Parameter(self.emp_T.clone()))
-        self.register_parameter("v", torch.nn.Parameter(self.emp_v.clone()))
+        self.register_parameter("T", nn.Parameter(self.emp_T.clone()))
+        self.register_parameter("v", nn.Parameter(self.emp_v.clone()))
         with ch.no_grad():
             self.nll_init = self._compute_nll(self.emp_theta)
 
@@ -115,6 +115,19 @@ class KnownTruncationMultivariateNormal(
             self.T.copy_(helpers.vech(mat_t))
         super().step_post_hook(optimizer, args, kwargs)
 
+    def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
+        """Keep the precision negative definite after a custom projection."""
+        super().project_parameters(project)
+        if self.hp.projection_set != "default":
+            matrix = helpers.unvech(self.T.detach(), self.dims)
+            self.T.copy_(
+                helpers.vech(
+                    self._project_to_neg_definite(
+                        matrix, eps=self.eigenvalue_lower_bound
+                    )
+                )
+            )
+
     def _write_theta(self, value: ch.Tensor) -> None:
         """Split the projected flat theta into T and v and copy to their Parameters."""
         size = helpers.vech_size(self.dims)
@@ -123,10 +136,10 @@ class KnownTruncationMultivariateNormal(
 
     def parameter_groups(self):
         """Return parameter groups, optionally with separate LR for covariance."""
-        if self.hyperparameters.covariance_matrix_lr is not None:
+        if self.hp.covariance_matrix_lr is not None:
             return [
-                {"params": [self.T], "lr": self.hyperparameters.covariance_matrix_lr},
-                {"params": [self.v], "lr": self.hyperparameters.lr},
+                {"params": [self.T], "lr": self.hp.covariance_matrix_lr},
+                {"params": [self.v]},
             ]
         return self.parameters()
 

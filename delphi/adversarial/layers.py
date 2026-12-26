@@ -2,10 +2,10 @@
 """Neural-network layers shared by the attacker and the model zoos."""
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 
-class InputNormalize(ch.nn.Module):
+class InputNormalize(nn.Module):
     """Normalize inputs to a fixed, user-specified mean and std."""
 
     def __init__(self, new_mean, new_std):
@@ -38,7 +38,7 @@ class FakeReLU(ch.autograd.Function):  # pylint: disable=abstract-method
         return grad_output
 
 
-class FakeReLUM(torch.nn.Module):
+class FakeReLUM(nn.Module):
     """Module wrapper around FakeReLU autograd function."""
 
     def forward(self, x):
@@ -46,7 +46,7 @@ class FakeReLUM(torch.nn.Module):
         return FakeReLU.apply(x)
 
 
-class SequentialWithArgs(ch.nn.Sequential):
+class SequentialWithArgs(nn.Sequential):
     """Sequential module that passes extra args/kwargs to the last layer."""
 
     def forward(self, inp, *args, **kwargs):  # pylint: disable=arguments-differ

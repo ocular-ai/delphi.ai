@@ -1,9 +1,11 @@
 # Author: pstefanou12@
 """Configuration models for statistical models and their Newton steps."""
 
+from typing import Any
+
 import pydantic
 
-from delphi.configs.base import DelphiConfig
+from delphi.configs import base, optimizers
 
 
 class NewtonRefinementConfig(pydantic.BaseModel):
@@ -30,8 +32,12 @@ class NewtonRefinementConfig(pydantic.BaseModel):
     newton_damped: bool = False
 
 
-class StatisticalModelConfig(DelphiConfig, NewtonRefinementConfig):
+class StatisticalModelConfig(base.DelphiConfig, NewtonRefinementConfig):
     """Base config of the statistical models, which may refine their fit."""
+
+    def _newton_defaults(self, newton: optimizers.NewtonConfig) -> dict[str, Any]:
+        """Skip the refinement, whose Newton steps the fit has already taken."""
+        return {**super()._newton_defaults(newton), "newton_steps": 0}
 
     def refinement_overlay(self) -> "StatisticalModelConfig":
         """Return this config as the refinement's: unit-rate, unscheduled SGD.
@@ -41,13 +47,10 @@ class StatisticalModelConfig(DelphiConfig, NewtonRefinementConfig):
         """
         return self.model_copy(
             update={
-                "optimizer": "sgd",
-                "lr": 1.0,
-                "sgd_momentum": 0.0,
-                "weight_decay": 0.0,
-                "scheduler": None,
-                "constant": True,
+                "optimizer": optimizers.SGDConfig(lr=1.0),
+                "optimizers": None,
                 "max_grad_norm": None,
+                "stop": None,
                 "epochs": None,
                 "iterations": self.newton_steps,
                 "avg_burn_in": self.newton_avg_burn_in,

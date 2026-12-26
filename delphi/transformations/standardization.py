@@ -5,10 +5,10 @@ from typing import Optional
 
 import torch as ch
 
-from delphi.transformations.transformation import Transformation
+from delphi.transformations import transformation
 
 
-class Standardization(Transformation):
+class Standardization(transformation.Transformation):
     """Maps x to ``L^-1 (x - mean)``, with ``L`` the Cholesky factor of a covariance.
 
     Fit on data, the result has zero mean and identity covariance. Given a
