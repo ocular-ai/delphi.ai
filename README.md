@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ocular-ai/delphi.ai/master/docs/logo.png" alt="delphi.ai logo: an ivy-wrapped Doric column" width="160">
+</p>
+
 # delphi
 
 Statistics and machine learning in PyTorch. delphi's largest area is
