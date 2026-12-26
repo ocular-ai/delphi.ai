@@ -31,11 +31,11 @@ fmt:
 
 # Every linter runs in lint and check, so no one needs to know which tool
 # catches what: ruff covers style, bugs and imports; pylint the logical
-# errors ruff misses; the grep bans the legacy ch.Tensor(...) constructor,
+# errors ruff misses. One grep bans the legacy ch.Tensor(...) constructor,
 # which ignores the data's dtype, takes no dtype argument, and makes
 # ch.Tensor(3) an uninitialized length-3 tensor. Build tensors with
 # ch.tensor(...); ch.Tensor stays for annotations and isinstance, which the
-# grep skips.
+# grep skips. The other bans `import torch.nn` for `from torch import nn`.
 #
 # Lint the given paths or delphi/, applying safe fixes.
 lint *PATHS:
@@ -47,6 +47,7 @@ lint *PATHS:
 _lint-rules *PATHS:
     poetry run pylint --errors-only "${@:-delphi/}"
     ! grep -rnE --include='*.py' '\b(ch|torch)\.Tensor\(' "${@:-delphi/}"
+    ! grep -rnE --include='*.py' '^\s*import torch\.' "${@:-delphi/}"
 
 # Type-check the given paths or delphi/ with mypy.
 typecheck *PATHS:

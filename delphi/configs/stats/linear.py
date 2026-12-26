@@ -5,11 +5,11 @@ from typing import Literal, Optional
 
 import pydantic
 
-from delphi.configs.base import DelphiConfig
-from delphi.configs.models.statistical import StatisticalModelConfig
+from delphi.configs import base
+from delphi.configs.models import statistical
 
 
-class LinearModelConfig(StatisticalModelConfig):
+class LinearModelConfig(statistical.StatisticalModelConfig):
     """Shared configuration for the delphi.stats truncated linear models."""
 
     model_config = pydantic.ConfigDict(extra="ignore", arbitrary_types_allowed=True)
@@ -19,7 +19,7 @@ class LinearModelConfig(StatisticalModelConfig):
     record_params_every: int = pydantic.Field(default=1, ge=1)
 
 
-class LassoConfig(DelphiConfig):
+class LassoConfig(base.DelphiConfig):
     """Configuration for ``Lasso``.
 
     Each iteration is one accelerated proximal gradient step, so

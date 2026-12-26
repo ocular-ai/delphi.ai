@@ -16,21 +16,20 @@ coordinates.
 """
 
 import torch as ch
-import torch.nn.functional
+from torch.nn import functional
 
 from delphi.configs.stats.truncated import classification
 from delphi.projection_sets import projection_set
 from delphi.stats import linear_model
-from delphi.stats.truncated import losses, sampling
-from delphi.stats.truncated.truncated_classification import (
-    TruncatedClassification,
-)
+from delphi.stats.truncated import losses, sampling, truncated_classification
 
 
 # Over all of delphi/, astroid fails to infer the subscripted base, so pylint
 # sees super() as empty; the file alone lints clean.
 class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
-    TruncatedClassification[classification.TruncatedMultinomialLogisticRegressionConfig]
+    truncated_classification.TruncatedClassification[
+        classification.TruncatedMultinomialLogisticRegressionConfig
+    ]
 ):
     """Truncated multinomial logistic regression over labels 0, ..., K - 1.
 
@@ -43,7 +42,7 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
     """
 
     defaults = classification.TruncatedMultinomialLogisticRegressionConfig
-    loss = losses.TruncatedCE
+    loss_function = losses.TruncatedCE
     sampler: sampling.GumbelSampler
     default_sampler = sampling.StratifiedGumbelSampler
 
@@ -54,7 +53,7 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
     @staticmethod
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Raise unless y holds every label 0, ..., K - 1, in one column."""
-        TruncatedClassification._check_inputs(X, y)
+        truncated_classification.TruncatedClassification._check_inputs(X, y)
         integral = not y.is_floating_point() or bool((y == y.round()).all())
         if y.size(1) != 1 or not integral or y.min() < 0:
             raise ValueError("expected labels in {0, ..., K - 1} shaped (n, 1).")
@@ -78,13 +77,13 @@ class TruncatedMultinomialLogisticRegression(  # pylint: disable=no-member
 
     def _latent_mean(self, linear: ch.Tensor) -> ch.Tensor:
         """Return the K logits, class 0's fixed at zero."""
-        return torch.nn.functional.pad(linear, (1, 0))
+        return functional.pad(linear, (1, 0))
 
     def _predicted_label(self, latent: ch.Tensor) -> ch.Tensor:
         return latent.argmax(1, keepdim=True)
 
     def _untruncated_nll(self, latent: ch.Tensor, y: ch.Tensor) -> ch.Tensor:
-        return torch.nn.functional.cross_entropy(latent, y.flatten().long())
+        return functional.cross_entropy(latent, y.flatten().long())
 
     def _label_mass(self, linear: ch.Tensor) -> ch.Tensor:
         """Return each sample's untruncated label probabilities."""

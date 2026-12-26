@@ -1,168 +1,171 @@
 # Author: pstefanou12@
 """Module used for training models."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable, Mapping, Sequence
 import copy
 import dataclasses
+import itertools
 import logging
 import os
-from time import time
-from typing import Any, Optional, Union, cast
+from time import perf_counter, time
+from typing import Optional, Union
 
 from cox.store import Store
 import torch as ch
-import torch.optim.lr_scheduler
-import torch.utils.data
-from tqdm import tqdm
+from torch import optim
+from torch.nn import utils
+from torch.optim import lr_scheduler
+from torch.utils import data
 
-from delphi.configs import base
-import delphi.delphi
+from delphi import callbacks, delphi, training
+from delphi.algorithms import base, convergence, phases, plan
+from delphi.base import errors
+from delphi.configs import base as base_configs
 from delphi.sampling import rng
 from delphi.utils import constants, helpers
 
+# The run's state a checkpoint carries so a resumed run's record matches an
+# uninterrupted one.
+_PROGRESS_FIELDS = (
+    "train_losses",
+    "val_losses",
+    "epoch_train_losses",
+    "epoch_val_losses",
+    "param_history",
+    "val_param_history_indices",
+    "grad_norms",
+    "_update_times",
+    "_ema_sum",
+    "_ema_steps",
+    "_best_index",
+    "_best_params",
+    "_updates",
+    "_role_updates",
+    "convergence",
+)
 
-@dataclasses.dataclass(frozen=True)
-class RunResult:  # pylint: disable=too-many-instance-attributes
-    """The record of one training run: a warm start or one phase.
-
-    Holds what the run produced and the config it ran under; the estimates
-    are derived from the recorded iterates rather than stored beside them.
-    """
-
-    stage: str
-    config: base.TrainerConfig
-    param_history: ch.Tensor
-    train_losses: ch.Tensor
-    val_losses: ch.Tensor
-    grad_norms: ch.Tensor
-    best_loss_index: Optional[int]
-    best_param_index: Optional[int]
-    ema_sum: Optional[ch.Tensor]
-    ema_steps: int
-    iterations: int
-    epochs: int
-    stop_reason: Optional[constants.StopReason]
-    seconds: float
-    # Algorithm-specific facts about the run, from the model's run_metrics.
-    metrics: dict
-
-    @property
-    def best_params(self) -> Optional[ch.Tensor]:
-        """Return the iterate at the best validation loss, or None."""
-        if self.best_param_index is None or self.param_history.numel() == 0:
-            return None
-        return self.param_history[self.best_param_index]
-
-    @property
-    def best_loss(self) -> Optional[ch.Tensor]:
-        """Return the best validation loss, or None."""
-        if self.best_loss_index is None:
-            return None
-        return self.val_losses[self.best_loss_index]
-
-    @property
-    def final_params(self) -> Optional[ch.Tensor]:
-        """Return the last recorded iterate, or None."""
-        if self.param_history.numel() == 0:
-            return None
-        return self.param_history[-1]
-
-    @property
-    def final_loss(self) -> Optional[ch.Tensor]:
-        """Return the last validation loss, or None."""
-        if len(self.val_losses) == 0:
-            return None
-        return self.val_losses[-1]
-
-    @property
-    def ema_params(self) -> Optional[ch.Tensor]:
-        """Return the bias-corrected moving average of the iterates, or None."""
-        if self.ema_sum is None:
-            return None
-        return self.ema_sum / (1 - self.config.ema_decay**self.ema_steps)
-
-    @property
-    def avg_params(self) -> Optional[ch.Tensor]:
-        """Return the mean of the recorded iterates after the burn-in, or None."""
-        if self.param_history.numel() == 0:
-            return None
-        start = int(self.config.avg_burn_in * len(self.param_history))
-        return self.param_history[start:].mean(0)
+# __init__ has a parameter named after the module.
+_Callbacks = callbacks.Callbacks
+_Handlers = callbacks.Handlers
 
 
-@dataclasses.dataclass(frozen=True)
-class ProcedureResult:
-    """The record of a whole procedure: an optional warm start, then phases."""
+class _Hooks:
+    """The handles of the hooks a stage installs, removed together."""
 
-    warm_start: Optional[RunResult]
-    phases: tuple[RunResult, ...]
-    stop_reason: Optional[str]
-    seconds: float
+    def __init__(self, handles: list):
+        self._handles: list = handles
 
-    @property
-    def final(self) -> RunResult:
-        """Return the last phase, which the estimates come from."""
-        return self.phases[-1]
-
-    @property
-    def iterations(self) -> int:
-        """Return the steps taken across the phases."""
-        return sum(phase.iterations for phase in self.phases)
-
-    def series(self, metric: str) -> list:
-        """Return one model metric across the phases, in order.
-
-        Args:
-            metric: A key of the phases' ``metrics``.
-
-        Returns:
-            The metric's value in each phase.
-        """
-        return [phase.metrics[metric] for phase in self.phases]
-
-
-@dataclasses.dataclass(frozen=True)
-class Stage:
-    """What one run trains: its config and criterion.
-
-    A criterion of None is the model's own; any other has its parameters
-    bound. ``pre_hook`` runs before the run builds its optimizer.
-    """
-
-    name: str
-    config: base.TrainerConfig
-    criterion: Optional[Callable] = None
-    warm_start: bool = False
-    pre_hook: Optional[Callable[[], None]] = None
+    def remove(self) -> None:
+        """Remove every hook."""
+        for handle in self._handles:
+            handle.remove()
 
 
 class Trainer:  # pylint: disable=too-many-instance-attributes
-    """Trainer class for fitting delphi models using iterative optimization."""
+    """Runs a model's training procedure: its loops, records and checkpoints.
+
+    Attributes:
+        hp: The running stage's config, or the procedure's outside a stage.
+    """
 
     def __init__(
         self,
-        model: delphi.delphi.DelphiModel,
-        hyperparameters: base.TrainerConfig,
+        training_plan: plan.TrainingPlan,
+        *,
         store: Optional[Store] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
     ):
-        """Initialize the Trainer.
+        """Bind a resolved procedure, an optional store and callbacks.
+
+        Prefer ``Trainer.fit``, which builds the plan itself.
 
         Args:
-            model: The delphi model to train.
-            hyperparameters: Validated TrainerConfig instance.
-            store: Optional cox store for experiment logging.
+            training_plan: Validated model, algorithm selection and stage settings.
+            store: Optional experiment log, logged to as the ``store``
+                built-in callback does.
+            callbacks: Observers for this trainer's runs; see
+                ``delphi.callbacks``. They follow those the config names.
         """
-        self.model: delphi.delphi.DelphiModel = model
-        self.hyperparameters: base.TrainerConfig = hyperparameters
+        if not isinstance(training_plan, plan.TrainingPlan):
+            raise errors.InvalidArgumentValueError("Trainer requires a TrainingPlan.")
+        self.plan: plan.TrainingPlan = training_plan
+        self.model: delphi.DelphiModel = training_plan.model
+        self.hp: base_configs.DelphiConfig = training_plan.main
+        self._algorithm: Optional[base.Algorithm] = None
         self.logger: logging.Logger = logging.getLogger(__name__)
-        self.store: Optional[Store] = store
+        self._store: Optional[Store] = store
+        self._callbacks: Optional[_Callbacks] = callbacks
+        self._handlers: _Handlers = {}
 
-        self._stage: Optional[Stage] = None
-        self.result: Optional[RunResult] = None
-        self.procedure: Optional[ProcedureResult] = None
-        # Tracks whether the cox logs table has been created for this trainer.
-        self._store_logs_ready: bool = False
+        self._stage: Optional[training.Stage] = None
+        self.result: Optional[training.RunResult] = None
+        self.procedure: Optional[training.ProcedureResult] = None
+        self.phase_policy: phases.PhasePolicy = training_plan.phase_policy()
+        # The procedure around the running stage, which a checkpoint adds.
+        self._warm_run: Optional[training.RunResult] = None
+        self._warm_model: Optional[dict] = None
+        self._completed: list[training.RunResult] = []
+        self._stage_start: Optional[dict] = None
         self._reset_run_state()
+
+    @classmethod
+    def fit(  # pylint: disable=too-many-arguments
+        cls,
+        model: delphi.DelphiModel,
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
+        *,
+        callbacks: Optional[callbacks.Callbacks] = None,
+        config=None,
+        algorithm: Optional[type[base.Algorithm]] = None,
+        checkpoint: Optional[dict] = None,
+        adopt: bool = True,
+    ) -> training.ProcedureResult:
+        """Train a model: an optional warm start, then phases until done.
+
+        Builds the ``TrainingPlan`` from the model's config, runs it, has
+        the model adopt the result, then fires ``on_fit_end``. See ``run``.
+
+        Args:
+            model: The model to train.
+            train_loader: Training data, or ``None`` for a model that
+                generates its own.
+            val_loader: Validation data, or ``None``.
+            callbacks: Observers local to this fit, after those the config
+                names: a mapping from event name to functions, or a sequence
+                of objects with some ``on_*`` methods.
+            config: Settings replacing the model's, for a nested fit or a
+                refinement.
+            algorithm: Update class replacing the configured one.
+            checkpoint: Checkpoint to resume the procedure from.
+            adopt: Whether ``model.adopt`` takes the result. Pass False for
+                a nested solve whose record the caller reads itself.
+
+        Returns:
+            The record of the procedure.
+
+        Raises:
+            InvalidArgumentValueError: For an unknown callback event.
+            ValueError: As ``run``.
+        """
+        trainer = cls(
+            plan.TrainingPlan(model, config=config, algorithm=algorithm),
+            callbacks=callbacks,
+        )
+        return trainer.run(train_loader, val_loader, checkpoint=checkpoint, adopt=adopt)
+
+    @property
+    def algorithm(self) -> base.Algorithm:
+        """Return the current stage's procedure.
+
+        Raises:
+            InvalidArgumentValueError: If training has not begun.
+        """
+        if self._algorithm is None:
+            raise errors.InvalidArgumentValueError(
+                "Start a training stage before requesting an algorithm."
+            )
+        return self._algorithm
 
     def _reset_run_state(self) -> None:
         """Clear the state of one run, so the trainer can run again.
@@ -175,7 +178,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         # Store procedure history in lists to avoid torch.cat overhead.
         self.train_losses: list[ch.Tensor] = []
         self.val_losses: list[ch.Tensor] = []
-        # Epoch-level averages for loss_tol and patience stop criteria.
+        # Epoch-level averages for loss_tol and patience stop convergence.
         self.epoch_train_losses: list[float] = []
         self.epoch_val_losses: list[float] = []
         self.param_history: list[ch.Tensor] = []
@@ -191,38 +194,59 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self._ema_sum: Optional[ch.Tensor] = None
         self._ema_steps: int = 0
 
+        self.num_batches: Optional[int] = None
+        self._role_updates: dict[str, int] = {}
+        self._hooked = False
+        self._update_times: list[float] = []
+        self._commit_started: Optional[float] = None
+        # Training batches taken in the epoch under way, which a resume skips.
+        self._epoch_batches = 0
+        self._skip_batches = 0
+        # The training epoch's running means, which a mid-epoch resume restores.
+        self._train_loss = helpers.AverageMeter()
+        self._train_meters: dict[str, helpers.AverageMeter] = {}
+        # A periodic checkpoint waiting for an accumulated update to finish.
+        self._checkpoint_due = False
+        self._epoch_rng: Optional[dict[str, object]] = None
+        self._resume_rng: Optional[tuple[dict, dict]] = None
+        self._in_epoch = False
+        self._in_step = False
+
         self.t_start: float = 0.0
         self.t_end: Optional[float] = None
         self.procedure_duration: Optional[float] = None
-        self._best_loss_index: Optional[int] = None
-        self._best_param_index: Optional[int] = None
+        self._best_index: Optional[int] = None
+        # param_history keeps one update in record_params_every, so
+        # _best_index alone may not find the best pass's iterate there.
+        self._best_params: Optional[ch.Tensor] = None
         # Either a state_dict (in-memory) or a filesystem path (disk) to the
         # best checkpoint; None when neither saving mode is active.
         self._best_model_state: Optional[Union[dict, str]] = None
-        self.stop_reason: Optional[constants.StopReason] = None
-        # Size of the training dataset; set by train_model for ELBO scaling etc.
+        self.limit: Optional[training.Limit] = None
+        self.convergence: Optional[convergence.Convergence] = None
+        # Size of the training dataset; set by run for ELBO scaling etc.
         self.dataset_size: Optional[int] = None
 
-        # Gradient accumulation counter.
-        self._accum_step: int = 0
-        # GradScaler for mixed precision; set by train_model.
-        self.scaler: Optional[ch.cuda.amp.GradScaler] = None
+        self._updates: dict[str, int] = {}
+        self._last_step = training.StepResult()
         # Most recent global gradient L2 norm; set every step regardless of
         # record_params_every so it is always available for logging.
         self._last_grad_norm: Optional[float] = None
 
-    def train_model(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def run(  # pylint: disable=too-many-arguments
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
+        *,
         store: Optional[Store] = None,
         checkpoint: Optional[dict] = None,
-    ) -> ProcedureResult:
+        adopt: bool = True,
+    ) -> training.ProcedureResult:
         """Train the model: an optional warm start, then phases until done.
 
         A config with a warm-start budget runs the model's warm-start
         criterion first. Each phase then trains the model's own criterion from
-        the current parameters until ``model.post_phase_hook`` stops them or
+        the current parameters until ``algorithm.post_phase_hook`` stops them or
         ``max_phases`` caps them. A model that never changes its problem keeps
         the default hook and trains once.
 
@@ -234,18 +258,25 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         The procedure draws from ``model.generator`` and leaves torch's global
         RNG as it found it; without a generator it draws from the global RNG.
 
+        Events fire as listed in ``delphi.callbacks``. A callback that raises
+        aborts the run: ``on_exception`` fires and the error propagates.
+
         Args:
             train_loader: DataLoader for the training set, or ``None``.
             val_loader: DataLoader for the validation set, or ``None``.
             store: Optional cox store for logging epoch metrics.
-            checkpoint: Optional checkpoint dict to resume the first phase from.
+            checkpoint: Optional checkpoint dict to resume from, in the
+                warm start or the phase it was saved in.
+            adopt: Whether ``model.adopt`` takes the result before
+                ``on_fit_end``.
 
         Returns:
             The record of the procedure.
 
         Raises:
+            InvalidArgumentValueError: For an unknown callback event.
             ValueError: If train_loader has no samples (mapped datasets only),
-                or a checkpoint is given alongside a warm start.
+                or the checkpoint does not fit this procedure.
         """
         if train_loader is not None:
             try:
@@ -253,143 +284,310 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                     raise ValueError("No datapoints in train loader.")
             except TypeError:
                 pass  # IterableDataset does not support len().
-        hp = self.hyperparameters
-        has_warm_start = (
-            hp.warm_start_iterations is not None or hp.warm_start_epochs is not None
-        )
-        if checkpoint and has_warm_start:
-            raise ValueError(
-                "a checkpoint resumes one run's optimizer and scheduler, and "
-                "cannot resume a procedure that begins with a warm start."
-            )
-        if store is not None:
-            # Metadata table captures hyperparameter config; the logs table
-            # is created lazily in _log_epoch after the first epoch so its
-            # schema can include model-specific metric columns.
-            helpers.setup_store_with_metadata(hp, store)
+        self._handlers = self._build_handlers(store or self._store)
 
+        try:
+            self._emit("on_fit_start", callbacks.FitStartEvent(self.plan.main))
+            procedure = self._run_procedure(train_loader, val_loader, checkpoint)
+            if adopt:
+                self.model.adopt(procedure)
+            self._emit("on_fit_end", procedure)
+        except BaseException as error:
+            self._emit_exception(error)
+            raise
+        return procedure
+
+    def _run_procedure(
+        self,
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
+        checkpoint: Optional[dict],
+    ) -> training.ProcedureResult:
+        """Run the warm start and the phases, and return their record."""
         started = time()
-        warm_start = None
         # Criteria drawing from torch.distributions cannot take a generator.
         with rng.fork(self.model.generator):
-            if has_warm_start:
-                warm_start = self._run_stage(
-                    self._warm_start_stage(), train_loader, val_loader, store
-                )
-                self.model.post_warm_start_hook(warm_start)
-            phases, reason = self._train_phases(
-                train_loader, val_loader, store, checkpoint
+            warm_start = self._run_warm_start(train_loader, val_loader, checkpoint)
+            if checkpoint and _saved_in_warm_start(checkpoint):
+                checkpoint = None
+            phases, reason, met, limit = self._train_phases(
+                train_loader, val_loader, checkpoint
             )
-        self.procedure = ProcedureResult(
+        self.procedure = training.ProcedureResult(
             warm_start=warm_start,
             phases=phases,
+            converged=(
+                met.converged
+                if met is not None
+                else reason != constants.ProcedureStop.RADIUS_LIMIT
+                and self.algorithm.converged(phases[-1], reason)
+            ),
             stop_reason=reason,
+            phase_convergence=met,
+            limit=limit,
             seconds=time() - started,
         )
         self.logger.info(f"stopped after {len(phases)} phase(s): {reason}")
-        self.model.post_training_hook()
         return self.procedure
 
-    def _warm_start_stage(self) -> Stage:
-        """Return the warm start: the model's warm-start criterion and config.
+    def _run_warm_start(
+        self,
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
+        checkpoint: Optional[dict],
+    ) -> Optional[training.RunResult]:
+        """Run the planned warm start, or take its record from a checkpoint.
 
         Raises:
-            ValueError: If the model defines no warm-start criterion.
+            ValueError: If the checkpoint lacks the planned warm start.
         """
-        if self.model.warm_start_criterion is None:
-            raise ValueError(
-                f"{self.model} has a warm-start budget but no warm_start_criterion."
-            )
-        return Stage(
-            name="warm start",
-            config=self.hyperparameters.warm_start_overlay(),
-            criterion=self.model.warm_start_criterion,
-            warm_start=True,
-        )
+        stage = self.plan.warm_start
+        self._warm_run = None
+        self._completed = []
+        if stage is None:
+            return None
+        if checkpoint is None or _saved_in_warm_start(checkpoint):
+            stage = dataclasses.replace(stage, checkpoint=checkpoint)
+            run = self._run_stage(stage, train_loader, val_loader)
+        else:
+            keys = constants.CheckpointKey
+            if checkpoint.get(keys.WARM_START) is None:
+                raise ValueError(
+                    "the checkpoint has no warm start, which this procedure begins with."
+                )
+            run = training.RunResult(config=stage.config, **checkpoint[keys.WARM_START])
+            # The hook reads the weights the warm start ended at.
+            self.model.load_state_dict(checkpoint[keys.WARM_START_MODEL])
+        self._warm_run = run
+        self._warm_model = copy.deepcopy(self.model.state_dict())
+        self.model.post_warm_start_hook(run)
+        return run
 
-    def _train_phases(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
-        store: Optional[Store],
-        checkpoint: Optional[dict],
-    ) -> tuple[tuple[RunResult, ...], Optional[str]]:
-        """Run phases until the model stops them or ``max_phases`` caps them.
+    def _resume_phases(
+        self, checkpoint: Optional[dict], policy: phases.PhasePolicy
+    ) -> list[training.RunResult]:
+        """Return a checkpoint's finished phases, and restore the policy."""
+        if not checkpoint:
+            return []
+        keys = constants.CheckpointKey
+        phases = [
+            training.RunResult(config=self.plan.main.model_copy(), **record)
+            for record in checkpoint.get(keys.COMPLETED, ())
+        ]
+        if phases:
+            policy.load_state_dict(checkpoint[keys.POLICY], phases[-1])
+        return phases
 
-        Returns:
-            The phases' records in order, and why no further phase ran.
-        """
-        phases: list[RunResult] = []
-        while True:
-            stage = Stage(
-                name=f"phase {len(phases) + 1}",
-                config=self.hyperparameters,
-                pre_hook=self.model.pre_phase_hook,
-            )
-            run = self._run_stage(stage, train_loader, val_loader, store, checkpoint)
-            phases.append(run)
-            checkpoint = None
-            cap = self.hyperparameters.max_phases
-            if cap is not None and len(phases) >= cap:
-                return tuple(phases), "max_phases"
-            stop, reason = self.model.post_phase_hook(run)
-            if stop:
-                return tuple(phases), reason
+    def _build_handlers(self, store: Optional[Store]) -> callbacks.Handlers:
+        """Resolve the callbacks: config-named, the store, then local ones."""
+        named = list(self.plan.main.callbacks)
+        names = [e if isinstance(e, str) else e.get("name") for e in named]
+        if self.plan.main.tqdm and "progress" not in names:
+            named.insert(0, "progress")
+        handlers: callbacks.Handlers = {}
+        callbacks.add_callbacks(handlers, callbacks.resolve_named(named))
+        if store is not None:
+            callbacks.add_callbacks(handlers, [callbacks.StoreCallback(store=store)])
+        callbacks.add_callbacks(handlers, self._callbacks)
+        return handlers
 
-    def _run_stage(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        self,
-        stage: Stage,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
-        store: Optional[Store],
-        checkpoint: Optional[dict] = None,
-    ) -> RunResult:
-        """Train one stage until a stop condition is met.
+    def _emit(self, name: str, event: object) -> None:
+        """Pass an event to its callbacks, if any."""
+        for function in self._handlers.get(name, ()):
+            function(self, self.model, event)
 
-        The model builds its optimizer and scheduler from its own config,
-        which it shares with the trainer, so both take the stage's for the run.
+    def _emit_exception(self, error: BaseException) -> None:
+        """Report a failure without letting a callback replace it."""
+        event = callbacks.ExceptionEvent(error)
+        for function in self._handlers.get("on_exception", ()):
+            try:
+                function(self, self.model, event)
+            except Exception:  # pylint: disable=broad-exception-caught
+                self.logger.exception("on_exception callback failed")
+
+    def seconds_elapsed(self) -> float:
+        """Return the seconds since the current run began."""
+        return time() - self.t_start
+
+    def _count_update(self, role: str) -> int:
+        """Count one committed update of a role and return its 1-based index."""
+        index = self._role_updates.get(role, 0) + 1
+        self._role_updates[role] = index
+        return index
+
+    def _emit_update(
+        self, role: str, metrics: Optional[Mapping[str, float]] = None
+    ) -> None:
+        """Count one committed update of a role and pass it to ``on_update``.
 
         Args:
-            stage: What to train.
-            train_loader: DataLoader for the training set, or ``None``.
-            val_loader: DataLoader for the validation set, or ``None``.
-            store: Optional cox store for logging epoch metrics.
-            checkpoint: Optional checkpoint dict to resume from.
+            role: The optimizer's role, or the counted name of a solver.
+            metrics: The step's metrics; None reads the model's own.
+        """
+        index = self._count_update(role)
+        handlers = self._handlers.get("on_update", ())
+        if not handlers:
+            return
+        if metrics is None:
+            metrics = self.model.batch_metrics()
+        event = callbacks.UpdateEvent(role, index, self.iterations + 1, metrics)
+        for function in handlers:
+            function(self, self.model, event)
+
+    def _watch_updates(self) -> Optional[_Hooks]:
+        """Follow each optimizer's steps: emit its update, then advance its schedule.
+
+        A hook runs only when its optimizer actually steps, so a skipped
+        update, such as a scaler's overflow, advances nothing. The hook of a
+        role counts and emits that role's updates, and then steps its
+        scheduler; a metric-based scheduler waits for validation instead.
 
         Returns:
-            The record of the run.
+            The hooks' handle, or None when the stage has no optimizer, whose
+            updates ``train_step`` then counts from the step result.
         """
-        main = self.hyperparameters
+        self._hooked = False
+        optimizers = self.model.optimizers
+        if not optimizers or not (
+            self.model.owns_updates or hasattr(self._algorithm, "optimizer")
+        ):
+            return None
+        self._hooked = True
+
+        def watch(role: str, optimizer: optim.Optimizer):
+            def after_step(_optimizer, _args, _kwargs) -> None:
+                self._emit_update(role)
+                schedule = self.model.schedules.get(role)
+                if schedule is not None and not isinstance(
+                    schedule, lr_scheduler.ReduceLROnPlateau
+                ):
+                    schedule.step()
+
+            return optimizer.register_step_post_hook(after_step)
+
+        return _Hooks(
+            [watch(role, optimizer) for role, optimizer in optimizers.items()]
+        )
+
+    def _train_phases(
+        self,
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
+        checkpoint: Optional[dict],
+    ) -> tuple[
+        tuple[training.RunResult, ...],
+        str,
+        Optional[convergence.Convergence],
+        Optional[training.Limit],
+    ]:
+        """Run phases until the policy settles or ``max_phases`` caps them.
+
+        Every finished phase is evaluated, including the last one a cap
+        allows. The policy changes the problem only if another phase follows.
+
+        Returns:
+            The phases' records in order, why no further phase ran, the
+            criterion the last phase met, if any, and ``Limit.PHASES`` when
+            ``max_phases`` ended them.
+        """
+        policy = self.phase_policy = self.plan.phase_policy()
+        phases = self._completed = self._resume_phases(checkpoint, policy)
+        while True:
+            stage = training.Stage(
+                phase=len(phases) + 1,
+                config=self.plan.main.model_copy(),
+                previous=phases[-1] if phases else None,
+                checkpoint=checkpoint,
+            )
+            run = self._run_stage(stage, train_loader, val_loader)
+            phases.append(run)
+            checkpoint = None
+            met = policy.evaluate(run)
+            reason = self._phase_stop(policy, run, met)
+            cap = self.hp.max_phases
+            capped = cap is not None and len(phases) >= cap
+            if reason is None and capped:
+                reason = constants.ProcedureStop.PHASE_LIMIT
+            if reason is not None:
+                limit = training.Limit.PHASES if capped else None
+                return tuple(phases), reason, met, limit
+            policy.prepare_next()
+
+    def _phase_stop(
+        self,
+        policy: phases.PhasePolicy,
+        run: training.RunResult,
+        met: Optional[convergence.Convergence],
+    ) -> Optional[str]:
+        """Return why the procedure ends after this phase, or None.
+
+        A model that overrides ``post_phase_hook`` decides for itself.
+        """
+        model_stop, model_reason = self.model.post_phase_hook(run)
+        if met is not None:
+            return str(met.criterion)
+        overridden = (
+            type(self.model).post_phase_hook is not delphi.DelphiModel.post_phase_hook
+        )
+        if overridden:
+            return model_reason if model_stop else None
+        return policy.settled(run)
+
+    def _run_stage(
+        self,
+        stage: training.Stage,
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
+    ) -> training.RunResult:
+        """Run a stage without changing the model's estimator config."""
         self._reset_run_state()
         self._stage = stage
-        self.hyperparameters = self.model.hyperparameters = cast(Any, stage.config)
+        self.hp = stage.config
+        handle = None
         try:
-            self.logger.info(stage.name)
-            self._run_epochs(train_loader, val_loader, store, checkpoint)
+            self._emit("on_phase_start", callbacks.PhaseStartEvent(stage))
+            self.model.to(self.hp.device)
+            self._mark_stage_start(stage.checkpoint)
+            if not stage.warm_start:
+                self.model.pre_phase_hook()
+            self._algorithm = self.plan.algorithm(stage, self.model)
+            handle = self._watch_updates()
+            self._run_epochs(train_loader, val_loader, stage.checkpoint)
+            self.result = self._finish_run(stage)
+            self._emit("on_phase_end", self.result)
         finally:
-            self.hyperparameters = self.model.hyperparameters = cast(Any, main)
+            if handle is not None:
+                handle.remove()
             self._stage = None
-        self.result = self._finish_run(stage)
         return self.result
+
+    def _mark_stage_start(self, checkpoint: Optional[dict]) -> None:
+        """Keep the state the stage begins from, after restoring a checkpoint's.
+
+        The stage's optimizer, projection set and preconditioner are built
+        from this state, so a resume must build them from it too.
+        """
+        start = (checkpoint or {}).get(constants.CheckpointKey.STAGE_START)
+        generator = self.model.generator
+        if start is not None:
+            self.model.load_state_dict(start["model"])
+            rng.set_state(start["random"])
+            if generator is not None and start["generator"] is not None:
+                generator.set_state(start["generator"])
+        self._stage_start = {
+            "model": copy.deepcopy(self.model.state_dict()),
+            "random": rng.get_state(),
+            "generator": None if generator is None else generator.get_state(),
+        }
 
     def _run_epochs(
         self,
-        train_loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader],
-        store: Optional[Store],
+        train_loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader],
         checkpoint: Optional[dict],
     ) -> None:
         """Run epochs of the current stage until a stop condition is met."""
-        # Move model to the configured device.
-        self.model.to(self.hyperparameters.device)
-
-        # Initialise mixed-precision scaler.
-        if self.hyperparameters.use_amp:
-            self.scaler = ch.cuda.amp.GradScaler()
-
         self.t_start = time()
-        if self._stage is not None and self._stage.pre_hook is not None:
-            self._stage.pre_hook()
 
         # Record dataset size for algorithms that need it (e.g. mini-batch ELBO).
         if train_loader is not None:
@@ -397,92 +595,72 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 self.dataset_size = len(train_loader.dataset)  # type: ignore[arg-type]
             except TypeError:
                 self.dataset_size = None  # IterableDataset has no len().
+        self.num_batches = _count_batches(train_loader)
 
-        if not self.model.owns_updates:
-            self.model.make_optimizer_and_schedule(
-                checkpoint,
-                warm_start=self._stage is not None and self._stage.warm_start,
-            )
-        self.logger.info(f"training: {self.model}\n{self.hyperparameters}")
-
-        if (
-            self.hyperparameters.early_stopping
-            and self.hyperparameters.grad_tol > 0
-            and self.hyperparameters.record_params_every == 0
-        ):
-            self.logger.warning(
-                "grad_tol is set but record_params_every=0: grad norms are not "
-                "tracked, so the grad_tol stop criterion will never fire. "
-                "Set record_params_every > 0 to enable gradient norm tracking."
-            )
+        self.logger.info("training %s with %s", type(self.model).__name__, self.hp)
 
         if checkpoint:
-            self.epoch = checkpoint.get(constants.CheckpointKey.EPOCH, 0)
-            if val_loader is not None:
-                with ch.no_grad():
-                    self.model.eval()
-                    self.run_epoch(val_loader)
-                self.model.train()
+            self._resume(checkpoint)
 
-        while True:
+        while self.limit is None and self.convergence is None:
             self.epoch += 1
             self.model.train()
+            self._emit(
+                "on_epoch_start",
+                callbacks.EpochStartEvent(self.epoch, self.iterations),
+            )
+            before = self.iterations
             train_loss, train_metrics = self.run_epoch(train_loader, val_loader)
-            self.epoch_train_losses.append(train_loss)
+            if self.iterations == before:
+                raise errors.InvalidArgumentValueError(
+                    "Training loader yielded no batches."
+                )
+            if train_loss is not None:
+                self.epoch_train_losses.append(train_loss)
 
             val_loss, val_metrics = self._val_epoch(val_loader)
 
-            if val_loss is not None:
-                self.epoch_val_losses.append(
-                    val_loss if isinstance(val_loss, float) else float(val_loss)
-                )
+            if self.limit is None and self.convergence is None:
+                self.convergence = self._check_early_stopping(self.epoch_train_losses)
+                if self.hp.epochs is not None and self.epoch >= self.hp.epochs:
+                    self.limit = training.Limit.EPOCHS
 
-            # Check epoch-level stop criteria before per-step stop_reason.
-            if not self.stop_reason:
-                self._check_epoch_stop()
-
-            if store is not None:
-                self._log_epoch(store, train_loss, val_loss, train_metrics, val_metrics)
-
-            if (
-                self.hyperparameters.checkpoint_every > 0
-                and self.epoch % self.hyperparameters.checkpoint_every == 0
-            ):
-                self._save_periodic_checkpoint()
-
-            if self.stop_reason is not None:
-                self.t_end = time()
-                self.procedure_duration = self.t_end - self.t_start
-                self.logger.info(
-                    f"stopped due to {self.stop_reason} after {self.iterations} "
-                    f"iterations. total time: {self.procedure_duration:.2f} seconds"
-                )
-                break
+            self._emit(
+                "on_epoch_end",
+                callbacks.EpochEndEvent(
+                    self.epoch,
+                    self.iterations,
+                    train_loss,
+                    val_loss,
+                    train_metrics,
+                    val_metrics,
+                ),
+            )
 
             if (
-                self.hyperparameters.epochs is not None
-                and self.epoch == self.hyperparameters.epochs
+                self.hp.checkpoint_every > 0
+                and self.epoch % self.hp.checkpoint_every == 0
             ):
-                self.stop_reason = constants.StopReason.MAX_EPOCHS
-                self.t_end = time()
-                self.procedure_duration = self.t_end - self.t_start
-                self.logger.info(
-                    f"stopped due to {self.stop_reason} after {self.epoch} epochs. "
-                    f"total time: {self.procedure_duration:.2f} seconds"
-                )
-                break
+                self._checkpoint_due = True
+            self._save_due_checkpoint()
+
+        self.t_end = time()
+        self.procedure_duration = self.t_end - self.t_start
+        self.logger.info(
+            f"stopped due to {self._stop_description()} after "
+            f"{self.iterations} iterations. total time: "
+            f"{self.procedure_duration:.2f} seconds"
+        )
 
     def run_epoch(
         self,
-        loader: Optional[torch.utils.data.DataLoader],
-        val_loader: Optional[torch.utils.data.DataLoader] = None,
-    ) -> tuple[float, dict[str, float]]:
+        loader: Optional[data.DataLoader],
+        val_loader: Optional[data.DataLoader] = None,
+    ) -> tuple[Optional[float], dict[str, float]]:
         """Run one full epoch and return ``(avg_loss, metrics_dict)``.
 
-        Dispatches to ``_loaderless_step`` when no DataLoader is supplied
-        (environment-driven algorithms such as RL or online EM), or to
-        ``_batch_epoch`` for the standard DataLoader path.  Exactly one
-        log line is emitted per call.
+        Iterate the loader once or execute one self-contained step.
+        Validation has its own observations and never checks training stops.
 
         Args:
             loader: DataLoader for the current epoch, or ``None`` for
@@ -501,179 +679,115 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         loss_ = helpers.AverageMeter()
         metric_meters: dict[str, helpers.AverageMeter] = {}
 
-        if loader is None:
-            loss = self._loaderless_step(loss_)
-        else:
-            loss = self._batch_epoch(loader, val_loader, mode, loss_, metric_meters)
-
+        batches: Iterable = (None,) if loader is None else loader
+        is_training = self.model.training
+        if is_training:
+            batches = self._begin_training_epoch(batches)
+            loss_, metric_meters = self._train_loss, self._train_meters
+        loss: Optional[ch.Tensor] = None
+        for batch in batches:
+            if self.model.training:
+                loss = self.train_step(batch)
+                self._epoch_batches += 1
+                metrics = {
+                    **{
+                        f"loss_{role}": float(value)
+                        for role, value in self._last_step.losses.items()
+                    },
+                    **self._last_step.metrics,
+                }
+                if loss is not None:
+                    loss_.update(loss.item())
+            elif batch is None:
+                evaluation = self.model.evaluate()
+                raw = evaluation.get("loss")
+                if raw is not None:
+                    loss = ch.as_tensor(raw).detach()
+                    loss_.update(loss.item())
+                metrics = {
+                    name: value for name, value in evaluation.items() if name != "loss"
+                }
+            else:
+                loss = self.val_step(batch)
+                loss_.update(loss.item())
+                metrics = self.model.batch_metrics()
+            for name, value in metrics.items():
+                if name not in metric_meters:
+                    metric_meters[name] = helpers.AverageMeter()
+                metric_meters[name].update(float(value))
+            if self.model.training:
+                if self.num_batches is None or self._epoch_batches < self.num_batches:
+                    self._save_due_checkpoint()
+                if self.should_stop():
+                    break
+                self._validate(val_loader)
+                if self.convergence is not None:
+                    break
+        if is_training:
+            self._epoch_batches, self._in_epoch = 0, False
         self._log_epoch_summary(mode, loss_, metric_meters)
         self.model.post_epoch_hook(self.epoch, self.model.training, loss)
-        return loss_.avg, {k: m.avg for k, m in metric_meters.items()}
+        return loss_.avg if loss_.count else None, {
+            name: meter.avg for name, meter in metric_meters.items()
+        }
 
-    def _loaderless_step(self, loss_: helpers.AverageMeter) -> ch.Tensor:
-        """Run one loader-free step and return the loss tensor.
+    def _begin_training_epoch(self, batches: Iterable) -> Iterable:
+        """Start counting an epoch's batches, skipping those a resume took.
 
-        Called by ``run_epoch`` when no DataLoader is provided.  On the
-        training side the model is expected to generate its own batch via
-        ``train_batch(None)``; on the validation side ``evaluate()`` is used.
-
-        Args:
-            loss_: Running average meter updated in-place with the step loss.
-
-        Returns:
-            Loss tensor for the completed step.
-
-        Raises:
-            ValueError: If the model is training but ``train_batch`` returns
-                ``None`` instead of a metrics dict.
+        The skipped batches are drawn again under the epoch's first random
+        state, so a loader's own draws replay; the run's state then returns
+        to where the checkpoint left it.
         """
-        if self.model.training:
-            custom = self.model.train_batch(None)
-            if custom is None:
-                raise ValueError(
-                    "train_loader is None but model.train_batch returned None. "
-                    "Override train_batch to generate batches internally."
-                )
-            raw = custom.get("loss", ch.zeros(1))
-            loss = raw if isinstance(raw, ch.Tensor) else ch.tensor(float(raw))
-            self.train_losses.append(loss.detach())
-            self.iterations += 1
-            loss_.update(loss.item())
-            stop, reason = self.should_stop()
-            if stop:
-                self.stop_reason = reason
-        else:
-            eval_metrics = self.model.evaluate()
-            raw = eval_metrics.get("loss", ch.zeros(1))
-            loss = raw if isinstance(raw, ch.Tensor) else ch.tensor(float(raw))
-            self.val_losses.append(loss)
-            self.val_param_history_indices.append(len(self.param_history) - 1)
-            loss_.update(loss.item())
-        return loss
+        skip, self._skip_batches = self._skip_batches, 0
+        self._epoch_batches, self._in_epoch = skip, True
+        if not skip:
+            self._train_loss, self._train_meters = helpers.AverageMeter(), {}
+        self._epoch_rng = rng.get_state()
+        if not skip:
+            return batches
+        resumed, self._resume_rng = self._resume_rng, None
+        if resumed is None:
+            return itertools.islice(batches, skip, None)
+        epoch_start, current = resumed
+        rng.set_state(epoch_start)
+        iterator = iter(batches)
+        for _ in itertools.islice(iterator, skip):
+            pass
+        rng.set_state(current)
+        return iterator
 
-    def _batch_epoch(
-        self,
-        loader: torch.utils.data.DataLoader,
-        val_loader: Optional[torch.utils.data.DataLoader],
-        mode: constants.ProcedureStage,
-        loss_: helpers.AverageMeter,
-        metric_meters: dict[str, helpers.AverageMeter],
-    ) -> ch.Tensor:
-        """Iterate over a DataLoader for one full epoch.
-
-        Args:
-            loader: DataLoader for this epoch.
-            val_loader: Optional DataLoader for mid-epoch validation.
-            mode: Current procedure stage (used for tqdm descriptions).
-            loss_: Running average meter updated in-place with batch losses.
-            metric_meters: Per-metric average meters updated in-place.
-
-        Returns:
-            Loss tensor from the final batch.
-        """
-        iterator: Any = (
-            tqdm(enumerate(loader), total=len(loader), leave=False)
-            if self.hyperparameters.tqdm
-            else enumerate(loader)
-        )
-        loss = ch.zeros(1)
-        for batch_idx, batch in iterator:
-            loss = (
-                self.train_step(batch) if self.model.training else self.val_step(batch)
-            )
-            loss_.update(loss.item())
-            self._update_metric_meters(metric_meters)
-
-            stop, reason = self.should_stop()
-            if stop:
-                self.stop_reason = reason
-                break
-
-            self._validate(val_loader)
-
-            if self.hyperparameters.tqdm:
-                iterator.set_description(
-                    self.model.description(mode, self.epoch, batch_idx, loss_)
-                )
-        return loss
-
-    def train_step(self, batch: Iterable) -> ch.Tensor:
-        """Run a single training step on the given batch and return the loss.
-
-        Supports three paths:
-        1. Custom: ``model.train_batch(batch)`` returns a dict — model owns the
-           entire update; trainer skips grad-norm/EMA/param-history recording.
-        2. AMP or gradient accumulation: inline forward-backward-step without
-           the make_closure pattern (incompatible with LBFGS).
-        3. Standard: ``optimizer.step(make_closure)`` for LBFGS compatibility.
-        """
-        # --- Custom path ---
-        custom = self.model.train_batch(batch)
-        if custom is not None:
-            raw = custom.get("loss", ch.zeros(1))
-            loss = raw if isinstance(raw, ch.Tensor) else ch.tensor(float(raw))
-            self.train_losses.append(loss.detach())
-            self.iterations += 1
-            return loss
-
-        accum = self.hyperparameters.accumulate_grad_batches
-
-        # --- AMP / accumulation path ---
-        if self.hyperparameters.use_amp or accum > 1:
-            if self._accum_step == 0:
-                self.model.required_optimizer.zero_grad()
-
-            if self.hyperparameters.use_amp and self.scaler is not None:
-                with ch.autocast(device_type=self.hyperparameters.device):
-                    loss = self._forward_loss(batch)
-                self.scaler.scale(loss / accum).backward()
-            else:
-                loss = self._forward_loss(batch)
-                (loss / accum).backward()
-
-            self._accum_step += 1
-            if self._accum_step >= accum:
-                self._optimizer_step()
-                self._schedule_step()
-                self._accum_step = 0
-                self._record_step(loss)
-
-            self.iterations += 1
-            return loss
-
-        # --- Standard path (closure, LBFGS-compatible) ---
-        loss = self.model.required_optimizer.step(self.make_closure(batch))
-        self._schedule_step()
-        self._record_step(loss)
+    def train_step(self, batch: Optional[training.Batch]) -> Optional[ch.Tensor]:
+        """Execute one logical step and record only completed updates."""
+        timing = self.hp.record_times
+        if timing and self._commit_started is None:
+            self._commit_started = perf_counter()
+        self._in_step = True
+        try:
+            result = self.algorithm.step(batch)
+        finally:
+            self._in_step = False
+        self._last_step = result
+        if timing and any(result.updates.values()):
+            committed = sum(result.updates.values())
+            elapsed = perf_counter() - (self._commit_started or 0.0)
+            self._update_times.extend([elapsed / committed] * committed)
+            self._commit_started = None
+        if not self._hooked:
+            for name, count in result.updates.items():
+                for _ in range(count):
+                    self._emit_update(name, result.metrics)
+        for name, count in result.updates.items():
+            self._updates[name] = self._updates.get(name, 0) + count
+        if result.loss is not None and any(result.updates.values()):
+            self.train_losses.append(result.loss)
+        if any(
+            count
+            for name, count in result.updates.items()
+            if name == "optimizer" or name in self.model.optimizers
+        ):
+            self._record_step()
         self.iterations += 1
-        return loss
-
-    def make_closure(self, batch):
-        """Create an optimizer closure for the given batch.
-
-        Used by the standard (non-AMP, non-accumulation) training path.
-        Calls ``model.compute_loss(batch)`` so subclasses can override only
-        the loss computation without touching optimizer bookkeeping.
-        """
-
-        def closure():
-            self.model.required_optimizer.zero_grad()
-            loss = self._forward_loss(batch)
-            loss.backward()
-            if self.hyperparameters.max_grad_norm is not None:
-                ch.nn.utils.clip_grad_norm_(
-                    self.model.parameters(), self.hyperparameters.max_grad_norm
-                )
-            return loss
-
-        return closure
-
-    def _forward_loss(self, batch) -> ch.Tensor:
-        """Compute forward pass + regularization and return the scalar loss."""
-        loss = self.model.compute_loss(batch, *self._stage_args())
-        if loss.ndim > 0:
-            loss = loss.sum()
-        return loss + self.model.regularize(batch)
+        return result.loss
 
     def _stage_args(self) -> tuple:
         """Return the stage's criterion arguments, or none for the model's own."""
@@ -681,59 +795,40 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             return ()
         return (self._stage.criterion,)
 
-    def _optimizer_step(self) -> None:
-        """Perform the optimizer step, handling AMP and grad clipping."""
-        if self.hyperparameters.use_amp and self.scaler is not None:
-            if self.hyperparameters.max_grad_norm is not None:
-                self.scaler.unscale_(self.model.required_optimizer)
-                ch.nn.utils.clip_grad_norm_(
-                    self.model.parameters(), self.hyperparameters.max_grad_norm
-                )
-            self.scaler.step(self.model.required_optimizer)
-            self.scaler.update()
-        else:
-            self.model.required_optimizer.step()
-
-    def _schedule_step(self) -> None:
-        """Step the LR scheduler after each optimizer update.
-
-        Skips ``ReduceLROnPlateau`` schedulers, which require a validation
-        metric and are stepped separately in ``train_model`` after each
-        validation epoch.
-        """
-        if self.model.schedule is not None and not isinstance(
-            self.model.schedule, torch.optim.lr_scheduler.ReduceLROnPlateau
-        ):
-            self.model.schedule.step()
-
-    def _record_step(self, loss: ch.Tensor) -> None:
-        """Record the scalar loss, grad norm, and (when enabled) param vector.
+    def _record_step(self) -> None:
+        """Record the gradient norm and (when enabled) param vector.
 
         The gradient norm is computed and stored in ``_last_grad_norm`` every
         step so it is always available for logging. Parameter vector recording
         is skipped when ``record_params_every == 0`` (the default) to avoid
         materialising full-size tensors for large models.
         """
-        self.train_losses.append(loss.detach())
-
         self._last_grad_norm = self._compute_grad_norm()
 
         # Skip full parameter-vector operations for large models.
-        if self.hyperparameters.record_params_every == 0:
+        self.grad_norms.append(self._last_grad_norm)
+        if self.hp.record_params_every == 0:
             return
 
-        self.grad_norms.append(self._last_grad_norm)
-
-        param_vec = ch.nn.utils.parameters_to_vector(
-            [p.contiguous() for p in self.model.parameters() if p.requires_grad]
-        ).detach()
-        decay = self.hyperparameters.ema_decay
+        param_vec = self._param_vector()
+        decay = self.hp.ema_decay
         if self._ema_sum is None:
             self._ema_sum = ch.zeros_like(param_vec)
         self._ema_sum = decay * self._ema_sum + (1 - decay) * param_vec
         self._ema_steps += 1
-        if self.iterations % self.hyperparameters.record_params_every == 0:
+        # Sample history by completed updates even when batches accumulate.
+        if (self._ema_steps - 1) % self.hp.record_params_every == 0:
             self.param_history.append(param_vec)
+
+    def _param_vector(self) -> ch.Tensor:
+        """Return the trainable parameters as one detached vector."""
+        return utils.parameters_to_vector(
+            [p.contiguous() for p in self.model.parameters() if p.requires_grad]
+        ).detach()
+
+    def _recorded_params(self) -> Optional[ch.Tensor]:
+        """Return the current iterate, or None if the run records none."""
+        return self._param_vector() if self._ema_steps else None
 
     def _compute_grad_norm(self) -> float:
         """Compute the global L2 gradient norm without materialising the parameter vector.
@@ -760,59 +855,32 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         loss = self.model.compute_val_loss(batch, *self._stage_args())
         if loss.ndim > 0:
             loss = loss.sum(0)
-        self.val_losses.append(loss)
-        self.val_param_history_indices.append(len(self.param_history) - 1)
-        return loss
+        return loss.detach()
 
-    def _update_metric_meters(
-        self, metric_meters: dict[str, helpers.AverageMeter]
-    ) -> None:
-        """Accumulate per-batch model metrics into running averages.
+    def _stop_description(self) -> str:
+        """Return the budget reached and the criterion met, as recorded."""
+        parts = []
+        if self.limit is not None:
+            parts.append(f"limit {self.limit}")
+        if self.convergence is not None:
+            parts.append(str(self.convergence))
+        return ", ".join(parts)
 
-        Args:
-            metric_meters: Dict of metric name → AverageMeter, updated
-                in-place from ``model.batch_metrics()``.
-        """
-        for name, val in self.model.batch_metrics().items():
-            if name not in metric_meters:
-                metric_meters[name] = helpers.AverageMeter()
-            metric_meters[name].update(
-                val.item() if isinstance(val, ch.Tensor) else float(val)
-            )
+    def should_stop(self) -> bool:
+        """Check the iteration budget and the algorithm's step decision.
 
-    def should_stop(self):
-        """Return (stop, reason) based on current training state.
-
-        Called per step for iteration- and grad-norm-based criteria.
-        Epoch-level criteria (loss_tol, patience) are checked in
-        ``_check_epoch_stop`` after each full epoch. Also delegates to
-        ``model.should_stop()`` so algorithms can inject custom stopping
-        criteria (e.g. reward threshold in RL).
+        Records the budget reached in ``limit`` and the criterion met in
+        ``convergence``; both when they coincide on this step.
 
         Returns:
-            Tuple of (bool, Optional[StopReason]) where the second element
-            is the stop reason.
+            Whether to stop this run.
         """
-        if (
-            self.hyperparameters.iterations is not None
-            and self.iterations >= self.hyperparameters.iterations
-        ):
-            return True, constants.StopReason.MAX_ITERATIONS
+        if self.hp.iterations is not None and self.iterations >= self.hp.iterations:
+            self.limit = training.Limit.ITERATIONS
+        self.convergence = self.algorithm.after_step(self._last_step)
+        return self.limit is not None or self.convergence is not None
 
-        if self.hyperparameters.early_stopping and self.hyperparameters.grad_tol > 0:
-            window = max(1, self.hyperparameters.grad_tol_window)
-            if len(self.grad_norms) >= window:
-                smoothed = sum(self.grad_norms[-window:]) / window
-                if smoothed < self.hyperparameters.grad_tol:
-                    return True, constants.StopReason.GRAD_TOL
-
-        model_stop, _ = self.model.should_stop()
-        if model_stop:
-            return True, constants.StopReason.MODEL_STOP
-
-        return False, None
-
-    def _validate(self, val_loader: Optional[torch.utils.data.DataLoader]) -> None:
+    def _validate(self, val_loader: Optional[data.DataLoader]) -> None:
         """Run mid-epoch validation if the configured interval has been reached.
 
         No-op when the model is not training, ``val_loader`` is ``None``,
@@ -825,64 +893,54 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         if (
             not self.model.training
             or val_loader is None
-            or self.hyperparameters.val_interval is None
-            or self.iterations % self.hyperparameters.val_interval != 0
+            or self.hp.val_interval is None
+            or self.iterations % self.hp.val_interval != 0
         ):
             return
-        self.model.eval()
-        for val_batch in val_loader:
-            self.update_best(self.val_step(val_batch))
-        self.model.train()
-
-    def update_best(self, loss: Union[ch.Tensor, float]) -> None:
-        """Update the best-loss index and save model weights if loss is new minimum."""
-        loss_val = loss.item() if isinstance(loss, ch.Tensor) else float(loss)
-        best_val = (
-            None
-            if self._best_loss_index is None
-            else float(self.val_losses[self._best_loss_index])
+        self._emit(
+            "on_validation_start",
+            callbacks.ValidationStartEvent(self.epoch, self.iterations),
         )
-        if best_val is None or loss_val < best_val:
-            self._best_loss_index = len(self.val_losses) - 1
-            self._best_param_index = len(self.param_history) - 1
+        try:
+            loss, metrics = self._val_epoch(val_loader, end_of_epoch=False)
+        finally:
+            self.model.train()
+        self._emit(
+            "on_validation_end",
+            callbacks.ValidationEndEvent(self.epoch, self.iterations, loss, metrics),
+        )
+
+    def update_best(self, loss: ch.Tensor) -> None:
+        """Compare one validation pass with earlier passes at their own iterates."""
+        if (
+            self._best_index is None
+            or loss.item() < self.val_losses[self._best_index].item()
+        ):
+            self._best_index = len(self.val_losses) - 1
+            self._best_params = self._recorded_params()
             self._save_best_model_state()
 
     def _save_best_model_state(self) -> None:
         """Persist the current model weights as the best checkpoint.
 
-        Writes to disk when a checkpoint directory is available (via
-        ``checkpoint_dir`` or an attached cox store).  Falls back to an
+        Writes to disk when ``checkpoint_dir`` is set.  Falls back to an
         in-memory ``state_dict`` copy when ``record_params_every > 0``
         and no disk target is configured.  When neither condition holds the
         method is a no-op and only the loss/param indices are tracked.
         """
-        ckpt_dir = self._resolve_checkpoint_dir()
+        ckpt_dir = self.hp.checkpoint_dir
         if ckpt_dir is not None:
             ckpt_path = os.path.join(ckpt_dir, constants.CKPT_NAME_BEST)
             ch.save(self.model.state_dict(), ckpt_path)
             self._best_model_state = ckpt_path
             return
 
-        if self.hyperparameters.record_params_every > 0:
+        if self.hp.record_params_every > 0:
             self._best_model_state = copy.deepcopy(self.model.state_dict())
             return
 
         # Neither disk nor in-memory saving is active; track indices only.
         self._best_model_state = None
-
-    def _resolve_checkpoint_dir(self) -> Optional[str]:
-        """Return the directory for on-disk checkpoints, or None.
-
-        Prefers the explicitly configured ``checkpoint_dir`` arg; falls back
-        to ``store.path`` when a cox store is attached to the trainer.
-        The caller is responsible for ensuring the directory exists.
-        """
-        configured = getattr(self.hyperparameters, "checkpoint_dir", None)
-        if configured is not None:
-            return configured
-        if self.store is not None and hasattr(self.store, "path"):
-            return self.store.path
-        return None
 
     def _log_epoch_summary(
         self,
@@ -908,177 +966,212 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             f"loss={loss_.avg:.4f}{metrics_str}{grad_norm_str}"
         )
 
+    @ch.no_grad()
     def _val_epoch(
-        self, val_loader: Optional[torch.utils.data.DataLoader]
-    ) -> tuple[Optional[float], dict]:
-        """Run one validation epoch and return ``(val_loss, val_metrics)``.
-
-        Handles two cases:
-
-        * **DataLoader provided**: runs ``run_epoch(val_loader)`` and calls
-          ``update_best`` with the returned loss.
-        * **No DataLoader**: delegates to ``model.evaluate()``; if the result
-          contains a ``"loss"`` key the loss is recorded and ``update_best``
-          is called, otherwise ``(None, {})`` is returned.
-
-        In both cases ``ReduceLROnPlateau`` is stepped with the validation
-        loss when one is active.
-
-        Args:
-            val_loader: DataLoader for the validation set, or ``None``.
-
-        Returns:
-            Tuple of ``(val_loss, val_metrics)``.  ``val_loss`` is ``None``
-            when no DataLoader is provided and ``evaluate()`` returns no loss.
-        """
-        with ch.no_grad():
-            self.model.eval()
-            if val_loader is not None:
-                val_loss, val_metrics = self.run_epoch(val_loader)
-                self.update_best(val_loss)
-            else:
-                eval_metrics = self.model.evaluate()
-                if "loss" not in eval_metrics:
-                    return None, {}
-                raw = eval_metrics["loss"]
-                val_loss_t = (
-                    raw if isinstance(raw, ch.Tensor) else ch.tensor(float(raw))
-                )
-                self.val_losses.append(val_loss_t)
+        self,
+        val_loader: Optional[data.DataLoader],
+        *,
+        end_of_epoch: bool = True,
+    ) -> tuple[Optional[float], dict[str, float]]:
+        """Record one mean loss per validation pass, including interval checks."""
+        self.model.eval()
+        loss, metrics = self.run_epoch(val_loader)
+        if loss is not None:
+            observed = ch.tensor(loss, dtype=ch.float64)
+            self.val_losses.append(observed)
+            if self.param_history:
                 self.val_param_history_indices.append(len(self.param_history) - 1)
-                self.update_best(val_loss_t)
-                val_loss, val_metrics = val_loss_t.item(), {}
+            self.update_best(observed)
+            # Only the configured passes advance patience and the plateau.
+            if end_of_epoch == (self.hp.validation_pass == "epoch"):
+                self.epoch_val_losses.append(loss)
+                self.algorithm.after_validation(loss)
+                if not end_of_epoch and self.limit is None and self.convergence is None:
+                    self.convergence = self._check_early_stopping()
+        return loss, metrics
 
-        if isinstance(self.model.schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
-            self.model.schedule.step(val_loss)
+    def _check_early_stopping(
+        self, epoch_losses: Sequence[float] = ()
+    ) -> Optional[convergence.Convergence]:
+        """Return the epoch-level test met, if ``early_stopping`` runs them.
 
-        return val_loss, val_metrics
+        Args:
+            epoch_losses: Mean training losses, given only at an epoch's end.
+        """
+        if not self.hp.early_stopping:
+            return None
+        settled = convergence.check_epoch_loss(epoch_losses, self.hp.loss_tol)
+        return settled or convergence.check_patience(
+            self.epoch_val_losses, self.hp.patience
+        )
 
-    def _check_epoch_stop(self) -> bool:
-        """Check epoch-level stop criteria and set stop_reason if triggered.
+    def checkpoint_state(self) -> dict:
+        """Return a checkpoint a later run resumes from, bit for bit.
 
-        Compares consecutive epoch-level train losses for loss_tol and
-        counts epochs (not batches) for patience-based early stopping.
+        Holds the weights, every optimizer and scheduler by role, the
+        algorithm's and the model's own state, the progress counters and
+        histories, the best model, the random states (``model.generator``
+        and the global generator it seeded), the phase, and the position in
+        the epoch (``batch_in_epoch``: training batches already taken). A
+        resumed run skips them, so the loader must replay the same epoch
+        order, for instance by being seeded.
+
+        Valid at an epoch end and at an interval validation, not inside an
+        update or between the batches of an accumulated one.
 
         Returns:
-            True if a stop criterion was met.
-        """
-        if not self.hyperparameters.early_stopping:
-            return False
+            The checkpoint, to pass as ``checkpoint`` to ``run``.
 
+        Raises:
+            InvalidArgumentValueError: Without a running stage, inside an
+                update, mid-accumulation, or after an epoch's last batch
+                before its end.
+        """
+        if self._stage is None or self._algorithm is None:
+            raise errors.InvalidArgumentValueError(
+                "Checkpoint while a stage is running."
+            )
+        if self._in_step or not self._algorithm.at_boundary():
+            raise errors.InvalidArgumentValueError(
+                "Checkpoint between updates: this one is inside an update or "
+                "between the batches of an accumulated one."
+            )
         if (
-            self.hyperparameters.loss_tol is not None
-            and len(self.epoch_train_losses) > 1
+            self._in_epoch
+            and self.num_batches is not None
+            and self._epoch_batches >= self.num_batches
         ):
-            delta = abs(self.epoch_train_losses[-1] - self.epoch_train_losses[-2])
-            if delta < self.hyperparameters.loss_tol:
-                self.stop_reason = constants.StopReason.LOSS_TOL
-                return True
-
-        patience = self.hyperparameters.patience
-        if patience is not None and len(self.epoch_val_losses) > patience:
-            recent = self.epoch_val_losses[-patience - 1 :]
-            if recent[-1] > min(recent[:-1]):
-                self.stop_reason = constants.StopReason.EARLY_STOP
-                return True
-
-        return False
-
-    def _log_epoch(
-        self,
-        store: Store,
-        train_loss: float,
-        val_loss: Optional[float],
-        train_metrics: dict,
-        val_metrics: dict,
-    ) -> None:
-        """Build and append one training-log row to the cox store.
-
-        Lazily initializes the logs table on the first call so that
-        model-specific metric columns are included in the schema.
-
-        Args:
-            store: Cox store for experiment logging.
-            train_loss: Average training loss for the epoch.
-            val_loss: Average validation loss, or None if unavailable.
-            train_metrics: Model-reported train metrics for this epoch.
-            val_metrics: Model-reported validation metrics for this epoch.
-        """
-        self._init_logs_table(store, train_metrics, val_metrics)
-        row: dict = {
-            "epoch": self.epoch,
-            "train_loss": train_loss,
-            "val_loss": val_loss,
-            "time": time() - self.t_start,
+            raise errors.InvalidArgumentValueError(
+                "Checkpoint at the epoch's end, not after its last batch."
+            )
+        keys = constants.CheckpointKey
+        best = self._best_model_state
+        if isinstance(best, str):
+            best = ch.load(best, weights_only=True)
+        states: dict[str, object] = {constants.GLOBAL_STATE: rng.get_state()}
+        if self._in_epoch:
+            states[constants.EPOCH_STATE] = self._epoch_rng
+        if self.model.generator is not None:
+            states[constants.GENERATOR_STATE] = self.model.generator.get_state()
+        return {
+            keys.MODEL: copy.deepcopy(self.model.state_dict()),
+            keys.OPTIMIZERS: {
+                role: copy.deepcopy(optimizer.state_dict())
+                for role, optimizer in self.model.optimizers.items()
+            },
+            keys.SCHEDULERS: {
+                role: copy.deepcopy(schedule.state_dict())
+                for role, schedule in self.model.schedules.items()
+                if schedule is not None
+            },
+            keys.ALGORITHM: copy.deepcopy(self._algorithm.state_dict()),
+            keys.TRAINING_STATE: copy.deepcopy(self.model.training_state()),
+            keys.EPOCH: self.epoch - int(self._in_epoch),
+            keys.ITERATIONS: self.iterations,
+            keys.BATCH_IN_EPOCH: self._epoch_batches,
+            keys.PHASE: self._stage.name,
+            keys.PROGRESS: copy.deepcopy(
+                {name: getattr(self, name) for name in _PROGRESS_FIELDS}
+            ),
+            keys.BEST_MODEL: copy.deepcopy(best),
+            keys.RANDOM_STATES: states,
+            keys.EPOCH_MEANS: (
+                copy.deepcopy((vars(self._train_loss), self._meter_states()))
+                if self._in_epoch
+                else None
+            ),
+            keys.WARM_START: self._warm_run and self._warm_run.state_dict(),
+            keys.WARM_START_MODEL: self._warm_model,
+            keys.COMPLETED: [run.state_dict() for run in self._completed],
+            keys.POLICY: copy.deepcopy(self.phase_policy.state_dict()),
+            keys.STAGE_START: self._stage_start,
         }
-        row.update({f"train_{k}": float(v) for k, v in train_metrics.items()})
-        row.update({f"val_{k}": float(v) for k, v in val_metrics.items()})
-        store[constants.LOGS_TABLE].append_row(row)
 
-    def _init_logs_table(
-        self,
-        store: Store,
-        train_metrics: dict,
-        val_metrics: dict,
-    ) -> None:
-        """Create the training logs table with model-specific metric columns.
+    def _meter_states(self) -> dict[str, dict]:
+        """Return the training metrics' running sums and counts by name."""
+        return {name: vars(meter) for name, meter in self._train_meters.items()}
 
-        Called lazily before the first row is inserted so that the full
-        set of metric keys is known.  No-op if the table already exists.
+    def _resume(self, checkpoint: dict) -> None:
+        """Restore the stage's state from a checkpoint, before its first epoch.
 
-        Args:
-            store: Cox store for experiment logging.
-            train_metrics: Metrics dict from the current training epoch.
-            val_metrics: Metrics dict from the current validation epoch.
+        Raises:
+            ValueError: If the checkpoint was saved in another phase.
         """
-        if self._store_logs_ready:
+        keys = constants.CheckpointKey
+        phase = checkpoint.get(keys.PHASE)
+        if self._stage is not None and phase not in (None, self._stage.name):
+            raise ValueError(
+                f"the checkpoint was saved in {phase!r}; a resume begins in "
+                f"the phase it was saved in, not in {self._stage.name!r}."
+            )
+        self.model._load_checkpoint(checkpoint)  # pylint: disable=protected-access
+        self.epoch = checkpoint.get(keys.EPOCH, 0)
+        self.algorithm.load_state_dict(checkpoint.get(keys.ALGORITHM) or {})
+        self.iterations = checkpoint[keys.ITERATIONS]
+        self._skip_batches = checkpoint[keys.BATCH_IN_EPOCH]
+        for name, value in copy.deepcopy(checkpoint[keys.PROGRESS]).items():
+            setattr(self, name, value)
+        self._restore_limit()
+        self._restore_best(checkpoint.get(keys.BEST_MODEL))
+        self._restore_epoch_means(checkpoint.get(keys.EPOCH_MEANS))
+        states = checkpoint.get(keys.RANDOM_STATES) or {}
+        current = states.get(constants.GLOBAL_STATE)
+        if current is None:
             return
-        schema = {
-            "epoch": int,
-            "train_loss": float,
-            "val_loss": float,
-            "time": float,
-        }
-        schema.update({f"train_{k}": float for k in train_metrics})
-        schema.update({f"val_{k}": float for k in val_metrics})
-        store.add_table(constants.LOGS_TABLE, schema)
-        self._store_logs_ready = True
+        if self._skip_batches:
+            self._resume_rng = (states[constants.EPOCH_STATE], current)
+        else:
+            rng.set_state(current)
+
+    def _restore_limit(self) -> None:
+        """Meet the budget of a checkpoint saved as the stage ended."""
+        iterations, epochs = self.hp.iterations, self.hp.epochs
+        if iterations is not None and self.iterations >= iterations:
+            self.limit = training.Limit.ITERATIONS
+        elif epochs is not None and self.epoch >= epochs:
+            self.limit = training.Limit.EPOCHS
+
+    def _restore_epoch_means(self, means: Optional[tuple]) -> None:
+        """Take back the running means of the epoch the checkpoint was inside."""
+        if means is None:
+            return
+        loss, metrics = copy.deepcopy(means)
+        self._train_loss = helpers.AverageMeter()
+        vars(self._train_loss).update(loss)
+        self._train_meters = {}
+        for name, state in metrics.items():
+            self._train_meters[name] = helpers.AverageMeter()
+            vars(self._train_meters[name]).update(state)
+
+    def _restore_best(self, state: Optional[dict]) -> None:
+        """Take back the best model state, on disk when a directory is set."""
+        self._best_model_state = state
+        ckpt_dir = self.hp.checkpoint_dir
+        if state is not None and ckpt_dir is not None:
+            path = os.path.join(ckpt_dir, constants.CKPT_NAME_BEST)
+            ch.save(state, path)
+            self._best_model_state = path
+
+    def _save_due_checkpoint(self) -> None:
+        """Write a due periodic checkpoint once no update is half accumulated."""
+        if self._checkpoint_due and self.algorithm.at_boundary():
+            self._checkpoint_due = False
+            self._save_periodic_checkpoint()
 
     def _save_periodic_checkpoint(self) -> None:
-        """Write a full training checkpoint to disk for resumability.
+        """Write ``checkpoint_state`` to ``checkpoint_dir`` for resuming.
 
-        Saves model weights, optimizer state, scheduler state, epoch
-        counter, and the model's generator state.  Written to
-        ``checkpoint_dir`` (or ``store.path``) as ``CKPT_NAME_LATEST``.
+        Written as ``CKPT_NAME_LATEST`` after an epoch; a no-op without the
+        directory.
         """
-        ckpt_dir = self._resolve_checkpoint_dir()
+        ckpt_dir = self.hp.checkpoint_dir
         if ckpt_dir is None:
             return
-
-        checkpoint = {
-            constants.CheckpointKey.EPOCH: self.epoch,
-            constants.CheckpointKey.MODEL: self.model.state_dict(),
-            constants.CheckpointKey.OPTIMIZER: (
-                self.model.optimizer.state_dict()
-                if self.model.optimizer is not None
-                else None
-            ),
-            constants.CheckpointKey.SCHEDULER: (
-                self.model.schedule.state_dict()
-                if self.model.schedule is not None
-                else None
-            ),
-            constants.CheckpointKey.RANDOM_STATES: (
-                {}
-                if self.model.generator is None
-                else {constants.GENERATOR_STATE: self.model.generator.get_state()}
-            ),
-        }
         ckpt_path = os.path.join(ckpt_dir, constants.CKPT_NAME_LATEST)
-        ch.save(checkpoint, ckpt_path)
+        ch.save(self.checkpoint_state(), ckpt_path)
         self.logger.info(f"Saved checkpoint at epoch {self.epoch} to {ckpt_path}.")
 
-    def _finish_run(self, stage: Stage) -> RunResult:
+    def _finish_run(self, stage: training.Stage) -> training.RunResult:
         """Stack the run's histories and return its record."""
         self.stacked_train_losses = (
             ch.stack(self.train_losses) if self.train_losses else ch.tensor([])
@@ -1090,22 +1183,30 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             ch.stack(self.param_history) if self.param_history else ch.empty(0)
         )
         self.stacked_grad_norms = ch.tensor(self.grad_norms)
-        return RunResult(
-            stage=stage.name,
-            config=stage.config,
+        return training.RunResult(
+            stage=stage.kind,
+            phase=None if stage.warm_start else stage.phase,
+            algorithm=self.algorithm.describe(
+                None if stage.warm_start else self.phase_policy
+            ),
+            config=stage.config.model_copy(),
             param_history=self.stacked_param_history,
             train_losses=self.stacked_train_losses,
             val_losses=self.stacked_val_losses,
             grad_norms=self.stacked_grad_norms,
-            best_loss_index=self._best_loss_index,
-            best_param_index=self._best_param_index,
+            best_index=self._best_index,
+            best_params=self._best_params,
+            final_params=self._recorded_params(),
             ema_sum=self._ema_sum,
             ema_steps=self._ema_steps,
             iterations=self.iterations,
             epochs=self.epoch,
-            stop_reason=self.stop_reason,
             seconds=time() - self.t_start,
-            metrics=dict(self.model.run_metrics()),
+            metrics=dict(self.algorithm.run_metrics()),
+            updates=dict(self._updates),
+            update_times=ch.tensor(self._update_times, dtype=ch.float64),
+            limit=self.limit,
+            convergence=self.convergence,
         )
 
     def restore_best_weights(self) -> None:
@@ -1123,9 +1224,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             self.model.load_state_dict(self._best_model_state)
         self.logger.info("Restored model weights from best checkpoint.")
 
-    def eval_model(
-        self, loader: torch.utils.data.DataLoader, store: Optional[Store] = None
-    ):
+    @ch.no_grad()
+    def eval_model(self, loader: data.DataLoader, store: Optional[Store] = None):
         """Evaluate the model on a held-out set and return metrics.
 
         Args:
@@ -1190,3 +1290,20 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     def avg_params(self) -> Optional[ch.Tensor]:
         """Return the last run's averaged iterate, or None."""
         return self.result.avg_params if self.result else None
+
+
+def _saved_in_warm_start(checkpoint: dict) -> bool:
+    """Return whether a checkpoint was saved during a warm start."""
+    return (
+        checkpoint.get(constants.CheckpointKey.PHASE) == constants.StageKind.WARM_START
+    )
+
+
+def _count_batches(loader: Optional[data.DataLoader]) -> Optional[int]:
+    """Return the batches per epoch: one without a loader, None if unsized."""
+    if loader is None:
+        return 1
+    try:
+        return len(loader)
+    except TypeError:
+        return None

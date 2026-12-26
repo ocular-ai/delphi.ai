@@ -25,11 +25,11 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.autograd.functional
-import torch.nn.functional
+from torch.autograd import functional
+from torch.nn import functional as nn_functional
 
 from delphi.configs.stats.truncated import regression as regression_configs
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.stats.truncated import truncated_linear_regression
 from delphi.stats.truncated.tests import regression
 
@@ -517,7 +517,7 @@ _DYNAMICS: dict[str, Callable[[], regression.Simulation]] = {
     "5d_random_half_space": _dynamics_case(
         _symmetric_transition(5),
         _half_spaces(
-            torch.nn.functional.normalize(
+            nn_functional.normalize(
                 ch.randn(5, generator=ch.Generator().manual_seed(2)), dim=0
             )
         ),
@@ -634,9 +634,7 @@ def test_lds_2d_ball_removed():
 # descent steps on three quarters of them at a step above 1.
 @pytest.mark.long
 def test_lds_2d_no_truncation():
-    simulation = regression.simulate_dynamics(
-        _TRANSITION_2D, delphi.oracle.Identity(), 5000
-    )
+    simulation = regression.simulate_dynamics(_TRANSITION_2D, oracle.Identity(), 5000)
     _fit_dynamics(simulation, 0.065, 2.7)
 
 
@@ -658,7 +656,7 @@ def test_lds_10d_ball_removed():
 def test_dependent_alpha_unknown_raises():
     with pytest.raises(ValueError, match="alpha"):
         truncated_linear_regression.TruncatedLinearRegression(
-            delphi.oracle.Identity(), None, noise_var=1.0, dependent=True
+            oracle.Identity(), None, noise_var=1.0, dependent=True
         )
 
 
@@ -689,11 +687,9 @@ def test_dependent_step_is_an_online_newton_step():
     c_gamma near 0 puts the test's threshold above 1, so the gradient is the
     censor-oblivious one, and a huge c_s keeps the step inside the ellipsoid.
     """
-    simulation = regression.simulate_dynamics(
-        _TRANSITION_2D, delphi.oracle.Identity(), 400
-    )
+    simulation = regression.simulate_dynamics(_TRANSITION_2D, oracle.Identity(), 400)
     model = truncated_linear_regression.TruncatedLinearRegression(
-        delphi.oracle.Identity(),
+        oracle.Identity(),
         1.0,
         noise_var=1.0,
         dependent=True,
@@ -705,7 +701,7 @@ def test_dependent_step_is_an_online_newton_step():
     start = model.emp_start
     x, y = design[warmup][:, None], targets[warmup][:, None]
     sigma = model._sigma_0() + x @ x.T  # pylint: disable=protected-access
-    eta = model.hyperparameters.lr
+    eta = model.hp.optimizer.lr
     expected = start - eta * ch.linalg.solve(sigma, x @ (x.T @ start - y.T))  # pylint: disable=not-callable
     assert ch.allclose(model.Sigma, sigma)
     assert ch.allclose(model.weight.detach(), expected, atol=1e-5)
@@ -717,24 +713,31 @@ def test_a_config_instance_configures_like_its_dict_and_stays_unchanged():
     The instance is the generic regression config, a parent of the
     dynamical-system one the model needs.
     """
-    given = regression_configs.TruncatedRegressionConfig(lr=0.5, num_samples=50)
+    given = regression_configs.TruncatedRegressionConfig(
+        optimizer={"name": "sgd", "lr": 0.5}, num_samples=50
+    )
 
     def build(hyperparameters):
         return truncated_linear_regression.TruncatedLinearRegression(
-            delphi.oracle.Identity(),
+            oracle.Identity(),
             0.5,
             noise_var=1.0,
             dependent=True,
             hyperparameters=hyperparameters,
         )
 
-    from_instance = build(given).hyperparameters
-    assert from_instance == build({"lr": 0.5, "num_samples": 50}).hyperparameters
+    from_instance = build(given).hp
+    assert (
+        from_instance
+        == build({"optimizer": {"name": "sgd", "lr": 0.5}, "num_samples": 50}).hp
+    )
     assert isinstance(
         from_instance, regression_configs.TruncatedLinearDynamicalSystemConfig
     )
-    assert from_instance.lr != 0.5
-    assert given == regression_configs.TruncatedRegressionConfig(lr=0.5, num_samples=50)
+    assert from_instance.optimizer.lr != 0.5
+    assert given == regression_configs.TruncatedRegressionConfig(
+        optimizer={"name": "sgd", "lr": 0.5}, num_samples=50
+    )
 
 
 def _log_survival_mass(
@@ -835,11 +838,11 @@ def test_unknown_variance_covariance_inverts_the_exact_information():
     weight = ch.cat([model.avg_coef_.flatten(), model.avg_intercept_])
     natural_params = ch.cat([weight / variance, 1.0 / variance])
     design, y = _design_and_responses(simulation)
-    hessian = torch.autograd.functional.hessian(
+    hessian = functional.hessian(
         lambda theta: _truncated_nll_unknown_variance(theta, design, y, _UNION_2D),
         natural_params,
     )
-    jacobian = torch.autograd.functional.jacobian(
+    jacobian = functional.jacobian(
         lambda theta: ch.cat([theta[:-1], ch.ones(1)]) / theta[-1], natural_params
     )
     n = design.size(0)
@@ -856,7 +859,7 @@ def test_known_variance_covariance_inverts_the_exact_information():
     ).fit(simulation.X, simulation.y)
     weight = ch.cat([model.avg_coef_.flatten(), model.avg_intercept_]).double()
     design, y = _design_and_responses(simulation)
-    hessian = torch.autograd.functional.hessian(
+    hessian = functional.hessian(
         lambda theta: _truncated_nll_known_variance(
             theta, design, y, simulation.noise_var, _UNION_2D
         ),

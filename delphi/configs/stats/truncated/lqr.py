@@ -6,10 +6,10 @@ from typing import Optional
 
 import pydantic
 
-from delphi.configs.stats.truncated.linear import TruncatedLinearModelConfig
+from delphi.configs.stats.truncated import linear
 
 
-class TruncatedLQRConfig(TruncatedLinearModelConfig):
+class TruncatedLQRConfig(linear.TruncatedLinearModelConfig):
     """Configuration for truncated linear quadratic regulator estimation.
 
     Transcribed from TRUNC_LQR_DEFAULTS. R, U_A, U_B, delta and gamma were

@@ -3,8 +3,8 @@
 
 import pytest
 import torch as ch
-import torch.distributions
-import torch.distributions.kl
+from torch import distributions
+from torch.distributions import kl
 
 from delphi.distributions.truncated import truncated_normal
 from delphi.distributions.truncated.tests import helpers
@@ -28,7 +28,7 @@ ch.set_printoptions(precision=4, sci_mode=False)
 )
 def test_one_dimension(known):
     ch.manual_seed(0)
-    target = torch.distributions.MultivariateNormal(ch.zeros(1), ch.eye(1))
+    target = distributions.MultivariateNormal(ch.zeros(1), ch.eye(1))
     left = ch.tensor([0.0])
 
     def phi(x):
@@ -48,8 +48,6 @@ def test_one_dimension(known):
 
     hyperparameters = {
         "iterations": 1500,
-        "early_stopping": True,
-        "tol": 1e-3,
         "val_interval": 100,
     }
     truncated = helpers.build(
@@ -66,14 +64,12 @@ def test_one_dimension(known):
         )
 
     helpers.assert_recovers(
-        estimate=lambda name: torch.distributions.MultivariateNormal(
+        estimate=lambda name: distributions.MultivariateNormal(
             getattr(truncated, f"{name}_loc_") * emp_scale + emp_loc,
             getattr(truncated, f"{name}_covariance_matrix_") * emp_var,
         ),
-        divergence=lambda fitted: torch.distributions.kl.kl_divergence(fitted, target),
-        baseline=torch.distributions.MultivariateNormal(
-            emp_loc, target.covariance_matrix
-        ),
+        divergence=lambda fitted: kl.kl_divergence(fitted, target),
+        baseline=distributions.MultivariateNormal(emp_loc, target.covariance_matrix),
     )
 
 

@@ -14,11 +14,12 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
+from torch.distributions import kl
 
 from delphi.distributions.truncated import truncated_multinomial
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -26,7 +27,7 @@ _TRIALS = 10
 
 
 def multinomial_kl_divergence(
-    fitted: torch.distributions.Distribution, target: torch.distributions.Distribution
+    fitted: distributions.Distribution, target: distributions.Distribution
 ) -> ch.Tensor:
     """Return KL between two multinomials with the same trials.
 
@@ -42,9 +43,9 @@ def multinomial_kl_divergence(
         The KL divergence.
     """
     count = fitted.total_count  # type: ignore[attr-defined]
-    return count * torch.distributions.kl.kl_divergence(
-        torch.distributions.Categorical(fitted.probs),  # type: ignore[attr-defined]
-        torch.distributions.Categorical(target.probs),  # type: ignore[attr-defined]
+    return count * kl.kl_divergence(
+        distributions.Categorical(fitted.probs),  # type: ignore[attr-defined]
+        distributions.Categorical(target.probs),  # type: ignore[attr-defined]
     )
 
 
@@ -59,7 +60,7 @@ def _recovers(
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_multinomial.TruncatedMultinomial,
-        target=torch.distributions.Multinomial(_TRIALS, probs),
+        target=distributions.Multinomial(_TRIALS, probs),
         phi=phi,
         parameter="probs_",
         empirical=lambda s: (s.mean(0) / _TRIALS).clamp(min=1e-6),
@@ -67,7 +68,7 @@ def _recovers(
         pass_alpha=pass_alpha,
         baseline_must_fail=baseline_must_fail,
         model_args=(_TRIALS,),
-        rebuild=functools.partial(torch.distributions.Multinomial, _TRIALS),
+        rebuild=functools.partial(distributions.Multinomial, _TRIALS),
         divergence=multinomial_kl_divergence,
         known=known,
         unlearnable=True,
@@ -87,7 +88,7 @@ def test_three_categories_random_half_space(known):
     probs = ch.tensor([0.2, 0.3, 0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 3),
-        torch.distributions.Multinomial(_TRIALS, probs),
+        distributions.Multinomial(_TRIALS, probs),
         target_alpha=(0.10, 0.40),
         bounds=(-20.0, 20.0),
     )
@@ -98,7 +99,7 @@ def test_three_categories_random_half_space(known):
 def test_three_categories_identity(known):
     _recovers(
         probs=ch.tensor([0.2, 0.3, 0.5]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -111,7 +112,7 @@ def test_ten_categories_identity(known):
     probs = ch.linspace(1.0, 2.0, 10)
     _recovers(
         probs=probs / probs.sum(),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -124,7 +125,7 @@ def test_three_categories_small_mass(known):
     probs = ch.tensor([0.2, 0.3, 0.5])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Multinomial(_TRIALS, probs),
+        distributions.Multinomial(_TRIALS, probs),
         target_alpha=(0.005, 0.03),
         bounds=(-1.0, 11.0),
     )
@@ -137,7 +138,7 @@ def test_ten_categories_random_half_space(known):
     probs = probs / probs.sum()
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 10),
-        torch.distributions.Multinomial(_TRIALS, probs),
+        distributions.Multinomial(_TRIALS, probs),
         target_alpha=(0.10, 0.40),
         bounds=(-20.0, 20.0),
     )
@@ -153,14 +154,14 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_multinomial.TruncatedMultinomial,
         targets=(
-            torch.distributions.Multinomial(_TRIALS, ch.tensor([0.2, 0.3, 0.5])),
-            torch.distributions.Multinomial(_TRIALS, ch.tensor([0.4, 0.225, 0.375])),
+            distributions.Multinomial(_TRIALS, ch.tensor([0.2, 0.3, 0.5])),
+            distributions.Multinomial(_TRIALS, ch.tensor([0.4, 0.225, 0.375])),
         ),
         phi=lambda z: (z[:, 0] > 2.5) & (z[:, 0] < 4.5),
         parameter="probs_",
         empirical=lambda s: (s.mean(0) / _TRIALS).clamp(min=1e-6),
         model_args=(_TRIALS,),
-        rebuild=functools.partial(torch.distributions.Multinomial, _TRIALS),
+        rebuild=functools.partial(distributions.Multinomial, _TRIALS),
         divergence=multinomial_kl_divergence,
         known=known,
         unlearnable=True,
@@ -171,7 +172,7 @@ def test_unknown_truncation_raises():
     # Every sample sums to the trials, so no polynomial basis is independent
     # on them.
     ch.manual_seed(0)
-    target = torch.distributions.Multinomial(_TRIALS, ch.tensor([0.2, 0.3, 0.5]))
+    target = distributions.Multinomial(_TRIALS, ch.tensor([0.2, 0.3, 0.5]))
     sample = target.sample([500])
     model = truncated_multinomial.TruncatedMultinomial(None, _TRIALS)
     with pytest.raises(ValueError, match="truncation_set_degree"):
@@ -185,7 +186,7 @@ def test_twenty_categories_random_half_space():
     probs = probs / probs.sum()
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 20),
-        torch.distributions.Multinomial(_TRIALS, probs),
+        distributions.Multinomial(_TRIALS, probs),
         target_alpha=(0.10, 0.40),
         bounds=(-40.0, 40.0),
     )

@@ -2,10 +2,11 @@
 """Inverse Wishart distribution in natural parameterization, over vech rows."""
 
 import math
+from typing import Optional
 
 import torch as ch
-import torch.distributions
-import torch.distributions.constraints
+from torch import distributions
+from torch.distributions import constraints
 
 from delphi.probability.exponential_family import (
     exponential_family_distribution,
@@ -28,10 +29,12 @@ class InverseWishart(exponential_family_distribution.ExponentialFamilyDistributi
         scale: Scale matrix.
     """
 
-    arg_constraints = {"df": torch.distributions.constraints.positive}
-    support = torch.distributions.constraints.real_vector
+    arg_constraints = {"df": constraints.positive}
+    support = constraints.real_vector
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = False
+    ):
         """Initialize with natural parameter theta and the vech width dims."""
         self.dims = dims
         self.size = helpers.vech_side(dims)
@@ -39,7 +42,7 @@ class InverseWishart(exponential_family_distribution.ExponentialFamilyDistributi
         canonical = InverseWishart.to_canonical(theta)
         self.df = canonical[0]
         self.scale = helpers.unvech(canonical[1:], self.size)
-        super().__init__(event_shape=ch.Size([dims]), validate_args=False)
+        super().__init__(event_shape=ch.Size([dims]), validate_args=validate_args)
 
     @property
     def _natural_params(self) -> tuple[ch.Tensor]:
@@ -61,7 +64,7 @@ class InverseWishart(exponential_family_distribution.ExponentialFamilyDistributi
     def sample(self, sample_shape=ch.Size()) -> ch.Tensor:
         """Draw samples as vech rows, shaped ``sample_shape + (dims,)``."""
         with ch.no_grad():
-            precision = torch.distributions.Wishart(
+            precision = distributions.Wishart(
                 df=self.df, precision_matrix=self.scale, validate_args=False
             ).sample(sample_shape)
             return helpers.vech(ch.linalg.inv(precision))  # pylint: disable=not-callable

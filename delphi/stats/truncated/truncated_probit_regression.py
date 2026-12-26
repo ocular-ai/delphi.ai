@@ -1,13 +1,10 @@
 # Author: pstefanou12@
 """Truncated probit regression: Gaussian latent noise."""
 
-from delphi.stats.truncated import losses, sampling
-from delphi.stats.truncated.truncated_binary_regression import (
-    TruncatedBinaryRegression,
-)
+from delphi.stats.truncated import losses, sampling, truncated_binary_regression
 
 
-class TruncatedProbitRegression(TruncatedBinaryRegression):
+class TruncatedProbitRegression(truncated_binary_regression.TruncatedBinaryRegression):
     """Truncated probit regression, ``y = 1{w^T x + b + e >= 0}``, ``e ~ N(0, 1)``.
 
     Observed only where ``phi`` admits the latent; see
@@ -15,7 +12,7 @@ class TruncatedProbitRegression(TruncatedBinaryRegression):
     """
 
     noise = sampling.GAUSSIAN_NOISE
-    loss = losses.TruncatedProbitNLL
+    loss_function = losses.TruncatedProbitNLL
 
     def __str__(self):
         """Return a human-readable name for this model."""

@@ -2,9 +2,10 @@
 """Maxwell-Boltzmann distribution in natural parameterization."""
 
 import math
+from typing import Optional
 
 import torch as ch
-import torch.distributions.constraints
+from torch.distributions import constraints
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
@@ -19,14 +20,16 @@ class Maxwell(exponential_family_distribution.ExponentialFamilyDistribution):
         scale: Scale, one per coordinate.
     """
 
-    arg_constraints = {"scale": torch.distributions.constraints.positive}
-    support = torch.distributions.constraints.positive
+    arg_constraints = {"scale": constraints.positive}
+    support = constraints.positive
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
         self.scale = Maxwell.to_canonical(theta)
-        super().__init__(self.scale.shape)
+        super().__init__(self.scale.shape, validate_args=validate_args)
 
     @property
     def _natural_params(self) -> tuple[ch.Tensor]:

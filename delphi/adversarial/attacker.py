@@ -37,9 +37,10 @@ import time
 
 import dill
 import torch as ch
+from torch import nn
 
+from delphi import delphi
 from delphi.adversarial import attack_steps, layers
-from delphi.delphi import DelphiModel
 from delphi.utils import constants as consts
 from delphi.utils import helpers
 
@@ -131,7 +132,7 @@ LOGS_SCHEMA = {
 }
 
 
-class Attacker(ch.nn.Module):
+class Attacker(nn.Module):
     """
     Attacker class, used to make adversarial examples.
     This is primarily an internal class, you probably want to be looking at
@@ -240,7 +241,7 @@ class Attacker(ch.nn.Module):
         m = -1 if targeted else 1
 
         # Initialize step class and attacker criterion
-        criterion = ch.nn.CrossEntropyLoss(reduction="none")
+        criterion = nn.CrossEntropyLoss(reduction="none")
         step_class = STEPS[constraint] if isinstance(constraint, str) else constraint
         step = step_class(eps=eps, orig_input=orig_input, step_size=step_size)
 
@@ -356,7 +357,7 @@ class Attacker(ch.nn.Module):
         return adv_ret
 
 
-class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attributes,too-many-public-methods,abstract-method
+class AttackerModel(delphi.DelphiModel):  # pylint: disable=too-many-instance-attributes,too-many-public-methods,abstract-method
     """
     Wrapper class for adversarial attacks on models. Given any normal
     model (a ``ch.nn.Module`` instance), wrapping it in AttackerModel allows
@@ -373,6 +374,8 @@ class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attribute
     :doc:`our detailed walkthrough <../example_usage/input_space_manipulation>`.
     """
 
+    # TODO: #93 - Rename args to hyperparameters, as in every other model, and
+    # give the class a pydantic config, without which it cannot be built.
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         args,
@@ -405,7 +408,7 @@ class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attribute
         # run model in parallel model
         assert not hasattr(self.model, "module"), "model is already in DataParallel."
         if self.parallel and next(self.model.parameters()).is_cuda:
-            self._model = ch.nn.DataParallel(self.model, device_ids=self.dp_device_ids)
+            self._model = nn.DataParallel(self.model, device_ids=self.dp_device_ids)
 
     def __call__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -445,16 +448,16 @@ class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attribute
             with_image (bool) : if :samp:`False`, only return the model output
                 (even if :samp:`make_adv == True`).
         """
-        if self.hyperparameters.adv:
+        if self.hp.adv:
             attacker_kwargs = {
-                "constraint": self.hyperparameters.constraint,
-                "eps": self.hyperparameters.eps,
-                "step_size": self.hyperparameters.attack_lr,
-                "iterations": self.hyperparameters.attack_steps,
-                "random_start": self.hyperparameters.random_start,
+                "constraint": self.hp.constraint,
+                "eps": self.hp.eps,
+                "step_size": self.hp.attack_lr,
+                "iterations": self.hp.attack_steps,
+                "random_start": self.hp.random_start,
                 #                'custom_loss': self.adv_criterion,
-                "random_restarts": self.hyperparameters.random_restarts,
-                "use_best": bool(self.hyperparameters.use_best),
+                "random_restarts": self.hp.random_restarts,
+                "use_best": bool(self.hp.use_best),
             }
             assert target is not None
             # TODO: find a better way to do this --> inheritance weird here  # pylint: disable=fixme
@@ -514,13 +517,11 @@ class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attribute
 
         # regularizer
         self.reg_term = 0.0  # pylint: disable=attribute-defined-outside-init
-        if has_attr(self.hyperparameters, "regularizer") and isinstance(
-            self.model, ch.nn.Module
-        ):
-            self.reg_term = self.hyperparameters.regularizer(self.model, inp, targ)  # pylint: disable=attribute-defined-outside-init
+        if has_attr(self.hp, "regularizer") and isinstance(self.model, nn.Module):
+            self.reg_term = self.hp.regularizer(self.model, inp, targ)  # pylint: disable=attribute-defined-outside-init
 
         # calculate loss and regularize
-        loss = ch.nn.CrossEntropyLoss()(model_logits, targ)
+        loss = nn.CrossEntropyLoss()(model_logits, targ)
         loss = loss + self.reg_term
 
         # backprop if is train
@@ -534,8 +535,8 @@ class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attribute
 
         # calculate accuracy metrics
         maxk = min(5, model_logits.shape[-1])
-        if has_attr(self.hyperparameters, "custom_accuracy"):
-            prec1, prec5 = self.hyperparameters.custom_accuracy(model_logits, targ)  # pylint: disable=unsubscriptable-object
+        if has_attr(self.hp, "custom_accuracy"):
+            prec1, prec5 = self.hp.custom_accuracy(model_logits, targ)  # pylint: disable=unsubscriptable-object
         else:
             prec1, prec5 = helpers.accuracy(model_logits, targ, topk=(1, maxk))
             prec1, prec5 = prec1[0], prec5[0]  # pylint: disable=unsubscriptable-object
@@ -592,11 +593,9 @@ class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attribute
                 self.writer.add_scalar("_".join([loop_type, d]), v.avg, epoch)
 
         # check for logging/checkpoint
-        last_epoch = epoch == (self.hyperparameters.epochs - 1)
-        should_save_ckpt = (
-            epoch % self.hyperparameters.save_ckpt_iters == 0 or last_epoch
-        )
-        should_log = epoch % self.hyperparameters.log_iters == 0 or last_epoch
+        last_epoch = epoch == (self.hp.epochs - 1)
+        should_save_ckpt = epoch % self.hp.save_ckpt_iters == 0 or last_epoch
+        should_log = epoch % self.hp.log_iters == 0 or last_epoch
 
         # logging
         if should_log or should_save_ckpt:
@@ -612,7 +611,7 @@ class AttackerModel(DelphiModel):  # pylint: disable=too-many-instance-attribute
                 "schedule": (self.schedule and self.schedule.state_dict()),
                 "epoch": epoch + 1,
                 "amp": amp.state_dict()  # pylint: disable=undefined-variable  # noqa: F821
-                if self.hyperparameters.mixed_precision
+                if self.hp.mixed_precision
                 else None,
                 "prec1": self.val_top1.avg,
             }

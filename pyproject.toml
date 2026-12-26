@@ -68,7 +68,6 @@ requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.pytest.ini_options]
-filterwarnings = ["ignore::DeprecationWarning"]
 # Tests live beside the code they cover, named <module>_test.py, so both
 # the discovery pattern and the search root differ from the defaults.
 python_files = ["*_test.py"]

@@ -6,11 +6,11 @@ from typing import Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_weibull
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -66,7 +66,7 @@ def _recovers(
         set_tolerance: Bound on the learned set's error.
     """
     ch.manual_seed(0)
-    target = torch.distributions.Weibull(scale, concentration)
+    target = distributions.Weibull(scale, concentration)
     S, alpha, parent = helpers.generate_truncated_distribution_dataset(  # pylint: disable=invalid-name
         target, phi, 10000
     )
@@ -146,7 +146,7 @@ def test_two_dimensions_random_half_space(known):
     concentration, scale = ch.tensor([2.0, 2.0]), ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 2, 2),
-        torch.distributions.Weibull(scale, concentration),
+        distributions.Weibull(scale, concentration),
         bounds=(-25.0, 25.0),
     )
     _recovers(
@@ -167,7 +167,7 @@ def test_two_dimensions_random_disc_union(known):
     concentration, scale = ch.tensor([2.0, 2.0]), ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_disc_union, 1, 2, 6),
-        torch.distributions.Weibull(scale, concentration),
+        distributions.Weibull(scale, concentration),
         bounds=(1e-4, 1e3),
     )
     _recovers(
@@ -185,7 +185,7 @@ def test_one_dimension_identity(known):
     _recovers(
         concentration=ch.tensor([2.0]),
         scale=ch.tensor([1.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -198,7 +198,7 @@ def test_ten_dimensions_identity(known):
     _recovers(
         concentration=ch.tensor([2.0, 3.0, 1.0, 2.0, 1.0]).repeat(2),
         scale=ch.tensor([1.0, 2.0, 3.0, 1.0, 5.0]).repeat(2),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -214,7 +214,7 @@ def test_one_dimension_small_mass(known):
     # suite goes near it.
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Weibull(scale, concentration),
+        distributions.Weibull(scale, concentration),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 50.0),
     )
@@ -246,9 +246,9 @@ def test_indistinguishable_pair(known):
     for scale in scales:
         ch.manual_seed(0)
         sample = helpers.generate_truncated_distribution_dataset(
-            torch.distributions.Weibull(scale, concentration), phi, 10000
+            distributions.Weibull(scale, concentration), phi, 10000
         )
-        target = torch.distributions.Weibull(scale, concentration)
+        target = distributions.Weibull(scale, concentration)
         truncated = helpers.build(
             truncated_weibull.TruncatedWeibull,
             phi,

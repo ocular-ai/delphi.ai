@@ -6,8 +6,8 @@ from functools import partial
 from typing import Optional
 
 import torch as ch
-import torch.distributions.transforms
-import torch.nn
+from torch import nn
+from torch.distributions import transforms
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -60,9 +60,9 @@ class TruncatedInverseGamma(
             inverse_gamma.InverseGamma.calc_suff_stat,
         )
 
-    def _truncation_set_transform(self) -> torch.distributions.transforms.Transform:
+    def _truncation_set_transform(self) -> transforms.Transform:
         """Learn the set in log x, where the heavy right tail is tame."""
-        return torch.distributions.transforms.ExpTransform().inv
+        return transforms.ExpTransform().inv
 
     def _calc_emp_model(self):
         """Initialize theta at the MLE rate ``concentration / mean(1 / x)``."""
@@ -70,7 +70,7 @@ class TruncatedInverseGamma(
         self.emp_theta = inverse_gamma.InverseGamma.to_natural(
             self.concentration / (1.0 / dataset_s).mean(0)
         )
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Clamp theta to be strictly negative, so the rate is positive."""

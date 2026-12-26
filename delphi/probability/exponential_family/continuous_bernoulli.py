@@ -1,22 +1,26 @@
 # Author: pstefanou12@
 """Continuous Bernoulli distribution in natural parameterization."""
 
+from typing import Optional
+
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class ContinuousBernoulli(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.ContinuousBernoulli,
+    distributions.ContinuousBernoulli,
 ):
     """Continuous Bernoulli distribution parameterized by its logits."""
 
-    def __init__(self, theta: ch.Tensor, dims: int):
+    def __init__(
+        self, theta: ch.Tensor, dims: int, *, validate_args: Optional[bool] = None
+    ):
         """Initialize with natural parameter theta and dimension."""
         self.dims = dims
-        super().__init__(logits=theta)
+        super().__init__(logits=theta, validate_args=validate_args)
 
     @staticmethod
     def calc_suff_stat(x: ch.Tensor) -> ch.Tensor:

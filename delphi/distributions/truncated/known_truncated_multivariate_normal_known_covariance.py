@@ -6,7 +6,7 @@ from functools import partial
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import multivariate_normal
@@ -74,7 +74,7 @@ class KnownTruncationMultivariateNormalKnownCovariance(
         self.emp_theta = multivariate_normal_known_covariance.MultivariateNormalKnownCovariance.to_natural(
             emp_mean, self.covariance_matrix
         )
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
         with ch.no_grad():
             self.nll_init = self._compute_nll(self.emp_theta)
 
