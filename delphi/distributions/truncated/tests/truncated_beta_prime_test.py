@@ -175,9 +175,10 @@ def test_ten_dimensions_sum_threshold(known):
     )
 
 
-# Unknown truncation is flaky here: over seeds 0 to 14 at rho 0.3, six fits
-# stay too close to tell apart and one learned set misses by 0.36, as CI hit.
-# Rho 0.4, 0.5 and degree 2 or 6 fail as often or more.
+# On (0.3, 0.7) the shapes were barely identified: the exact truncated MLE of
+# an 80% split fell short of the separation floor on half the splits. On
+# (0.25, 1.0) its worst of 12 splits is 0.62 apart, and the naive fits 0.009.
+# Unknown truncation was flaky at (0.3, 0.7) over seeds 0 to 14 at rho 0.3.
 @pytest.mark.long
 @helpers.known_and_unknown(
     pytest.mark.xfail(
@@ -192,7 +193,7 @@ def test_indistinguishable_pair(known):
             _beta_prime(ch.tensor([2.0]), ch.tensor([3.0])),
             _beta_prime(ch.tensor([6.0]), ch.tensor([11.0])),
         ),
-        phi=lambda z: (z[:, 0] > 0.3) & (z[:, 0] < 0.7),
+        phi=lambda z: (z[:, 0] > 0.25) & (z[:, 0] < 1.0),
         parameter=("concentration1_", "concentration0_"),
         empirical=helpers.untruncated_mle(truncated_beta_prime.TruncatedBetaPrime),
         rebuild=_beta_prime,
