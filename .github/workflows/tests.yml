@@ -39,7 +39,7 @@ jobs:
       - name: Install dependencies
         run: just install
 
-      # Static gate: ruff format, ruff check, pylint --errors-only, mypy.
+      # Static gate: format check, lint (ruff, pylint) and type check.
       # The pre-push hooks run the same recipes on the pushed files only.
       - name: Static checks
         run: just check
