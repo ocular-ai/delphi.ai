@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -56,7 +56,7 @@ class TruncatedBeta(
         self.emp_theta = beta.Beta.to_natural(
             ch.cat([mean * common, (1 - mean) * common]).clamp(min=1e-3)
         )
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Clamp theta above -1, so both shape parameters are positive."""

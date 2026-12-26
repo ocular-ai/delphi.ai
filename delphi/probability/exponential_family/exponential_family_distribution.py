@@ -5,12 +5,10 @@ import abc
 from typing import Any
 
 import torch as ch
-import torch.distributions.exp_family
+from torch.distributions import exp_family
 
 
-class ExponentialFamilyDistribution(
-    torch.distributions.exp_family.ExponentialFamily, abc.ABC
-):
+class ExponentialFamilyDistribution(exp_family.ExponentialFamily, abc.ABC):
     """Abstract base class for exponential family distributions in natural parameterization."""
 
     @staticmethod

@@ -5,11 +5,11 @@ from typing import Generic, Optional
 
 import torch as ch
 
+from delphi import delphi
 from delphi.configs import base
-from delphi.delphi import DelphiModel
 
 
-class Distribution(DelphiModel[base.ConfigT], Generic[base.ConfigT]):  # pylint: disable=abstract-method
+class Distribution(delphi.DelphiModel[base.ConfigT], Generic[base.ConfigT]):  # pylint: disable=abstract-method
     """Parent class for distribution models."""
 
     def __init__(

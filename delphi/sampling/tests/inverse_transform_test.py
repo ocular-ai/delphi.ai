@@ -6,7 +6,7 @@ import math
 import pydantic
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.configs.sampling import inverse_transform as inverse_transform_configs
 from delphi.sampling import inverse_transform
@@ -14,7 +14,7 @@ from delphi.sampling import inverse_transform
 
 def test_draws_lie_in_the_box_with_its_mass():
     ch.manual_seed(0)
-    dist = torch.distributions.Normal(ch.zeros(2), ch.ones(2))
+    dist = distributions.Normal(ch.zeros(2), ch.ones(2))
     config = inverse_transform_configs.InverseTransformSamplingConfig(
         lower=ch.tensor([-1.0, 0.0]), upper=ch.tensor([1.0, math.inf])
     )

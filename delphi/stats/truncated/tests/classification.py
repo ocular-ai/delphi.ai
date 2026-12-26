@@ -17,10 +17,10 @@ import math
 from typing import Optional, Union
 
 import torch as ch
-import torch.distributions
-import torch.nn.functional
+from torch import distributions
+from torch.nn import functional
 
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.stats.truncated import sampling
 from delphi.utils import constants
 
@@ -353,9 +353,7 @@ def _survivors(
         The first n survivors' covariates and latents.
     """
     ch.manual_seed(seed)
-    sampler = ch.distributions.MultivariateNormal(
-        ch.zeros(covariance.size(0)), covariance
-    )
+    sampler = distributions.MultivariateNormal(ch.zeros(covariance.size(0)), covariance)
     kept_X: list[ch.Tensor] = []  # pylint: disable=invalid-name
     kept_z: list[ch.Tensor] = []
     survived = 0
@@ -439,18 +437,18 @@ def simulate_multinomial(  # pylint: disable=too-many-arguments
     weight, bias = ch.tensor(coef), ch.tensor(intercept)
 
     def logits(X: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
-        return torch.nn.functional.pad(X @ weight.T + bias, (1, 0))
+        return functional.pad(X @ weight.T + bias, (1, 0))
 
     def latent(X: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
         mean = logits(X)
-        return mean + torch.distributions.Gumbel(0.0, 1.0).sample(mean.shape)
+        return mean + distributions.Gumbel(0.0, 1.0).sample(mean.shape)
 
     covariance = ch.eye(weight.size(1)) if covariance is None else covariance
     X, z = _survivors(latent, phi, n, covariance, seed)  # pylint: disable=invalid-name
     # Forked so the population leaves the fit's random draws as they were.
     with ch.random.fork_rng():
         population_X, population_z = _survivors(  # pylint: disable=invalid-name
-            latent, delphi.oracle.Identity(), _POPULATION, covariance, seed + 1
+            latent, oracle.Identity(), _POPULATION, covariance, seed + 1
         )
     return Simulation(
         X=X,
@@ -505,7 +503,7 @@ def multinomial_probabilities(
     intercept: ch.Tensor,
 ) -> ch.Tensor:
     """Return untruncated ``P(y = k | x)`` under (coef, intercept), (n, K)."""
-    logits = torch.nn.functional.pad(X @ coef.T + intercept, (1, 0))
+    logits = functional.pad(X @ coef.T + intercept, (1, 0))
     return ch.softmax(logits.double(), dim=1)
 
 

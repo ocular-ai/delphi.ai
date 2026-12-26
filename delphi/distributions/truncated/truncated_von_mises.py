@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -71,7 +71,7 @@ class TruncatedVonMises(
         self.emp_theta = von_mises.VonMises.to_natural(
             ch.cat([ch.atan2(sin, cos), concentration])
         )
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def __str__(self):
         """Return a human-readable name for this distribution."""

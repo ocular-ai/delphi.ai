@@ -4,14 +4,14 @@
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class Chi2(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Chi2,
+    distributions.Chi2,
 ):
     """Chi-squared distribution parameterized by ``df / 2 - 1``."""
 

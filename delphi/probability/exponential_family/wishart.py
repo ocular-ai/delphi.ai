@@ -5,7 +5,7 @@ import math
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 from delphi.utils import helpers
@@ -13,7 +13,7 @@ from delphi.utils import helpers
 
 class Wishart(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Wishart,
+    distributions.Wishart,
 ):
     """Wishart distribution whose samples are the lower triangles of matrices.
 

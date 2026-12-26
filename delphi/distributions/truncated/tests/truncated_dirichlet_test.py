@@ -10,11 +10,11 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_dirichlet
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -30,7 +30,7 @@ def _recovers(
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_dirichlet.TruncatedDirichlet,
-        target=torch.distributions.Dirichlet(concentration),
+        target=distributions.Dirichlet(concentration),
         phi=phi,
         parameter="concentration_",
         empirical=helpers.untruncated_mle(truncated_dirichlet.TruncatedDirichlet),
@@ -58,7 +58,7 @@ def test_three_categories_random_half_space(known):
     concentration = ch.tensor([2.0, 3.0, 4.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 0, 3),
-        torch.distributions.Dirichlet(concentration),
+        distributions.Dirichlet(concentration),
         target_alpha=(0.15, 0.25),
         bounds=(-2.0, 2.0),
     )
@@ -79,7 +79,7 @@ def test_three_categories_triangle(known):
 def test_three_categories_identity(known):
     _recovers(
         concentration=ch.tensor([2.0, 3.0, 4.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -91,7 +91,7 @@ def test_three_categories_identity(known):
 def test_ten_categories_identity(known):
     _recovers(
         concentration=ch.linspace(1.0, 5.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -104,7 +104,7 @@ def test_three_categories_small_mass(known):
     concentration = ch.tensor([2.0, 3.0, 4.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Dirichlet(concentration),
+        distributions.Dirichlet(concentration),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 1.0),
     )
@@ -123,7 +123,7 @@ def test_ten_categories_norm_threshold(known):
     concentration = ch.linspace(1.0, 5.0, 10)
     calibrated = truncation_sets.calibrate(
         truncation_sets.norm_threshold,
-        torch.distributions.Dirichlet(concentration),
+        distributions.Dirichlet(concentration),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 1.0),
     )
@@ -139,8 +139,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_dirichlet.TruncatedDirichlet,
         targets=(
-            torch.distributions.Dirichlet(ch.tensor([2.0, 3.0, 4.0])),
-            torch.distributions.Dirichlet(ch.tensor([5.0, 3.0, 4.0])),
+            distributions.Dirichlet(ch.tensor([2.0, 3.0, 4.0])),
+            distributions.Dirichlet(ch.tensor([5.0, 3.0, 4.0])),
         ),
         phi=lambda z: (z[:, 0] > 0.25) & (z[:, 0] < 0.35),
         parameter="concentration_",
@@ -153,7 +153,7 @@ def test_indistinguishable_pair(known):
 def test_unknown_truncation_raises():
     # Every sample sums to one, so no polynomial basis is independent on them.
     ch.manual_seed(0)
-    sample = torch.distributions.Dirichlet(ch.tensor([2.0, 3.0, 4.0])).sample([500])
+    sample = distributions.Dirichlet(ch.tensor([2.0, 3.0, 4.0])).sample([500])
     model = truncated_dirichlet.TruncatedDirichlet(None)
     with pytest.raises(ValueError, match="truncation_set_degree"):
         model.fit(sample[sample[:, 0] > 0.3])
@@ -165,7 +165,7 @@ def test_twenty_categories_norm_threshold():
     concentration = ch.linspace(1.0, 5.0, 20)
     calibrated = truncation_sets.calibrate(
         truncation_sets.norm_threshold,
-        torch.distributions.Dirichlet(concentration),
+        distributions.Dirichlet(concentration),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 1.0),
     )

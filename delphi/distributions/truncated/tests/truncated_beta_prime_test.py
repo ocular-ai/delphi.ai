@@ -9,7 +9,7 @@ import torch as ch
 
 from delphi.distributions.truncated import truncated_beta_prime
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 from delphi.probability.exponential_family import beta_prime
 
 ch.set_printoptions(precision=4, sci_mode=False)
@@ -111,7 +111,7 @@ def test_one_dimension_identity(known):
     _recovers(
         concentration1=ch.tensor([3.0]),
         concentration0=ch.tensor([4.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,
@@ -123,7 +123,7 @@ def test_ten_dimensions_identity(known):
     _recovers(
         concentration1=ch.linspace(1.5, 5.0, 10),
         concentration0=ch.linspace(3.0, 8.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         pass_alpha=False,
         baseline_must_fail=False,
         known=known,

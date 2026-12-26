@@ -6,11 +6,11 @@ from typing import Any, Optional
 
 import pytest
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.distributions.truncated import truncated_exponential
 from delphi.distributions.truncated.tests import helpers, truncation_sets
-import delphi.oracle
+from delphi.oracles import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -26,7 +26,7 @@ def _recovers(
 ) -> None:
     helpers.assert_family_recovers(
         model_class=truncated_exponential.TruncatedExponential,
-        target=torch.distributions.Exponential(rate),
+        target=distributions.Exponential(rate),
         phi=phi,
         parameter="rate_",
         empirical=lambda s: 1.0 / s.mean(0),
@@ -53,7 +53,7 @@ def test_two_dimensions(known):
     rate = ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.15, 0.25),
     )
     _recovers(
@@ -68,13 +68,13 @@ def test_twenty_dimensions(known):
     rate = 2 * ch.ones(20)
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.15, 0.25),
     )
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"iterations": 1500, "lr": 1e-1},
+        hyperparameters={"iterations": 1500, "optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -84,7 +84,7 @@ def test_two_dimensions_random_half_space(known):
     rate = ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_half_space, 1, 2),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         bounds=(-25.0, 25.0),
     )
     _recovers(
@@ -102,7 +102,7 @@ def test_two_dimensions_random_ellipsoid(known):
     rate = ch.tensor([1.0, 2.0])
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.random_ellipsoid, 0, 2),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         bounds=(1e-4, 1e4),
     )
     # A bounded set leaves the empirical rate far from the truth, so the lr
@@ -110,7 +110,11 @@ def test_two_dimensions_random_ellipsoid(known):
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"iterations": 5000, "lr": 1e-1, "truncation_set_rho": 0.25},
+        hyperparameters={
+            "iterations": 5000,
+            "optimizer": {"name": "sgd", "lr": 1e-1},
+            "truncation_set_rho": 0.25,
+        },
         known=known,
         unknown_tolerances={"ema": 0.35, "avg": 0.35},
     )
@@ -120,7 +124,7 @@ def test_two_dimensions_random_ellipsoid(known):
 def test_one_dimension_identity(known):
     _recovers(
         rate=ch.tensor([1.0]),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -132,7 +136,7 @@ def test_one_dimension_identity(known):
 def test_ten_dimensions_identity(known):
     _recovers(
         rate=ch.linspace(1.0, 2.0, 10),
-        phi=delphi.oracle.Identity(),
+        phi=oracle.Identity(),
         hyperparameters={"iterations": 1500},
         pass_alpha=False,
         baseline_must_fail=False,
@@ -147,14 +151,14 @@ def test_ten_dimensions_sum_threshold(known):
     # coordinate instead of one.
     calibrated = truncation_sets.calibrate(
         truncation_sets.sum_threshold,
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 200.0),
     )
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"lr": 1e-1},
+        hyperparameters={"optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -167,7 +171,7 @@ def test_one_dimension_small_mass(known):
     # suite goes near it.
     calibrated = truncation_sets.calibrate(
         functools.partial(truncation_sets.coordinate_threshold, 0),
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.008, 0.02),
         bounds=(0.0, 50.0),
     )
@@ -187,14 +191,17 @@ def test_ten_dimensions_norm_threshold(known):
     # Couples every coordinate like the sum does, and also excludes the mode.
     calibrated = truncation_sets.calibrate(
         truncation_sets.norm_threshold,
-        torch.distributions.Exponential(rate),
+        distributions.Exponential(rate),
         target_alpha=(0.15, 0.25),
         bounds=(0.0, 100.0),
     )
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"lr": 1e-1, "truncation_set_rho": 0.5},
+        hyperparameters={
+            "optimizer": {"name": "sgd", "lr": 1e-1},
+            "truncation_set_rho": 0.5,
+        },
         known=known,
     )
 
@@ -202,7 +209,7 @@ def test_ten_dimensions_norm_threshold(known):
 def test_unit_alpha_is_rejected():
     with pytest.raises(ValueError, match="nothing was truncated"):
         truncated_exponential.TruncatedExponential(
-            delphi.oracle.Identity(),
+            oracle.Identity(),
             alpha=1.0,
             hyperparameters={"iterations": 10},
         )
@@ -220,8 +227,8 @@ def test_indistinguishable_pair(known):
     helpers.assert_family_distinguishes(
         model_class=truncated_exponential.TruncatedExponential,
         targets=(
-            torch.distributions.Exponential(ch.tensor([0.5])),
-            torch.distributions.Exponential(ch.tensor([1.5])),
+            distributions.Exponential(ch.tensor([0.5])),
+            distributions.Exponential(ch.tensor([1.5])),
         ),
         phi=lambda z: (z[:, 0] > 1.0) & (z[:, 0] < 1.5),
         parameter="rate_",
@@ -233,7 +240,7 @@ def test_indistinguishable_pair(known):
 def test_hessian_refuses_a_theta_with_no_mass_on_the_set():
     ch.manual_seed(0)
     sample = helpers.generate_truncated_distribution_dataset(
-        torch.distributions.Exponential(ch.tensor([1.0])), lambda z: z[:, 0] > 0.5, 2000
+        distributions.Exponential(ch.tensor([1.0])), lambda z: z[:, 0] > 0.5, 2000
     )
     model = truncated_exponential.TruncatedExponential(
         lambda z: z[:, 0] > 0.5,
@@ -248,7 +255,7 @@ def test_hessian_refuses_a_theta_with_no_mass_on_the_set():
 
 def test_unknown_truncation_adopts_the_learned_set():
     ch.manual_seed(0)
-    target = torch.distributions.Exponential(ch.tensor([1.0]))
+    target = distributions.Exponential(ch.tensor([1.0]))
     sample = helpers.generate_truncated_distribution_dataset(
         target, lambda z: z[:, 0] > 1.0, 2000
     )
@@ -260,7 +267,7 @@ def test_unknown_truncation_adopts_the_learned_set():
             "truncation_set_degree": 3,
         },
     ).fit(sample.S)
-    assert isinstance(model.truncation_set_, delphi.oracle.PolynomialThreshold)
+    assert isinstance(model.truncation_set_, oracle.PolynomialThreshold)
     assert model.phi is model.truncation_set_
     assert model.truncation_set_.polynomial.degree == 3
     fitted = model.train_loader_.dataset.S.size(0) + model.val_loader_.dataset.S.size(0)

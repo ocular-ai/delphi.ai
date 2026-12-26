@@ -4,14 +4,14 @@
 from typing import Optional
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class LogNormal(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.LogNormal,
+    distributions.LogNormal,
 ):
     """Log-normal distribution parameterized by natural parameters.
 

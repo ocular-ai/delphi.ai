@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import (
@@ -58,7 +58,7 @@ class TruncatedGammaUnknownConcentration(
                 ch.cat([mean**2 / var, mean / var]).clamp(min=1e-3)
             )
         )
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Keep the shape positive and the negated rate negative."""

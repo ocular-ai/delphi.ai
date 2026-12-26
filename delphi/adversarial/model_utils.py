@@ -7,12 +7,12 @@ import os
 
 import dill
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.adversarial import attacker
 
 
-class DummyModel(torch.nn.Module):
+class DummyModel(nn.Module):
     """A thin wrapper that ignores extra forward arguments."""
 
     def __init__(self, model):

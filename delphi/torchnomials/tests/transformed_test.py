@@ -2,12 +2,11 @@
 """Tests for polynomial families in transformed coordinates."""
 
 import torch as ch
-import torch.distributions
-import torch.distributions.transforms
+from torch.distributions import transforms
 
 from delphi.torchnomials import hermite, transformed
 
-_LOG = torch.distributions.transforms.ExpTransform().inv
+_LOG = transforms.ExpTransform().inv
 
 
 def test_basis_is_the_base_basis_at_the_transformed_points():

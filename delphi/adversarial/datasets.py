@@ -8,7 +8,7 @@ Currently supported datasets:
 
 import numpy as np
 import torch as ch
-import torch.utils.data
+from torch.utils import data
 from torchvision import datasets
 
 from delphi.adversarial import data_augmentation as da
@@ -222,7 +222,7 @@ class DataSet:
                 else:
                     subset = np.arange(train_sample_count - subset, train_sample_count)
 
-                train_set = torch.utils.data.Subset(train_set, subset)
+                train_set = data.Subset(train_set, subset)
         else:
             custom_class_args = self.__dict__.get("custom_class_args")
             if custom_class_args is None:
@@ -246,7 +246,7 @@ class DataSet:
                         **custom_class_args,
                     )
         if train_set is not None:
-            train_loader = torch.utils.data.DataLoader(
+            train_loader = data.DataLoader(
                 train_set,
                 batch_size=batch_size,
                 shuffle=shuffle,
@@ -255,7 +255,7 @@ class DataSet:
             )
 
         if test_set is not None:
-            test_loader = torch.utils.data.DataLoader(
+            test_loader = data.DataLoader(
                 test_set,
                 batch_size=val_batch_size,
                 num_workers=workers,
@@ -352,5 +352,5 @@ class ImageNet(DataSet):
 DATASETS = {
     "imagenet": ImageNet,
     "cifar": CIFAR,
-    "tensor": torch.utils.data.TensorDataset,
+    "tensor": data.TensorDataset,
 }

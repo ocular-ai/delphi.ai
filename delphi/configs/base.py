@@ -6,6 +6,8 @@ concerns, and is what every config the delphi model and trainer consume
 derives from.
 """
 
+from __future__ import annotations
+
 from collections.abc import Mapping
 from typing import Any, Literal, Optional, TypeVar, Union
 import warnings
@@ -13,8 +15,8 @@ import warnings
 import pydantic
 
 from delphi.base import errors
-from delphi.configs.dataset import DatasetConfig
-from delphi.configs.optimizers import OptimizerConfig
+from delphi.configs import dataset, optimizers, stopping
+from delphi.utils import constants
 
 
 class WarmStartConfig(pydantic.BaseModel):
@@ -80,13 +82,19 @@ class TrainerConfig(WarmStartConfig):
         avg_burn_in: Fraction of recorded iterates discarded before
             averaging, so the average covers only the tail of the run.
         tol: Convergence tolerance.
-        early_stopping: Enable early stopping based on loss_tol / patience.
+        early_stopping: Run the default early-stopping criteria: the
+            optimizer's gradient-norm or loss-change test, ``loss_tol`` and
+            ``patience``. Convergence tests such as Newton's always run.
+            Warns when none of these is set, since nothing would stop.
         disable_no_grad: Disable torch.no_grad during validation.
         val_interval: Step frequency for mid-epoch validation; None disables it.
         patience: Early-stopping patience in epochs without improvement.
-        grad_tol: Gradient norm threshold for stopping.
-        grad_tol_window: Window size for smoothed gradient norm stopping check.
+        grad_tol: Threshold of the default ``GradientNorm`` criterion; 0
+            leaves it out.
+        grad_tol_window: Window of the default ``GradientNorm`` criterion.
         loss_tol: Epoch-level loss improvement tolerance for early stopping.
+        stop: Explicit stopping criteria, replacing the optimizer's defaults.
+            They run regardless of ``early_stopping``; the first met stops.
         log_every: Logging frequency in steps.
         max_grad_norm: Maximum gradient norm for clipping; None disables it.
         tqdm: Enable tqdm progress bars.
@@ -101,6 +109,13 @@ class TrainerConfig(WarmStartConfig):
         checkpoint_every: Epoch frequency for periodic checkpoints; 0 disables.
         max_phases: Cap on training phases; None leaves the model's
             ``post_phase_hook`` to end them.
+        callbacks: Built-in callbacks, each a name or a mapping with a
+            ``name`` and options, e.g. ``["progress", {"name": "store",
+            "path": "runs/a"}]``. They run before any passed to ``fit``.
+        record_times: Record the wall time of each committed update.
+        validation_pass: Which validation passes advance patience and the
+            plateau scheduler: ``"epoch"`` for end-of-epoch passes or
+            ``"interval"`` for those every ``val_interval`` steps.
     """
 
     model_config = pydantic.ConfigDict(extra="ignore")
@@ -118,6 +133,7 @@ class TrainerConfig(WarmStartConfig):
     grad_tol: float = pydantic.Field(default=0.0, ge=0.0)
     grad_tol_window: int = pydantic.Field(default=1, ge=1)
     loss_tol: Optional[float] = None
+    stop: Optional[list[stopping.Stop]] = None
     log_every: int = pydantic.Field(default=50, ge=1)
     max_grad_norm: Optional[float] = None
     tqdm: bool = False
@@ -129,8 +145,38 @@ class TrainerConfig(WarmStartConfig):
     checkpoint_dir: Optional[str] = None
     checkpoint_every: int = pydantic.Field(default=0, ge=0)
     max_phases: Optional[int] = pydantic.Field(default=None, ge=1)
+    callbacks: list[Union[str, dict[str, Any]]] = pydantic.Field(default_factory=list)
+    record_times: bool = False
+    validation_pass: Literal["epoch", "interval"] = "epoch"
 
-    def warm_start_overlay(self) -> "TrainerConfig":
+    @pydantic.field_validator("stop", mode="before")
+    @classmethod
+    def expand_criterion_names(cls, value: Any) -> Any:
+        """Let a bare criterion name stand for its default section."""
+        if isinstance(value, (list, tuple)):
+            return [stopping.named(item) for item in value]
+        return value
+
+    @pydantic.field_validator("callbacks")
+    @classmethod
+    def check_callback_names(
+        cls, value: list[Union[str, dict[str, Any]]]
+    ) -> list[Union[str, dict[str, Any]]]:
+        """Reject a callback name that is not a built-in."""
+        # Imported here because delphi.callbacks reaches the trainer's types.
+        from delphi import callbacks  # pylint: disable=import-outside-toplevel
+
+        callbacks.check_named(value)
+        return value
+
+    @pydantic.model_validator(mode="after")
+    def check_interval_passes_exist(self) -> TrainerConfig:
+        """Reject interval validation passes without an interval."""
+        if self.validation_pass == "interval" and self.val_interval is None:
+            raise ValueError("validation_pass='interval' needs val_interval.")
+        return self
+
+    def warm_start_overlay(self) -> TrainerConfig:
         """Return this config with the warm-start section applied.
 
         Returns:
@@ -147,7 +193,9 @@ class TrainerConfig(WarmStartConfig):
         return self.model_copy(update=update)
 
 
-class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
+class DelphiConfig(
+    TrainerConfig, optimizers.OptimizerFieldsConfig, dataset.DatasetConfig
+):
     """Base for every config the delphi model and trainer consume.
 
     Combining the three concerns here is what lets ``DelphiModel`` read optimizer,
@@ -156,27 +204,116 @@ class DelphiConfig(TrainerConfig, OptimizerConfig, DatasetConfig):
     and every read had to go through ``getattr(..., default)``.
     """
 
+    @pydantic.model_validator(mode="after")
+    def validate_training(self) -> DelphiConfig:
+        """Resolve the optimizer sections and reject incompatible choices.
+
+        Raises:
+            ValueError: For Newton or LBFGS with AMP or accumulation, Newton
+                with gradient clipping, or both an iteration and an epoch
+                budget.
+        """
+        self.resolve_optimizers()
+        closure_methods = (
+            constants.OptimizerType.NEWTON,
+            constants.OptimizerType.LBFGS,
+        )
+        if any(
+            section.name in closure_methods
+            for section in self.optimizer_sections.values()
+        ) and (self.use_amp or self.accumulate_grad_batches != 1):
+            raise ValueError(
+                "Newton and LBFGS need closures. Disable AMP and set "
+                "accumulate_grad_batches=1."
+            )
+        if self.max_grad_norm is not None and self._newton_config() is not None:
+            raise ValueError(
+                "Newton measures convergence by its gradient, which "
+                "max_grad_norm would clip; damping already limits its steps."
+            )
+        if (
+            {"epochs", "iterations"} <= self.model_fields_set
+            and self.epochs is not None
+            and self.iterations is not None
+        ):
+            raise ValueError("set one budget, epochs or iterations, not both.")
+        return self
+
+    def training_config(self: ConfigT) -> ConfigT:
+        """Fill only omitted training fields, preserving explicit choices and their provenance.
+
+        Returns:
+            The resolved configuration for this procedure. A Newton solve uses
+            full batches and a unit step unless explicitly configured otherwise.
+        """
+        defaults: dict[str, Any] = {}
+        if "iterations" in self.model_fields_set and self.iterations is not None:
+            defaults["epochs"] = None
+        if "epochs" in self.model_fields_set and self.epochs is not None:
+            defaults["iterations"] = None
+        newton = self._newton_config()
+        if newton is not None:
+            defaults.update(self._newton_defaults(newton))
+        resolved = self.model_copy()
+        for name in (
+            defaults.keys() & type(self).model_fields.keys()
+        ) - self.model_fields_set:
+            object.__setattr__(resolved, name, defaults[name])
+        return resolved
+
+    def _newton_config(self) -> Optional[optimizers.NewtonConfig]:
+        """Return the first Newton section, or None if no optimizer is Newton."""
+        for section in self.optimizer_sections.values():
+            if isinstance(section, optimizers.NewtonConfig):
+                return section
+        return None
+
+    def _newton_defaults(self, newton: optimizers.NewtonConfig) -> dict[str, Any]:
+        """Supply full batches, Newton's step budget and sampling defaults.
+
+        Its constant schedule is the section's own default.
+        """
+        defaults: dict[str, Any] = {"batch_size": -1}
+        if "epochs" not in self.model_fields_set:
+            defaults["iterations"] = newton.max_iter
+            if "iterations" not in self.model_fields_set:
+                defaults["epochs"] = None
+        if self.warm_start_iterations is not None:
+            defaults["warm_start_iterations"] = newton.max_iter
+        if newton.initial_draws is not None:
+            defaults["num_samples"] = newton.initial_draws
+        return defaults
+
     @pydantic.model_validator(mode="before")
     @classmethod
-    def _warn_on_unknown_keys(cls, data):
-        """Warn about hyperparameter keys this config will discard.
+    def _check_unknown_keys(cls, data: Any) -> Any:
+        """Warn about keys this config will discard; reject misplaced ones.
 
         Args:
             data: The raw input, usually the caller's hyperparameter dict.
 
         Returns:
             The input unchanged.
+
+        Raises:
+            ValueError: If an optimizer's field, such as ``lr``, is outside
+                its section, where the fit would run at the default instead.
         """
-        # extra="ignore" means a renamed or misspelled key would otherwise
-        # train with a silently different value than the caller asked for.
-        if isinstance(data, dict):
-            unknown = sorted(set(data) - set(cls.model_fields))
-            if unknown:
-                warnings.warn(
-                    f"{cls.__name__} ignores unknown hyperparameters: "
-                    f"{', '.join(unknown)}.",
-                    stacklevel=2,
-                )
+        if not isinstance(data, dict):
+            return data
+        unknown = set(data) - set(cls.model_fields)
+        misplaced = unknown & optimizers.SECTION_FIELDS
+        if misplaced:
+            raise ValueError(
+                f"set {', '.join(sorted(misplaced))} in the optimizer's section, "
+                'as {"optimizer": {"name": "sgd", "lr": 0.1}}.'
+            )
+        if unknown:
+            warnings.warn(
+                f"{cls.__name__} ignores unknown hyperparameters: "
+                f"{', '.join(sorted(unknown))}.",
+                stacklevel=2,
+            )
         return data
 
     def __str__(self):

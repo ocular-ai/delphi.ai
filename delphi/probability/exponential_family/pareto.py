@@ -4,14 +4,14 @@
 from typing import Optional, Union
 
 import torch as ch
-import torch.distributions
+from torch import distributions
 
 from delphi.probability.exponential_family import exponential_family_distribution
 
 
 class Pareto(
     exponential_family_distribution.ExponentialFamilyDistribution,
-    torch.distributions.Pareto,
+    distributions.Pareto,
 ):
     """Pareto distribution with known scale, parameterized by its tail index."""
 

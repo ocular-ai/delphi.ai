@@ -1,12 +1,12 @@
 # Author: pstefanou12@
 """Configuration model for the truncated Gumbel distribution."""
 
-from delphi.configs.distributions.truncated.exponential_family import (
-    TruncatedExponentialFamilyDistributionConfig,
-)
+from delphi.configs.distributions.truncated import exponential_family
 
 
-class TruncatedGumbelConfig(TruncatedExponentialFamilyDistributionConfig):
+class TruncatedGumbelConfig(
+    exponential_family.TruncatedExponentialFamilyDistributionConfig
+):
     """Configuration for truncated Gumbel distributions with known scale."""
 
     # exp(-x / scale) spans orders of magnitude across coordinates of

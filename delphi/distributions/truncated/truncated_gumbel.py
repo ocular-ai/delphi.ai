@@ -6,7 +6,7 @@ import functools
 from typing import Optional
 
 import torch as ch
-import torch.nn
+from torch import nn
 
 from delphi.configs import base
 from delphi.configs.distributions.truncated import gumbel as gumbel_configs
@@ -61,7 +61,7 @@ class TruncatedGumbel(
         """Initialize theta at the MLE, ``-1 / mean(exp(-x / scale))``."""
         dataset_s = self.train_loader_.dataset.S
         self.emp_theta = -1.0 / self.calc_suff_stat(dataset_s).mean(0)
-        self.register_parameter("theta", torch.nn.Parameter(self.emp_theta.clone()))
+        self.register_parameter("theta", nn.Parameter(self.emp_theta.clone()))
 
     def _constraints(self, theta):
         """Clamp theta to be strictly negative, so the loc is real."""

@@ -10,22 +10,28 @@ and the report live here.
 import abc
 from collections.abc import Callable
 import contextlib
+import copy
 import math
-from typing import Generic, Optional, TypeVar
+from typing import Any, ClassVar, Generic, Optional, TypeVar, cast
 
 import torch as ch
-import torch.nn
-import torch.utils.data
+from torch import nn
+from torch.utils import data
 
-from delphi.configs import base
+from delphi import callbacks, training
+from delphi.algorithms import phases, widening_sublevel
+from delphi.algorithms import summary as algorithm_summary
+from delphi.configs import base, optimizers
+from delphi.configs.models import projected
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
-from delphi.models.psgd import PSGDModel
 from delphi.projection_sets import projection_set
 from delphi.sampling import rng
 from delphi.stats import linear_model
-import delphi.trainer
 from delphi.utils import constants, datasets
+
+# The most a fit multiplies its sampler's draws by, as a power of two.
+_MAX_DRAW_DOUBLINGS = 6
 
 _TruncatedConfigT = TypeVar(
     "_TruncatedConfigT", bound=linear.TruncatedLinearModelConfig
@@ -34,11 +40,10 @@ _TruncatedConfigT = TypeVar(
 
 class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     linear_model.LinearModel[_TruncatedConfigT],
-    PSGDModel[_TruncatedConfigT],
     Generic[_TruncatedConfigT],
     abc.ABC,
 ):
-    """Projected SGD on the truncated NLL of a linear model.
+    """A linear model fit on its truncated NLL, with an optional projection.
 
     Subclasses supply ``criterion_parameters``, ``_hessian`` and, to
     constrain the descent, ``_constrained_projection_set``; ``newton_steps``
@@ -47,8 +52,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     The descent starts from ``emp_weight`` when the caller gives one, and
     from the OLS fit otherwise. The radius starts at the ``radius``
     hyperparameter when set, and otherwise at the radius alpha implies,
-    taking alpha = 1 when it is unknown. ``PSGDModel`` runs the phases from
-    there.
+    taking alpha = 1 when it is unknown. The ``phases`` section widens it
+    from there.
 
     Attributes:
         phi: Truncation oracle over latents shaped (n, m, k), returning a
@@ -61,6 +66,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     # The covariates are correlated, so the Hessian's off-diagonal entries
     # carry curvature and FisherLR reads its eigenvalues.
     independent_coordinates: bool = False
+    # Factor widening a first set that leaves out the start, until it is in.
+    START_RADIUS_GROWTH: ClassVar[float] = 1.5
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -100,10 +107,16 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.alpha = alpha
         # alpha bounds the radius that holds the truth, so one phase runs.
         self.fixed_radius = alpha is not None
+        self.radius: Optional[float] = None
+        self.projection_set: Optional[projection_set.ProjectionSet] = None
         # Seeds the draws that must repeat on every call, as evaluate's.
         self._fixed_seed = rng.draw_seed(self.generator)
-        self.trainer: Optional[delphi.trainer.Trainer] = None
+        self._train_loader: Optional[data.DataLoader] = None
         self._data: Optional[tuple[ch.Tensor, ch.Tensor]] = None
+        self.sampler: Any = None
+        # The last step's squared decrement, and the doublings so far.
+        self._last_decrement: float = math.inf
+        self._draw_doublings: int = 0
 
     @abc.abstractmethod
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
@@ -141,7 +154,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             weight: The start, shaped (d + 1, k), in the descent's
                 coordinates.
         """
-        self.register_parameter("weight", torch.nn.Parameter(weight.clone()))
+        self.register_parameter("weight", nn.Parameter(weight.clone()))
 
     def _constrained_projection_set(
         self,
@@ -173,12 +186,19 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         """
         return 1.0 if self.alpha is None else 1.0 / self.alpha
 
-    def fit(self, X: ch.Tensor, y: ch.Tensor):  # pylint: disable=invalid-name
+    def fit(
+        self,
+        X: ch.Tensor,  # pylint: disable=invalid-name
+        y: ch.Tensor,
+        *,
+        callbacks: Optional[callbacks.Callbacks] = None,
+    ):
         """Fit the model to the observed (truncated) samples.
 
         Args:
             X: Covariates, shaped (n, d).
             y: Responses, shaped (n, k).
+            callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
             The fitted model.
@@ -191,7 +211,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.d, self.k = X.size(1), y.size(1)
         self.covariate_scale = 1.0
         X = self.design_matrix(X)  # pylint: disable=invalid-name
-        if self.hyperparameters.scale_covariates:
+        if self.hp.scale_covariates:
             # Daskalakis et al. (2020), (4.1): ||x||_2 <= 1 once divided by
             # B sqrt(d), with B the largest entry, the intercept's 1 included.
             self.covariate_scale = float(X.abs().max()) * math.sqrt(X.size(1))
@@ -200,11 +220,77 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self._calc_emp_model(X, y)
         self.criterion_params = self.criterion_parameters(X, y)
         self.projection_set, self.radius = None, None
-        self.trainer = delphi.trainer.Trainer(self, self.hyperparameters)
-        train_loader, val_loader = self._loaders(X, y, self.hyperparameters)
-        self.procedure = self.trainer.train_model(train_loader, val_loader)
-        self.refine(train_loader)
+        train_loader, val_loader = self._loaders(X, y, self.hp)
+        self._train_loader = train_loader
+        self._last_decrement, self._draw_doublings = math.inf, 0
+        sampler = self.sampler
+        try:
+            self._run_trainer(train_loader, val_loader, callbacks=callbacks)
+        finally:
+            self._use_sampler(sampler)
         return self
+
+    def _use_sampler(self, sampler: Any) -> None:
+        """Estimate the loss with another sampler."""
+        self.criterion_params = [
+            sampler if param is self.sampler else param
+            for param in self.criterion_params
+        ]
+        self.sampler = sampler
+
+    def step_post_hook(self, optimizer, args, kwargs) -> None:
+        """Double a fit's draws once their noise stalls its decrement.
+
+        A converging decrement shrinks by far more than half a step, so one
+        that does not, above the tolerance, measures the draws' noise.
+        """
+        super().step_post_hook(optimizer, args, kwargs)
+        squared = self.squared_decrement(optimizer)
+        if squared is None:
+            return
+        stalled = max(self._last_decrement / 2, self.decrement_tolerance()) < squared
+        self._last_decrement = squared
+        if (
+            stalled
+            and self._draw_doublings < _MAX_DRAW_DOUBLINGS
+            and hasattr(self.sampler, "num_samples")
+        ):
+            self._multiply_draws(2)
+            self._draw_doublings += 1
+
+    def _multiply_draws(self, factor: int) -> None:
+        """Sample from a copy with more draws, as callers may share a sampler."""
+        grown = copy.copy(self.sampler)
+        grown.num_samples *= factor
+        self._use_sampler(grown)
+
+    def training_state(self) -> dict:
+        """Return how far the draws have grown, and the last decrement."""
+        return {"doublings": self._draw_doublings, "decrement": self._last_decrement}
+
+    def load_training_state(self, state: dict) -> None:
+        """Take back what ``training_state`` returned."""
+        if state["doublings"] > self._draw_doublings:
+            self._multiply_draws(2 ** (state["doublings"] - self._draw_doublings))
+        self._draw_doublings = state["doublings"]
+        self._last_decrement = state["decrement"]
+
+    def make_phase_policy(self, hp: base.DelphiConfig) -> phases.PhasePolicy:
+        """Return the policy the config's ``phases`` section names.
+
+        Args:
+            hp: The procedure's validated config.
+
+        Returns:
+            A new policy, holding the state of one procedure.
+        """
+        return widening_sublevel.select(cast(projected.ProjectedModelConfig, hp), self)
+
+    def adopt(self, procedure: training.ProcedureResult) -> None:
+        """Take the record, then refine the fit with Newton steps."""
+        super().adopt(procedure)
+        if self._train_loader is not None:
+            self.refine(self._train_loader)
 
     @staticmethod
     def _check_inputs(X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
@@ -230,8 +316,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         if config.val > 0.0:
             return datasets.make_train_and_val(config, X, y, self.generator)
         batch_size = X.size(0) if config.batch_size == -1 else config.batch_size
-        dataset = torch.utils.data.TensorDataset(X, y)
-        train_loader = torch.utils.data.DataLoader(
+        dataset = data.TensorDataset(X, y)
+        train_loader = data.DataLoader(
             dataset,
             sampler=datasets.batch_sampler(
                 dataset, batch_size, config.shuffle, self.generator
@@ -242,31 +328,18 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         return train_loader, None
 
     def default_projection_set(self) -> projection_set.ProjectionSet:
-        """Return ``_constrained_projection_set``, or the whole space if disabled."""
-        hp = self.hyperparameters
-        radius = self.default_radius() if hp.radius is None else hp.radius
-        if hp.projection_set != "default":
-            return projection_set.Unconstrained(self.emp_start, radius)
+        """Construct the default set from the observed design and targets."""
+        radius = self.default_radius() if self.hp.radius is None else self.hp.radius
         X, y = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         return self._constrained_projection_set(X, y, radius)
 
-    def pre_phase_hook(self) -> None:
-        """Build or resize the projection set, and start the weight inside it."""
-        first = self.projection_set is None
-        super().pre_phase_hook()
-        if first and "weight" in self._parameters:
-            feasible_set = linear_model.require_fitted(
-                self.projection_set, "projection_set"
-            )
-            with ch.no_grad():
-                self.weight.copy_(feasible_set.project(self.weight))
+    project_initial = True
 
-    def step_post_hook(self, optimizer, args, kwargs) -> None:
-        """Project the weight back onto the projection set."""
-        with ch.no_grad():
-            projected = self.project(self.weight)
-            if projected is not self.weight:
-                self.weight.copy_(projected)
+    def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
+        """Project the regression weight in its native matrix shape."""
+        projected = project(self.weight)
+        if projected is not self.weight:
+            self.weight.copy_(projected)
 
     def evaluate(self) -> dict:
         """Return the criterion at the current iterate on the training set.
@@ -304,6 +377,13 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         k = linear_model.require_fitted(self.k, "k")
         with rng.fork(self.generator):
             return self._hessian(X, weight.reshape(-1, k))
+
+    def decrement_tolerance(self) -> float:
+        """Return the squared Newton decrement at which the fit has converged."""
+        X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
+        return self.hp.config_as(optimizers.NewtonConfig).statistical_tolerance(
+            self.weight.numel(), X.size(0)
+        )
 
     @abc.abstractmethod
     def _hessian(self, X: ch.Tensor, weight: ch.Tensor) -> ch.Tensor:  # pylint: disable=invalid-name
@@ -343,13 +423,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
 
     def _summary_procedure(self) -> list[tuple[str, str]]:
         procedure = linear_model.require_fitted(self.procedure, "procedure")
-        rows = [
-            (
-                "descent",
-                f"{procedure.iterations} steps over {len(procedure.phases)} "
-                f"phase(s), {procedure.seconds:.2f}s; {procedure.stop_reason}",
-            )
-        ]
+        trainer = linear_model.require_fitted(self.trainer, "trainer")
+        rows = algorithm_summary.optimization(procedure, trainer.plan.algorithm)
         if self.refinement is not None:
             rows.append(
                 (
@@ -360,7 +435,6 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             )
         radius = "none" if self.radius is None else f"{self.radius:.4f}"
         rows.append(("projection radius", radius))
-        rows.append(("projections", str(sum(procedure.series("projections")))))
         return rows
 
     def _summary_estimates(self) -> list[tuple[str, str]]:
