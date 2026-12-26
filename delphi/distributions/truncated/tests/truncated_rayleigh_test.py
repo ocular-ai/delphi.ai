@@ -9,8 +9,8 @@ import torch as ch
 
 from delphi.distributions.truncated import truncated_rayleigh
 from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.oracles import oracle
 from delphi.probability.exponential_family import rayleigh
-from delphi.truncated import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 

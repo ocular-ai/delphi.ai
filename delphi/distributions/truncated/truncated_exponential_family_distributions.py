@@ -28,11 +28,12 @@ from delphi.configs.distributions.truncated import exponential_family
 from delphi.configs.models import projected
 from delphi.distributions.truncated import distributions, losses, summary
 from delphi.models import statistical
+from delphi.oracles import oracle
 from delphi.probability.exponential_family import exponential_family_distribution
 from delphi.projection_sets import domain, projection_set, sublevel
+from delphi.pu_learning import truncation_set
 from delphi.sampling import draw_budget, rng
 from delphi.torchnomials import empirical, hermite, laguerre, polynomial, transformed
-from delphi.truncated import oracle, truncation_set
 from delphi.utils import constants, datasets, helpers
 
 # Called as dist(theta, dims) in losses.py on every step.

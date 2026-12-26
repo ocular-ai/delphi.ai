@@ -5,8 +5,8 @@ import pytest
 import torch as ch
 
 from delphi.base import errors
+from delphi.oracles import oracle
 from delphi.stats.truncated import truncated_linear_regression
-from delphi.truncated import oracle
 
 
 def _fit_regression(projection, noise_var=None):

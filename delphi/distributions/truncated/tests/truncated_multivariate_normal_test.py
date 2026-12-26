@@ -27,7 +27,7 @@ from delphi.distributions.truncated import (
 from delphi.distributions.truncated import (
     unknown_truncated_multivariate_normal_known_covariance as unknown_mvn_known_cov,
 )
-from delphi.truncated import oracle
+from delphi.oracles import oracle
 
 _COVARIANCE = ch.tensor([[1.0, 0.3], [0.3, 1.0]])
 _ESTIMATES = ("avg", "ema", "final", "best")

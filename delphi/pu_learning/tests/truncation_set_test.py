@@ -10,9 +10,9 @@ from torch import distributions
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
-from delphi.pu_learning import constrained_regression_set
+from delphi.oracles import oracle
+from delphi.pu_learning import constrained_regression_set, truncation_set
 from delphi.torchnomials import hermite, laguerre, polynomial
-from delphi.truncated import oracle, truncation_set
 
 
 def _normal(shift: float = 0.0, scale: float = 1.0) -> distributions.Distribution:

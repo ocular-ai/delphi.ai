@@ -45,6 +45,7 @@ from delphi.distributions.truncated import (
     truncated_weibull,
     truncated_wishart,
 )
+from delphi.oracles import oracle
 from delphi.probability.exponential_family import (
     beta_prime,
     inverse_gaussian,
@@ -56,7 +57,6 @@ from delphi.probability.exponential_family import (
     wishart,
 )
 from delphi.projection_sets import domain
-from delphi.truncated import oracle
 from delphi.utils import helpers
 
 _Model = (

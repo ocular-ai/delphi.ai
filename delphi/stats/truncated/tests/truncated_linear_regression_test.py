@@ -29,9 +29,9 @@ from torch.autograd import functional
 from torch.nn import functional as nn_functional
 
 from delphi.configs.stats.truncated import regression as regression_configs
+from delphi.oracles import oracle
 from delphi.stats.truncated import truncated_linear_regression
 from delphi.stats.truncated.tests import regression
-from delphi.truncated import oracle
 
 INF = math.inf
 

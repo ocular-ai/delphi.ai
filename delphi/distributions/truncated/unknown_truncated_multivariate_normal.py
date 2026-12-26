@@ -45,9 +45,9 @@ from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
 )
 from delphi.distributions.truncated import distributions, losses
+from delphi.oracles import oracle
 from delphi.torchnomials import polynomial
 from delphi.transformations import standardization
-from delphi.truncated import oracle
 from delphi.utils import datasets
 
 # Sizes the projection set when the caller gives no survival mass. A smaller

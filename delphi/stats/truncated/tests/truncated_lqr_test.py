@@ -7,12 +7,12 @@ import pytest
 from delphi.base import errors
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import lqr
+from delphi.oracles import oracle
 from delphi.stats.truncated import truncated_lqr
-from delphi.truncated import oracle
 
 # import torch as ch
 
-# from delphi.truncated import oracle
+# from delphi.oracles import oracle
 # from delphi.stats.truncated.truncated_lqr import TruncatedLQR
 # from delphi.utils.helpers import Parameters, calc_spectral_norm
 

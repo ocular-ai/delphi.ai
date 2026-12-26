@@ -1,8 +1,8 @@
 # Author: pstefanou12@
-"""Stateful truncation sets.
+"""Membership oracles that carry state.
 
-A known truncation set is a predicate the caller supplies as a plain
-callable. The sets here carry state: ``Identity`` admits everything,
+A set known in closed form needs no class: the caller supplies its predicate
+as a plain callable. The sets here carry state: ``Identity`` admits everything,
 ``Intersection`` combines sets, ``RecoveredSet`` is estimated from samples
 drawn inside it, and ``PolynomialThreshold`` is learned from labeled
 samples.

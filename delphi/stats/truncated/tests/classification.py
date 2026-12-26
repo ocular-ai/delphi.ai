@@ -20,8 +20,8 @@ import torch as ch
 from torch import distributions
 from torch.nn import functional
 
+from delphi.oracles import oracle
 from delphi.stats.truncated import sampling
-from delphi.truncated import oracle
 from delphi.utils import constants
 
 # Draws per block while collecting survivors.

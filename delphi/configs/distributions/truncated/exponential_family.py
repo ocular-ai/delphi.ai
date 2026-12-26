@@ -40,7 +40,7 @@ class TruncatedExponentialFamilyDistributionConfig(projected.ProjectedModelConfi
             the largest degree up to 4 whose basis has at most 250 terms: 4
             up to 6 dims, 3 up to 9, 2 up to 20, and 1 beyond.
         truncation_set_learner: How the set is learned: ``"pu"``, the
-            positive-unlabeled reduction (``delphi.truncated.truncation_set``), or
+            positive-unlabeled reduction (``delphi.pu_learning.truncation_set``), or
             ``"constrained"``, Constrained Regression
             (``delphi.pu_learning.constrained_regression_set``).
         truncation_set_rho: Weight of the reference draws in the

@@ -18,7 +18,7 @@ orthogonal polynomials and fitted coordinate changes, each usable on its own.
 | `delphi.torchnomials` | Orthogonal polynomial bases: Hermite, Laguerre, orthonormal under any distribution |
 | `delphi.transformations` | Coordinate changes fit to data, such as standardization |
 | `delphi.sampling` | Rejection and inverse-transform sampling |
-| `delphi.truncated.oracle`, `delphi.truncated.truncation_set` | Membership oracles, and learning one from samples |
+| `delphi.oracles.oracle`, `delphi.pu_learning.truncation_set` | Membership oracles, and learning one from samples |
 | `delphi.trainer` | The training loop every model runs through |
 
 ## Table of Contents
@@ -698,7 +698,7 @@ model supplies its criterion from `delphi/stats/truncated/losses.py`
 the `ProjectionSet` base, whose `project` bisects towards the set's anchor
 for a set that defines only `contains`, and one module per set.
 
-Truncation sets are plain callables. `delphi/truncated/oracle.py` holds the stateful
+Truncation sets are plain callables. `delphi/oracles/oracle.py` holds the stateful
 ones: `Identity`, which admits every sample, and `RecoveredSet`, the set an
 unknown-truncation fit implies. The Hermite polynomials that fit uses live
 in `delphi/torchnomials/`.

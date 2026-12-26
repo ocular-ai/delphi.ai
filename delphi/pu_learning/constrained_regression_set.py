@@ -41,9 +41,9 @@ from delphi.algorithms import constrained_regression
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.pu_learning import constrained_regression_set
+from delphi.oracles import oracle
 from delphi.sampling import rejection, rng
 from delphi.torchnomials import polynomial
-from delphi.truncated import oracle
 
 
 def _fraction(inside: ch.Tensor) -> float:

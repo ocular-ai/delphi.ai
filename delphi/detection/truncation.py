@@ -32,9 +32,9 @@ from delphi.configs import base
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
+from delphi.oracles import oracle
 from delphi.pu_learning import constrained_regression_set
 from delphi.torchnomials import polynomial
-from delphi.truncated import oracle
 
 
 class TruncationDetector:

@@ -10,7 +10,7 @@ from torch import distributions
 from torch.distributions import kl
 
 from delphi.distributions.truncated import truncated_exponential_family_distributions
-from delphi.truncated import oracle
+from delphi.oracles import oracle
 
 # Read through .nonzero(), so a bool, int or float return all work.
 Oracle = Callable[[ch.Tensor], ch.Tensor]
