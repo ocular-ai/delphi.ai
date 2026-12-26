@@ -35,7 +35,7 @@ class NewtonRefinementConfig(pydantic.BaseModel):
 class StatisticalModelConfig(base.DelphiConfig, NewtonRefinementConfig):
     """Base config of the statistical models, which may refine their fit."""
 
-    def _newton_defaults(self, newton: optimizers.NewtonOptions) -> dict[str, Any]:
+    def _newton_defaults(self, newton: optimizers.NewtonConfig) -> dict[str, Any]:
         """Skip the refinement, whose Newton steps the fit has already taken."""
         return {**super()._newton_defaults(newton), "newton_steps": 0}
 
@@ -47,7 +47,7 @@ class StatisticalModelConfig(base.DelphiConfig, NewtonRefinementConfig):
         """
         return self.model_copy(
             update={
-                "optimizer": optimizers.SGDOptions(lr=1.0),
+                "optimizer": optimizers.SGDConfig(lr=1.0),
                 "optimizers": None,
                 "max_grad_norm": None,
                 "stop": None,

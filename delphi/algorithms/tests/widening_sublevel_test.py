@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""Phase policies on synthetic run records."""
+"""The widening policy on synthetic run records."""
 
 from types import SimpleNamespace
 from typing import Optional
@@ -8,8 +8,10 @@ import pytest
 import torch as ch
 
 from delphi import training
-from delphi.algorithms import phases
+from delphi.algorithms import phases, widening_sublevel
 from delphi.base import errors
+from delphi.configs.algorithms import phases as phases_configs
+from delphi.configs.models import projected
 from delphi.utils import constants
 
 
@@ -38,37 +40,39 @@ def _run(
     )
 
 
-def _policy(radius: Optional[float] = 1.0, fixed: bool = False, **options):
+def _policy(
+    radius: Optional[float] = 1.0, fixed: bool = False, builtin: bool = True, **config
+):
+    """Return a policy, with only the tolerances given, and its target."""
     target = SimpleNamespace(radius=radius, fixed_radius=fixed)
-    return phases.WideningSublevel(target, **options), target  # type: ignore[arg-type]
-
-
-def test_single_phase_trains_once():
-    policy = phases.SinglePhase()
-    run = _run(1.0)
-    assert policy.evaluate(run) is None
-    assert policy.settled(run) == constants.ProcedureStop.SINGLE
+    section = phases_configs.WideningSublevelConfig(**{"loss_tol": None, **config})
+    policy = widening_sublevel.WideningSublevel(
+        target,  # type: ignore[arg-type]
+        section,
+        builtin=builtin,
+    )
+    return policy, target
 
 
 @pytest.mark.parametrize(
     "tolerances,loss,criterion,converged,value",
     [
         (
-            phases.Tolerances(absolute=0.01),
+            {"loss_tol": 0.01},
             10.005,
             constants.ProcedureStop.ABSOLUTE,
             True,
             0.005,
         ),
         (
-            phases.Tolerances(relative=0.02),
+            {"relative_loss_tol": 0.02},
             9.9,
             constants.ProcedureStop.RELATIVE,
             True,
             0.01,
         ),
         (
-            phases.Tolerances(increase=1.0),
+            {"increase_tol": 1.0},
             12.0,
             constants.ProcedureStop.INCREASE,
             False,
@@ -77,7 +81,7 @@ def test_single_phase_trains_once():
     ],
 )
 def test_each_tolerance_ends_the_phases(tolerances, loss, criterion, converged, value):
-    policy, _ = _policy(tolerances=tolerances)
+    policy, _ = _policy(**tolerances)
     assert policy.evaluate(_run(10.0)) is None
     met = policy.evaluate(_run(loss))
     assert met is not None
@@ -89,20 +93,20 @@ def test_each_tolerance_ends_the_phases(tolerances, loss, criterion, converged, 
 
 @pytest.mark.parametrize("loss", [9.0, 10.5])
 def test_a_change_inside_no_tolerance_continues(loss):
-    tolerances = phases.Tolerances(absolute=0.1, relative=0.01, increase=1.0)
-    policy, _ = _policy(tolerances=tolerances)
+    tolerances = {"loss_tol": 0.1, "relative_loss_tol": 0.01, "increase_tol": 1.0}
+    policy, _ = _policy(**tolerances)
     policy.evaluate(_run(10.0))
     assert policy.evaluate(_run(loss)) is None
 
 
 def test_a_phase_without_a_best_loss_is_not_compared():
-    policy, _ = _policy(tolerances=phases.Tolerances(absolute=1.0))
+    policy, _ = _policy(loss_tol=1.0)
     policy.evaluate(_run(None))
     assert policy.evaluate(_run(1.0)) is None
 
 
 @pytest.mark.parametrize(
-    "options,run,reason",
+    "config,run,reason",
     [
         ({}, _run(1.0, enabled=False), constants.ProcedureStop.INACTIVE),
         ({"builtin": False}, _run(1.0), constants.ProcedureStop.FIXED),
@@ -110,8 +114,8 @@ def test_a_phase_without_a_best_loss_is_not_compared():
         ({"max_radius": 1.0}, _run(1.0), constants.ProcedureStop.RADIUS_LIMIT),
     ],
 )
-def test_the_policy_settles_when_widening_cannot_help(options, run, reason):
-    policy, _ = _policy(**options)
+def test_the_policy_settles_when_widening_cannot_help(config, run, reason):
+    policy, _ = _policy(**config)
     assert policy.settled(run) == reason
 
 
@@ -129,7 +133,7 @@ def test_unmoved_parameters_do_not_settle_an_explicit_schedule():
 
 
 def test_a_stalled_set_is_not_evaluated():
-    policy, _ = _policy(tolerances=phases.Tolerances(absolute=1.0), builtin=False)
+    policy, _ = _policy(loss_tol=1.0, builtin=False)
     policy.evaluate(_run(10.0))
     assert policy.evaluate(_run(10.0)) is None
 
@@ -162,7 +166,15 @@ def test_geometric_widening_needs_a_positive_radius():
         policy.prepare_next()
 
 
-def test_a_model_supplies_its_own_policy():
-    policy = phases.SinglePhase()
-    target = SimpleNamespace(make_phase_policy=lambda: policy)
-    assert phases.from_config(SimpleNamespace(), target) is policy
+def test_select_builds_the_policy_the_section_names():
+    target = SimpleNamespace(radius=1.0, fixed_radius=False)
+
+    def select(**config) -> phases.PhasePolicy:
+        hp = projected.ProjectedModelConfig(**config)
+        return widening_sublevel.select(hp, target)  # type: ignore[arg-type]
+
+    assert isinstance(select(phases="single"), phases.SinglePhase)
+    # A supplied set has no radius to widen.
+    for given, reason in (("default", None), (ch.abs, constants.ProcedureStop.FIXED)):
+        policy = select(phases="widening_sublevel", projection_set=given)
+        assert policy.settled(_run(1.0)) == reason

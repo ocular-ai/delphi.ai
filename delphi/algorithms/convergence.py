@@ -12,7 +12,7 @@ when its test is met::
             break
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 import enum
 import math
@@ -20,6 +20,7 @@ from typing import Optional, Protocol, Union
 
 from delphi.base import errors
 from delphi.configs import stopping
+from delphi.utils import constants
 
 
 class StopCriterion(enum.StrEnum):
@@ -30,6 +31,7 @@ class StopCriterion(enum.StrEnum):
     LOSS_CHANGE = "loss change"
     EPOCH_LOSS_CHANGE = "epoch loss change"
     PATIENCE = "epochs without a new best validation loss"
+    DUALITY_GAP = "duality gap"
     MODEL = "model"
 
 
@@ -40,7 +42,7 @@ class Convergence:
     Attributes:
         converged: Whether the test certifies convergence. False for a test
             that only ends the run, such as patience.
-        criterion: The quantity tested.
+        criterion: The quantity tested, or the phase policy's test.
         value: The criterion's value after the last step.
         tolerance: The value at or below which the optimizer converged.
         steps: The steps taken, or the epochs for an epoch-level test.
@@ -49,7 +51,7 @@ class Convergence:
     """
 
     converged: bool
-    criterion: StopCriterion
+    criterion: Union[StopCriterion, constants.ProcedureStop]
     value: float
     tolerance: float
     steps: int
@@ -95,6 +97,12 @@ class Criterion(Protocol):
             EstimationError: If a required metric is NaN or infinite.
         """
 
+    def state_dict(self) -> dict:
+        """Return what ``check`` remembers between updates."""
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore what ``state_dict`` returned."""
+
 
 def _read(metrics: Mapping[str, float], name: str) -> float:
     """Return a required metric, raising if it is missing or nonfinite."""
@@ -135,10 +143,10 @@ class GradientNorm:
             raise errors.InvalidArgumentValueError(
                 "GradientNorm needs tol >= 0 and window >= 1."
             )
-        self.tol = tol
-        self.window = window
+        self.tol: float = tol
+        self.window: int = window
         self._norms: list[float] = []
-        self._steps = 0
+        self._steps: int = 0
 
     def check(self, metrics: Mapping[str, float]) -> Optional[Convergence]:
         """Record the step's gradient norm and test the window's mean."""
@@ -153,6 +161,14 @@ class GradientNorm:
         return Convergence(
             True, StopCriterion.GRADIENT_NORM, mean, self.tol, self._steps
         )
+
+    def state_dict(self) -> dict:
+        """Return the recent norms and the step count."""
+        return {"norms": list(self._norms), "steps": self._steps}
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore the recent norms and the step count."""
+        self._norms, self._steps = list(state["norms"]), state["steps"]
 
 
 class Decrement:
@@ -191,7 +207,7 @@ class Decrement:
             source if callable(source) else lambda: source  # type: ignore[assignment,return-value]
         )
         self._pending: Optional[float] = None
-        self._steps = 0
+        self._steps: int = 0
 
     def begin_step(self) -> None:
         """Read and validate the tolerance before the update.
@@ -222,6 +238,14 @@ class Decrement:
             True, StopCriterion.DECREMENT, squared, tolerance, self._steps
         )
 
+    def state_dict(self) -> dict:
+        """Return the step count; each step reads the tolerance anew."""
+        return {"steps": self._steps}
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore the step count."""
+        self._steps = state["steps"]
+
 
 class LossChange:
     """Stop when the training loss moves by less than tol between updates.
@@ -244,9 +268,9 @@ class LossChange:
         """
         if not tol >= 0:
             raise errors.InvalidArgumentValueError("LossChange needs tol >= 0.")
-        self.tol = tol
+        self.tol: float = tol
         self._previous: Optional[float] = None
-        self._steps = 0
+        self._steps: int = 0
 
     def check(self, metrics: Mapping[str, float]) -> Optional[Convergence]:
         """Compare the step's loss with the previous step's."""
@@ -259,10 +283,63 @@ class LossChange:
             True, StopCriterion.LOSS_CHANGE, abs(loss - previous), self.tol, self._steps
         )
 
+    def state_dict(self) -> dict:
+        """Return the previous loss and the step count."""
+        return {"previous": self._previous, "steps": self._steps}
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore the previous loss and the step count."""
+        self._previous, self._steps = state["previous"], state["steps"]
+
+
+def check_epoch_loss(
+    losses: Sequence[float], tolerance: Optional[float]
+) -> Optional[Convergence]:
+    """Test whether the mean training loss has settled between two epochs.
+
+    Args:
+        losses: Mean training loss of each epoch so far.
+        tolerance: The change below which it has; None is off.
+
+    Returns:
+        A ``Convergence`` when the test is met, else None.
+    """
+    if tolerance is None or len(losses) < 2:
+        return None
+    change = abs(losses[-1] - losses[-2])
+    if change >= tolerance:
+        return None
+    return Convergence(
+        True, StopCriterion.EPOCH_LOSS_CHANGE, change, tolerance, len(losses)
+    )
+
+
+def check_patience(
+    losses: Sequence[float], patience: Optional[int]
+) -> Optional[Convergence]:
+    """Test whether validation has gone ``patience`` passes without a new best.
+
+    Args:
+        losses: Mean loss of each validation pass so far.
+        patience: The passes to wait; None is off.
+
+    Returns:
+        A record with ``converged`` False when patience runs out, as it ends
+        the run without certifying the estimate; else None.
+    """
+    if patience is None or len(losses) <= patience:
+        return None
+    split = len(losses) - patience
+    if min(losses[split:]) < min(losses[:split]):
+        return None
+    return Convergence(
+        False, StopCriterion.PATIENCE, float(patience), float(patience), len(losses)
+    )
+
 
 def build(
-    spec: Union[
-        stopping.GradientNormSpec, stopping.DecrementSpec, stopping.LossChangeSpec
+    config: Union[
+        stopping.GradientNormConfig, stopping.DecrementConfig, stopping.LossChangeConfig
     ],
     optimizer_tolerance: Optional[float] = None,
     model_tolerance: Optional[Callable[[], float]] = None,
@@ -270,18 +347,20 @@ def build(
     """Build the criterion a config section names.
 
     Args:
-        spec: The section.
+        config: The criterion's section.
         optimizer_tolerance: The optimizer section's decrement tolerance,
-            used when the spec sets none.
+            used when the config sets none.
         model_tolerance: The model's ``decrement_tolerance``, used when
             neither sets one.
 
     Returns:
         A new criterion with fresh state.
     """
-    if isinstance(spec, stopping.GradientNormSpec):
-        return GradientNorm(spec.tol, spec.window)
-    if isinstance(spec, stopping.LossChangeSpec):
-        return LossChange(spec.tol)
-    tolerance = spec.tolerance if spec.tolerance is not None else optimizer_tolerance
+    if isinstance(config, stopping.GradientNormConfig):
+        return GradientNorm(config.tol, config.window)
+    if isinstance(config, stopping.LossChangeConfig):
+        return LossChange(config.tol)
+    tolerance = (
+        config.tolerance if config.tolerance is not None else optimizer_tolerance
+    )
     return Decrement(tolerance, default=model_tolerance)

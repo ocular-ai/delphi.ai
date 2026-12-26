@@ -2,7 +2,6 @@
 """Gradient updates with closures or accumulation and mixed precision."""
 
 from collections.abc import Callable
-import copy
 from typing import Optional
 import warnings
 
@@ -13,9 +12,8 @@ from torch.nn import utils
 from delphi import delphi, training
 from delphi.algorithms import base, convergence, phases, projector
 from delphi.base import errors
-from delphi.configs import optimizers as optimizers_configs
-from delphi.configs import stopping
-from delphi.configs.models import psgd
+from delphi.configs import optimizers, stopping
+from delphi.configs.models import projected
 
 
 class GradientDescent(base.Algorithm):
@@ -38,12 +36,16 @@ class GradientDescent(base.Algorithm):
             stage: Objective, configuration and optional checkpoint.
             model: Model providing the scalar loss and parameter groups.
         """
-        self.projector = projector.Projector.select(stage, model)
+        self.projector: Optional[projector.Projector] = projector.Projector.select(
+            stage, model
+        )
         if self.projector is not None:
             self.projector.start()
         super().__init__(stage, model)
-        self._accum_step = 0
-        self.scaler = ch.cuda.amp.GradScaler() if self.hp.use_amp else None
+        self._accum_step: int = 0
+        self.scaler: Optional[ch.cuda.amp.GradScaler] = (
+            ch.cuda.amp.GradScaler() if self.hp.use_amp else None
+        )
         optimizer, self.schedule = model.make_optimizer_and_schedule(
             warm_start=stage.warm_start, hp=self.hp
         )
@@ -55,9 +57,9 @@ class GradientDescent(base.Algorithm):
         # run once per actual step, including direct calls to optimizer.step.
         if self.projector is not None:
             self.projector.attach(self.optimizer)
-        self.criteria = self._build_criteria()
+        self.criteria: list[convergence.Criterion] = self._build_criteria()
 
-    def step(self, batch: object) -> training.StepResult:
+    def step(self, batch: Optional[training.Batch]) -> training.StepResult:
         """Run one training batch and report only committed optimizer steps.
 
         Args:
@@ -94,22 +96,22 @@ class GradientDescent(base.Algorithm):
             loss=loss.detach(),
             metrics=metrics,
             updates={"optimizer": int(updated)},
-            stop_reason=stopped,
+            convergence=stopped,
         )
 
     def _build_criteria(self) -> list[convergence.Criterion]:
         """Return the stage's criteria, checking their metrics are exported."""
-        section = self.hp.optimizer_sections.get(optimizers_configs.MAIN_ROLE)
+        section = self.hp.optimizer_sections.get(optimizers.MAIN_ROLE)
         tolerance = getattr(section, "tolerance", None)
-        specs = self.hp.stop
+        sections = self.hp.stop
         entry = None
         if section is not None:
             entry = self.model._optimizer_entry(section.name)  # pylint: disable=protected-access
-        if specs is None:
-            specs = self._default_specs(entry)
+        if sections is None:
+            sections = self._default_sections(entry)
         if (
             self.hp.early_stopping
-            and not specs
+            and not sections
             and self.hp.loss_tol is None
             and self.hp.patience is None
         ):
@@ -119,8 +121,8 @@ class GradientDescent(base.Algorithm):
                 stacklevel=2,
             )
         criteria = [
-            convergence.build(spec, tolerance, self.model.decrement_tolerance)
-            for spec in specs
+            convergence.build(section, tolerance, self.model.decrement_tolerance)
+            for section in sections
         ]
         available = {"grad_norm", "loss", *getattr(self.optimizer, "metric_names", ())}
         available.update(entry.metrics if entry is not None else ())
@@ -133,28 +135,28 @@ class GradientDescent(base.Algorithm):
                 )
         return criteria
 
-    def _default_specs(self, entry) -> list:
+    def _default_sections(self, entry) -> list:
         """Return the optimizer's default criteria that this config enables."""
-        specs: list = []
+        sections: list = []
         for name in entry.stop if entry is not None else ():
             if name == "decrement":
-                specs.append(stopping.DecrementSpec())
+                sections.append(stopping.DecrementConfig())
             elif not self.hp.early_stopping:
                 continue
             elif name == "gradient_norm":
                 if self.hp.grad_tol > 0:
-                    specs.append(
-                        stopping.GradientNormSpec(
+                    sections.append(
+                        stopping.GradientNormConfig(
                             tol=self.hp.grad_tol, window=self.hp.grad_tol_window
                         )
                     )
             elif name == "loss_change":
-                specs.append(stopping.LossChangeSpec())
+                sections.append(stopping.LossChangeConfig())
             else:
                 raise errors.InvalidArgumentValueError(
                     f"Unknown stopping criterion {name!r}."
                 )
-        return specs
+        return sections
 
     def _exported_metrics(self) -> dict[str, float]:
         """Return what the optimizer measured in its last update."""
@@ -184,32 +186,23 @@ class GradientDescent(base.Algorithm):
         return float(ch.stack(norms).norm()) if norms else 0.0
 
     def state_dict(self) -> dict:
-        """Return the scaler, the criteria's and the projector's running state."""
+        """Return the state of the scaler, the stopping tests and the projector."""
         return {
             "scaler": None if self.scaler is None else self.scaler.state_dict(),
-            "criteria": [
-                {
-                    name: copy.deepcopy(value)
-                    for name, value in vars(criterion).items()
-                    if name.startswith("_")
-                    and name != "_pending"
-                    and not callable(value)
-                }
-                for criterion in self.criteria
-            ],
+            "criteria": [criterion.state_dict() for criterion in self.criteria],
             "projector": (
                 None if self.projector is None else self.projector.state_dict()
             ),
         }
 
     def load_state_dict(self, state: dict) -> None:
-        """Restore the scaler, the criteria's and the projector's running state."""
+        """Restore the scaler, the stopping tests and the projector."""
         if self.scaler is not None and state.get("scaler") is not None:
             self.scaler.load_state_dict(state["scaler"])
         for criterion, saved in zip(
             self.criteria, state.get("criteria", ()), strict=True
         ):
-            vars(criterion).update(copy.deepcopy(saved))
+            criterion.load_state_dict(saved)
         if self.projector is not None and state.get("projector") is not None:
             self.projector.load_state_dict(state["projector"])
 
@@ -222,7 +215,7 @@ class GradientDescent(base.Algorithm):
         if limit is not None:
             utils.clip_grad_norm_(self.model.parameters(), limit)
 
-    def _closure(self, batch: object) -> Callable[[], ch.Tensor]:
+    def _closure(self, batch: training.Batch) -> Callable[[], ch.Tensor]:
         """Recompute gradients at the current iterate on each evaluation."""
 
         def closure() -> ch.Tensor:
@@ -234,7 +227,7 @@ class GradientDescent(base.Algorithm):
 
         return closure
 
-    def _accumulate(self, batch: object) -> tuple[ch.Tensor, bool]:
+    def _accumulate(self, batch: training.Batch) -> tuple[ch.Tensor, bool]:
         """Return the batch loss and whether the optimizer actually stepped."""
         if self._accum_step == 0:
             self.optimizer.zero_grad()
@@ -265,7 +258,7 @@ class GradientDescent(base.Algorithm):
         """Name the update rule, projector and phase policy that ran."""
         parts = [f"GradientDescent[{type(self.optimizer).__name__.lower()}]"]
         if self.projector is not None:
-            parts.append(f"Projector({self.projector.kind})")
+            parts.append(f"{self.projector.name}")
         if policy is not None:
             parts.append(policy.name)
         return " + ".join(parts)
@@ -290,7 +283,7 @@ class GradientDescent(base.Algorithm):
         metrics = super().run_metrics()
         if self.projector is not None:
             return {**metrics, **self.projector.metrics()}
-        if isinstance(self.hp, psgd.PSGDModelConfig):
+        if isinstance(self.hp, projected.ProjectedModelConfig):
             return {
                 **metrics,
                 "radius": getattr(self.model, "radius", None),

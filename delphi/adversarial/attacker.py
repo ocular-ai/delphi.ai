@@ -374,6 +374,8 @@ class AttackerModel(delphi.DelphiModel):  # pylint: disable=too-many-instance-at
     :doc:`our detailed walkthrough <../example_usage/input_space_manipulation>`.
     """
 
+    # TODO: #93 - Rename args to hyperparameters, as in every other model, and
+    # give the class a pydantic config, without which it cannot be built.
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         args,

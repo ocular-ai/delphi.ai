@@ -48,8 +48,6 @@ def test_one_dimension(known):
 
     hyperparameters = {
         "iterations": 1500,
-        "early_stopping": True,
-        "tol": 1e-3,
         "val_interval": 100,
     }
     truncated = helpers.build(

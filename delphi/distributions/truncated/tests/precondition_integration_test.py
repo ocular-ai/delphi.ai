@@ -33,7 +33,7 @@ def _one_step(sample, precondition: bool):
         hyperparameters={
             "iterations": 1,
             "max_phases": 1,
-            "scheduler": None,
+            "optimizer": {"name": "sgd", "scheduler": None},
             "project": False,
             "precondition": precondition,
         },
@@ -78,8 +78,7 @@ def _gaussian_step(samples, precondition):
         alpha=0.3,
         hyperparameters={
             "iterations": 1,
-            "lr": 1e-3,
-            "scheduler": None,
+            "optimizer": {"name": "sgd", "lr": 1e-3, "scheduler": None},
             "project": False,
             "precondition": precondition,
         },
@@ -123,8 +122,10 @@ def test_dense_fisher_uses_enough_draws_without_changing_gradient_budget():
             "iterations": 3,
             "batch_size": 4,
             "num_samples": 5,
-            "scheduler": "fisher",
-            "fisher_refresh_every": 1,
+            "optimizer": {
+                "name": "sgd",
+                "scheduler": {"name": "fisher", "refresh_every": 1},
+            },
         },
         generator=ch.Generator().manual_seed(2),
     )

@@ -43,7 +43,6 @@ from delphi.base import errors, papers
 from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
-from delphi.optim import newton
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
 from delphi.stats import linear_model
 from delphi.stats.truncated import losses, sampling, truncated_linear_model
@@ -181,14 +180,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         draws = self.hp.information_samples
         self._information_sampler = sampling.GaussianRejectionSampler(draws, draws)
         if dependent:
-            if isinstance(self.hp.optimizer, optimizers.NewtonOptions):
+            if isinstance(self.hp.optimizer, optimizers.NewtonConfig):
                 raise ValueError(
                     "dependent data takes one preconditioned step per pair, in "
                     "temporal order; Newton's full-sample solves do not apply."
                 )
             lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             known = cast(float, alpha)
-            self.hp.options_as(optimizers.LearningRateOptions).lr = (
+            self.hp.config_as(optimizers.LearningRateConfig).lr = (
                 2 / known
             ) ** lds.c_eta
             self.survival_threshold = lds.c_s * (math.sqrt(math.log(1 / known)) + 1)
@@ -368,12 +367,12 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         shrinks with the mass phi keeps, and steps scaled by it overshoot.
         """
         self._preconditioner = None
-        # Newton solves with its own Hessian, which a scaled gradient would skew.
+        # A solve with the Hessian already undoes the curvature.
         if (
             warm_start
             or self.noise_var is not None
             or self._refining
-            or isinstance(self.optimizer, newton.Newton)
+            or self.solves_curvature
         ):
             return super()._choose_schedule_hessian(warm_start)
         factor = ch.linalg.cholesky(self._untruncated_hessian())  # pylint: disable=not-callable
@@ -579,7 +578,9 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             max_quadratic_entries=self.hp.max_quadratic_entries,
         )
         while not projection.contains(anchor):
-            projection.radius = cast(float, projection.radius) * self.hp.rate
+            projection.radius = (
+                cast(float, projection.radius) * self.START_RADIUS_GROWTH
+            )
             self.logger.warning(
                 f"emp_weight lies outside D_{{r,B}}; r -> {projection.radius:.4f}."
             )

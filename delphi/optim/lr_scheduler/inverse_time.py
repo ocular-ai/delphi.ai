@@ -33,7 +33,7 @@ class InverseTimeLR(lr_scheduler.LRScheduler):
         """
         if tau <= 0.0:
             raise ValueError(f"tau must be positive; got {tau}.")
-        self.tau = tau
+        self.tau: float = tau
         super().__init__(optimizer, last_epoch)
 
     def get_lr(self) -> list[Union[float, ch.Tensor]]:

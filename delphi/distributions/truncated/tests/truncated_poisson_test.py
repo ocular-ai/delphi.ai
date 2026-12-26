@@ -9,9 +9,9 @@ import torch as ch
 from torch import distributions
 from torch.distributions import kl
 
-from delphi import oracle
 from delphi.distributions.truncated import truncated_poisson
 from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.truncated import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -175,7 +175,7 @@ def test_ten_dimensions_sum_threshold(known):
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"lr": 1e-1},
+        hyperparameters={"optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -231,7 +231,11 @@ def test_phases_widen_a_budget_too_small_for_the_fit():
     sample = helpers.generate_truncated_distribution_dataset(target, phi, 10000)
     # Without alpha the budget is min_radius, here far below the log(1 / alpha)
     # of 1.04 the fit needs, so one phase is pinned near the naive start.
-    hyperparameters = {"min_radius": 0.05, "rate": 2.0, "iterations": 500}
+    hyperparameters = {
+        "min_radius": 0.05,
+        "phases": {"name": "widening_sublevel", "rate": 2.0},
+        "iterations": 500,
+    }
     fits = {}
     for label, cap in (("one phase", {"max_phases": 1}), ("phases", {})):
         ch.manual_seed(1)

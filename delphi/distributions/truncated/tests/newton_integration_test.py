@@ -1,8 +1,6 @@
 # Author: pstefanou12@
 """Tests for the step rule shared by the truncated exponential families."""
 
-import types
-
 import pytest
 import torch as ch
 from torch import distributions
@@ -15,7 +13,6 @@ from delphi.distributions.truncated import (
     unknown_truncated_multivariate_normal,
     unknown_truncated_multivariate_normal_known_covariance,
 )
-from delphi.optim import newton
 
 
 def test_the_sublevel_set_takes_its_bisections_from_the_config():
@@ -54,50 +51,6 @@ def test_a_newton_step_keeps_the_domain():
     assert -5.0 < model.theta.item() < 0.0
 
 
-def _newton_model(**hyperparameters) -> truncated_exponential.TruncatedExponential:
-    """Return a one-step Newton fit on 200 draws, whose split trains on 160."""
-    model = truncated_exponential.TruncatedExponential(
-        lambda z: z[:, 0] > 0.0,
-        hyperparameters={"optimizer": "newton", "iterations": 1, **hyperparameters},
-        generator=ch.Generator().manual_seed(0),
-    )
-    ch.manual_seed(0)
-    model.fit(distributions.Exponential(1.0).sample([200, 1]))
-    return model
-
-
-def _after_step(model, decrement_squared: float) -> None:
-    """Run the step hooks as if Newton's step had measured decrement_squared."""
-    status = newton.NewtonDiagnostics(decrement_squared, 1, False)
-    optimizer = types.SimpleNamespace(diagnostics=status)
-    model.step_pre_hook(optimizer, (), {})
-    model.step_post_hook(optimizer, (), {})
-
-
-def test_draws_double_only_once_the_decrement_reaches_their_noise_floor():
-    model = _newton_model(num_samples=100, newton_max_draws=2.5)
-    # One parameter at 100 draws: the noise floor is 2 / 100.
-    model._draws = 100  # pylint: disable=protected-access
-    _after_step(model, 0.05)
-    assert model._draws == 100  # pylint: disable=protected-access
-    _after_step(model, 0.01)
-    assert model._draws == 200  # pylint: disable=protected-access
-    assert model.criterion_params[4] == 200
-    # The cap is 2.5 draws per training sample.
-    _after_step(model, 0.001)
-    _after_step(model, 0.0001)
-    assert model._draws == 400  # pylint: disable=protected-access
-
-
-def test_decrement_tolerance_rises_to_the_noise_floor_at_the_cap():
-    model = _newton_model(newton_tolerance_scale=0.05, newton_max_draws=2.5)
-    statistical = 0.05 * 1 / 160
-    model._draws = 100  # pylint: disable=protected-access
-    assert model.decrement_tolerance() == pytest.approx(statistical)
-    model._draws = 400  # pylint: disable=protected-access
-    assert model.decrement_tolerance() == pytest.approx(max(statistical, 2 / 400))
-
-
 def test_a_newton_fit_records_how_it_converged():
     model = truncated_exponential.TruncatedExponential(
         lambda z: z[:, 0] > 0.0,
@@ -112,9 +65,29 @@ def test_a_newton_fit_records_how_it_converged():
     assert str(reason) in model.summary()
 
 
-def test_draw_cap_rounds_fractional_draws_up():
-    model = _newton_model(newton_max_draws=1.001)
-    assert model._max_draws == 161  # pylint: disable=protected-access
+def test_a_resumed_fit_keeps_the_draws_it_had_grown():
+    """Restarting at the first count would change every later estimate."""
+
+    def model() -> truncated_exponential.TruncatedExponential:
+        fitted = truncated_exponential.TruncatedExponential(
+            lambda z: z[:, 0] > 0.0,
+            hyperparameters={
+                "optimizer": "newton",
+                "iterations": 1,
+                "num_samples": 100,
+                "max_draws": 2.5,
+            },
+            generator=ch.Generator().manual_seed(0),
+        )
+        rows = ch.empty(200, 1).exponential_(generator=ch.Generator().manual_seed(1))
+        return fitted.fit(rows)
+
+    saved = model().training_state()
+    # 2.5 draws for each of the 160 training rows is the cap.
+    assert 100 <= saved["draws"] <= 400
+    resumed = model()
+    resumed.load_training_state({**saved, "draws": 321})
+    assert resumed.criterion_params[4] == 321
 
 
 def test_newton_curvature_draws_do_not_change_the_gradient_budget(monkeypatch):

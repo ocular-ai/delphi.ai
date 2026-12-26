@@ -28,10 +28,10 @@ import torch as ch
 from torch.autograd import functional
 from torch.nn import functional as nn_functional
 
-from delphi import oracle
 from delphi.configs.stats.truncated import regression as regression_configs
 from delphi.stats.truncated import truncated_linear_regression
 from delphi.stats.truncated.tests import regression
+from delphi.truncated import oracle
 
 INF = math.inf
 
@@ -713,7 +713,9 @@ def test_a_config_instance_configures_like_its_dict_and_stays_unchanged():
     The instance is the generic regression config, a parent of the
     dynamical-system one the model needs.
     """
-    given = regression_configs.TruncatedRegressionConfig(lr=0.5, num_samples=50)
+    given = regression_configs.TruncatedRegressionConfig(
+        optimizer={"name": "sgd", "lr": 0.5}, num_samples=50
+    )
 
     def build(hyperparameters):
         return truncated_linear_regression.TruncatedLinearRegression(
@@ -725,12 +727,17 @@ def test_a_config_instance_configures_like_its_dict_and_stays_unchanged():
         )
 
     from_instance = build(given).hp
-    assert from_instance == build({"lr": 0.5, "num_samples": 50}).hp
+    assert (
+        from_instance
+        == build({"optimizer": {"name": "sgd", "lr": 0.5}, "num_samples": 50}).hp
+    )
     assert isinstance(
         from_instance, regression_configs.TruncatedLinearDynamicalSystemConfig
     )
     assert from_instance.optimizer.lr != 0.5
-    assert given == regression_configs.TruncatedRegressionConfig(lr=0.5, num_samples=50)
+    assert given == regression_configs.TruncatedRegressionConfig(
+        optimizer={"name": "sgd", "lr": 0.5}, num_samples=50
+    )
 
 
 def _log_survival_mass(

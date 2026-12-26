@@ -38,7 +38,7 @@ class TrainingPlan:
             InvalidArgumentValueError: For missing or conflicting budgets or
                 a warm start without an objective.
         """
-        self.model = model
+        self.model: delphi.DelphiModel = model
         self.main: configs.DelphiConfig = (
             config if config is not None else model.hp
         ).model_copy()
@@ -51,7 +51,7 @@ class TrainingPlan:
             raise errors.InvalidArgumentValueError(
                 "Choose one budget, iterations or epochs."
             )
-        self.algorithm = algorithm or (
+        self.algorithm: type[base.Algorithm] = algorithm or (
             base.Algorithm if model.owns_updates else gradient_descent.GradientDescent
         )
         self.warm_start: Optional[training.Stage] = None
@@ -73,6 +73,6 @@ class TrainingPlan:
         """Return a fresh phase policy for one procedure.
 
         Returns:
-            The policy the main config's ``phases`` section selects.
+            The policy the model makes from the main config.
         """
-        return phases.from_config(self.main, self.model)
+        return self.model.make_phase_policy(self.main)

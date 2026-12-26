@@ -8,9 +8,9 @@ import pytest
 import torch as ch
 from torch import distributions
 
-from delphi import oracle
 from delphi.distributions.truncated import truncated_exponential
 from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.truncated import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -74,7 +74,7 @@ def test_twenty_dimensions(known):
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"iterations": 1500, "lr": 1e-1},
+        hyperparameters={"iterations": 1500, "optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -110,7 +110,11 @@ def test_two_dimensions_random_ellipsoid(known):
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"iterations": 5000, "lr": 1e-1, "truncation_set_rho": 0.25},
+        hyperparameters={
+            "iterations": 5000,
+            "optimizer": {"name": "sgd", "lr": 1e-1},
+            "truncation_set_rho": 0.25,
+        },
         known=known,
         unknown_tolerances={"ema": 0.35, "avg": 0.35},
     )
@@ -154,7 +158,7 @@ def test_ten_dimensions_sum_threshold(known):
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"lr": 1e-1},
+        hyperparameters={"optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -194,7 +198,10 @@ def test_ten_dimensions_norm_threshold(known):
     _recovers(
         rate=rate,
         phi=calibrated.phi,
-        hyperparameters={"lr": 1e-1, "truncation_set_rho": 0.5},
+        hyperparameters={
+            "optimizer": {"name": "sgd", "lr": 1e-1},
+            "truncation_set_rho": 0.5,
+        },
         known=known,
     )
 

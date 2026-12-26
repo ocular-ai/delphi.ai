@@ -4,9 +4,9 @@
 import pytest
 import torch as ch
 
-from delphi import oracle
 from delphi.base import errors
 from delphi.stats.truncated import truncated_linear_regression
+from delphi.truncated import oracle
 
 
 def _fit_regression(projection, noise_var=None):
@@ -19,7 +19,7 @@ def _fit_regression(projection, noise_var=None):
             "iterations": 2,
             "epochs": None,
             "newton_steps": 0,
-            "scheduler": None,
+            "optimizer": {"name": "sgd", "scheduler": None},
             "num_samples": 40,
             "min_accepted": 10,
         },

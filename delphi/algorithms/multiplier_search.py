@@ -38,7 +38,7 @@ from typing import Optional
 import torch as ch
 
 from delphi import training
-from delphi.algorithms import convergence
+from delphi.algorithms import convergence, phases
 
 # The search's attributes that change between solves.
 _STATE = (
@@ -79,11 +79,13 @@ class Fit:
     dual_residual: float = 0.0
 
 
-class MultiplierSearch:
+class MultiplierSearch(phases.PhasePolicy):
     """Search the multiplier of ``min f s.t. g <= rho``, one solve a phase.
 
+    A phase policy rather than an ``Algorithm``: the inner solver makes the
+    updates, and the search only chooses the next solve's multiplier.
+
     Attributes:
-        name: Policy name for run records.
         rho: The constraint's bound.
         multiplier: The multiplier the next solve uses.
         last: The latest solve, with its inner diagnostics, or None.
@@ -118,20 +120,20 @@ class MultiplierSearch:
             raise ValueError(f"rho must lie in (0, 1); got {rho}.")
         if tolerance <= 0.0:
             raise ValueError(f"tolerance must be positive; got {tolerance}.")
-        self._solve = solve
-        self.rho = rho
-        self._tolerance = tolerance
-        self.low = Fit(start, 0.0, 1.0)
+        self._solve: Callable[[float], Fit] = solve
+        self.rho: float = rho
+        self._tolerance: float = tolerance
+        self.low: Fit = Fit(start, 0.0, 1.0)
         self.high: Optional[Fit] = None
-        self.multiplier = 1.0 / rho
+        self.multiplier: float = 1.0 / rho
         self.last: Optional[Fit] = None
-        self._meeting = 0.0
-        # Inner solves that hit their iteration limit; their fits are used.
-        self.solves = 0
+        self._meeting: float = 0.0
         # The latest solve short of the constraint while no feasible one exists.
         self._infeasible: Optional[Fit] = None
-        self.failures = 0
-        self.worst_gap = 0.0
+        self.solves: int = 0
+        # Inner solves that hit their iteration limit; their fits are used.
+        self.failures: int = 0
+        self.worst_gap: float = 0.0
 
     def solve(self) -> Fit:
         """Run the inner solve at the current multiplier.

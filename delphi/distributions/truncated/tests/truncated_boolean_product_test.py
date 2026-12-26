@@ -8,9 +8,9 @@ import pytest
 import torch as ch
 from torch import distributions
 
-from delphi import oracle
 from delphi.distributions.truncated import truncated_boolean_product
 from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.truncated import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
@@ -56,7 +56,11 @@ def test_two_dimensions(known):
     _recovers(
         probability=ch.tensor([0.5, 0.75]),
         phi=_not_both_set,
-        hyperparameters={"batch_size": 1, "lr": 1e-1, "project": False},
+        hyperparameters={
+            "batch_size": 1,
+            "optimizer": {"name": "sgd", "lr": 1e-1},
+            "project": False,
+        },
         known=known,
     )
 
@@ -67,7 +71,7 @@ def test_twenty_dimensions(known):
     _recovers(
         probability=ch.tensor([0.5, 0.75, 0.3, 0.4, 0.8]).repeat(4),
         phi=_not_both_set,
-        hyperparameters={"batch_size": 1, "lr": 1e-1},
+        hyperparameters={"batch_size": 1, "optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 
@@ -85,7 +89,11 @@ def test_five_dimensions_random_polytope(known):
     _recovers(
         probability=probability,
         phi=calibrated.phi,
-        hyperparameters={"batch_size": 1, "lr": 1e-1, "project": False},
+        hyperparameters={
+            "batch_size": 1,
+            "optimizer": {"name": "sgd", "lr": 1e-1},
+            "project": False,
+        },
         known=known,
     )
 
@@ -130,7 +138,7 @@ def test_ten_dimensions_sum_threshold(known):
     _recovers(
         probability=probability,
         phi=calibrated.phi,
-        hyperparameters={"lr": 1e-1},
+        hyperparameters={"optimizer": {"name": "sgd", "lr": 1e-1}},
         known=known,
     )
 

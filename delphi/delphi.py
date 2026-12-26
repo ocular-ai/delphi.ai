@@ -2,7 +2,6 @@
 """Parent class for models to train in the delphi trainer."""
 
 from collections.abc import Callable, Mapping
-import dataclasses
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Optional, Union, cast
 import warnings
 
@@ -12,125 +11,15 @@ from torch.optim import lr_scheduler
 from torch.utils import data
 
 from delphi import training
+from delphi.algorithms import convergence, phases
 from delphi.base import errors
-from delphi.configs import base
-from delphi.configs import optimizers as optimizers_configs
-from delphi.configs import schedulers as schedulers_configs
-from delphi.optim import newton
-from delphi.optim.lr_scheduler import fisher, inverse_time
+from delphi.configs import base, optimizers, schedulers
+from delphi.optim import registry
+from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants, helpers
 
 if TYPE_CHECKING:
-    from delphi import callbacks as callbacks_module
-    from delphi import trainer
-
-ModelStopReason = training.ModelStopReason
-
-
-@dataclasses.dataclass(frozen=True)
-class OptimizerEntry:
-    """A selectable optimizer: its factory, options schema and stopping tests.
-
-    Attributes:
-        factory: ``(model, params, options)`` when ``schema`` is set, else
-            ``(model, params)``; returns the optimizer.
-        schema: Options validated for the method; None for a factory that
-            takes none.
-        stop: Names of the default stopping criteria.
-        metrics: Names of the measurements the optimizer exports each update,
-            beyond the algorithm's ``grad_norm`` and ``loss``. A criterion
-            reading another name fails before training.
-    """
-
-    factory: Callable
-    schema: Optional[type[optimizers_configs.OptimizerOptions]] = None
-    stop: tuple[str, ...] = ()
-    metrics: tuple[str, ...] = ()
-
-
-def _torch_factory(target: type) -> Callable:
-    """Return the factory of a torch optimizer built from its section."""
-
-    def factory(model, params, options):  # pylint: disable=unused-argument
-        return target(params, **options.kwargs())
-
-    return factory
-
-
-def _newton_factory(model, params, options):
-    """Build Newton on the model's curvature."""
-    return newton.Newton(params, model.optimizer_hessian(), **options.kwargs())
-
-
-OPTIMIZERS: dict[str, OptimizerEntry] = {
-    constants.OptimizerType.SGD: OptimizerEntry(
-        _torch_factory(optim.SGD),
-        optimizers_configs.SGDOptions,
-        ("gradient_norm",),
-    ),
-    constants.OptimizerType.ADAM: OptimizerEntry(
-        _torch_factory(optim.Adam),
-        optimizers_configs.AdamOptions,
-        ("gradient_norm",),
-    ),
-    constants.OptimizerType.ADAMW: OptimizerEntry(
-        _torch_factory(optim.AdamW),
-        optimizers_configs.AdamWOptions,
-        ("gradient_norm",),
-    ),
-    constants.OptimizerType.LBFGS: OptimizerEntry(
-        _torch_factory(optim.LBFGS),
-        optimizers_configs.LBFGSOptions,
-        ("loss_change",),
-    ),
-    constants.OptimizerType.NEWTON: OptimizerEntry(
-        _newton_factory,
-        optimizers_configs.NewtonOptions,
-        ("decrement",),
-        newton.Newton.metric_names,
-    ),
-}
-# Each torch class paired with the options of its section.
-SCHEDULER_SECTIONS: dict[
-    constants.SchedulerType, tuple[type, type[schedulers_configs.SchedulerOptions]]
-] = {
-    constants.SchedulerType.STEP: (
-        lr_scheduler.StepLR,
-        schedulers_configs.StepLROptions,
-    ),
-    constants.SchedulerType.MULTI_STEP: (
-        lr_scheduler.MultiStepLR,
-        schedulers_configs.MultiStepLROptions,
-    ),
-    constants.SchedulerType.EXPONENTIAL: (
-        lr_scheduler.ExponentialLR,
-        schedulers_configs.ExponentialLROptions,
-    ),
-    constants.SchedulerType.COSINE: (
-        lr_scheduler.CosineAnnealingLR,
-        schedulers_configs.CosineLROptions,
-    ),
-    constants.SchedulerType.LINEAR: (
-        lr_scheduler.LinearLR,
-        schedulers_configs.LinearLROptions,
-    ),
-    constants.SchedulerType.CYCLIC: (
-        lr_scheduler.CyclicLR,
-        schedulers_configs.CyclicLROptions,
-    ),
-    constants.SchedulerType.REDUCE_ON_PLATEAU: (
-        lr_scheduler.ReduceLROnPlateau,
-        schedulers_configs.PlateauLROptions,
-    ),
-    constants.SchedulerType.INVERSE_TIME: (
-        inverse_time.InverseTimeLR,
-        schedulers_configs.InverseTimeLROptions,
-    ),
-    constants.SchedulerType.FISHER: (
-        fisher.FisherLR,
-        schedulers_configs.FisherLROptions,
-    ),
-}
+    from delphi import callbacks, trainer
 
 
 class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many-instance-attributes,abstract-method
@@ -146,8 +35,8 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
 
         DelphiModel.register_optimizer(
             "rmsprop",
-            lambda model, params, options: RMSprop(params, lr=options.lr),
-            schema=RMSpropOptions,
+            lambda model, params, config: RMSprop(params, lr=config.lr),
+            schema=RMSpropConfig,
         )
 
     A factory registered on ``DelphiModel`` is available to every model; one
@@ -157,7 +46,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
     from ``train_batch``.
     """
 
-    _OPTIMIZER_REGISTRY: ClassVar[dict[str, OptimizerEntry]] = {}
+    _OPTIMIZER_REGISTRY: ClassVar[dict[str, registry.OptimizerEntry]] = {}
 
     defaults: type[base.ConfigT]
 
@@ -270,7 +159,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         Raises:
             errors.InvalidArgumentValueError: If the role is not ``"main"``.
         """
-        if role != optimizers_configs.MAIN_ROLE:
+        if role != optimizers.MAIN_ROLE:
             raise errors.InvalidArgumentValueError(
                 f"{type(self).__name__} does not say which parameters the "
                 f"{role!r} optimizer updates; override parameter_groups_for "
@@ -278,12 +167,12 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             )
         return self.parameter_groups()
 
-    def optimizer_options(
-        self, role: str = optimizers_configs.MAIN_ROLE
-    ) -> optimizers_configs.OptimizerOptions:
-        """Return the active stage's options for one optimizer role.
+    def optimizer_config(
+        self, role: str = optimizers.MAIN_ROLE
+    ) -> optimizers.OptimizerConfig:
+        """Return the active stage's config for one optimizer role.
 
-        A ``configure_optimizers`` override reads its options here. The
+        A ``configure_optimizers`` override reads its section here. The
         scheduler of a role is built only for roles read, and a config
         section no override reads is rejected as unused.
 
@@ -333,15 +222,15 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         """
         built = {}
         for role in self._stage_config().optimizer_sections:
-            options = self.optimizer_options(role)
-            entry = self._optimizer_entry(options.name)
+            config = self.optimizer_config(role)
+            entry = self._optimizer_entry(config.name)
             groups = self.parameter_groups_for(role)
             if entry.schema is None:
                 built[role] = entry.factory(self, groups)
             else:
-                built[role] = entry.factory(self, groups, options)
-        if list(built) == [optimizers_configs.MAIN_ROLE]:
-            return built[optimizers_configs.MAIN_ROLE]
+                built[role] = entry.factory(self, groups, config)
+        if list(built) == [optimizers.MAIN_ROLE]:
+            return built[optimizers.MAIN_ROLE]
         return built
 
     def make_optimizer_and_schedule(
@@ -355,7 +244,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
 
         Calls ``configure_optimizers``, stores the result in ``optimizers``
         by role (``optimizer`` and ``schedule`` are the ``"main"`` ones) and
-        builds a scheduler for each role whose options were read.
+        builds a scheduler for each role whose section was read.
 
         Args:
             checkpoint: Optional dict containing optimizer/scheduler state to restore.
@@ -373,7 +262,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         """
         if hp is None:
             hp = self.hp
-        main = hp.optimizer_sections.get(optimizers_configs.MAIN_ROLE)
+        main = hp.optimizer_sections.get(optimizers.MAIN_ROLE)
         if (
             warm_start
             and self.warm_start_hessian is None
@@ -388,20 +277,20 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         self._stage, self._warm_start, self._roles_read = hp, warm_start, set()
         try:
             built = self.configure_optimizers()
-            self._reject_unused_options(hp)
+            self._reject_unused_sections(hp)
         finally:
             self._stage = None
 
         if built is None:
             built = {}
         elif isinstance(built, optim.Optimizer):
-            built = {optimizers_configs.MAIN_ROLE: built}
+            built = {optimizers.MAIN_ROLE: built}
         self.optimizers = dict(built)
         for optimizer in self.optimizers.values():
             optimizer.register_step_pre_hook(self.step_pre_hook)
             optimizer.register_step_post_hook(self.step_post_hook)
 
-        self.optimizer = self.optimizers.get(optimizers_configs.MAIN_ROLE)
+        self.optimizer = self.optimizers.get(optimizers.MAIN_ROLE)
         sections = hp.optimizer_sections
         hessian = self._choose_schedule_hessian(warm_start)
         self.schedules = {
@@ -410,7 +299,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             )
             for role in self._roles_read & self.optimizers.keys()
         }
-        self.schedule = self.schedules.get(optimizers_configs.MAIN_ROLE)
+        self.schedule = self.schedules.get(optimizers.MAIN_ROLE)
 
         if checkpoint:
             self._load_checkpoint(checkpoint)
@@ -421,10 +310,10 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         """Return the config of the stage being built, else the model's."""
         return self._stage if self._stage is not None else self.hp
 
-    def _reject_unused_options(self, hp: base.DelphiConfig) -> None:
-        """Reject explicit optimizer options that no optimizer was built from.
+    def _reject_unused_sections(self, hp: base.DelphiConfig) -> None:
+        """Reject explicit optimizer sections that no optimizer was built from.
 
-        Only an override of ``configure_optimizers`` can leave options unused.
+        Only an override of ``configure_optimizers`` can leave a section unused.
 
         Raises:
             ValueError: If the config sets optimizers an override ignored.
@@ -438,7 +327,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             raise ValueError(
                 f"{type(self).__name__}.configure_optimizers ignores the "
                 f"configured optimizers {unused}; remove them from the "
-                "hyperparameters, or read them with optimizer_options()."
+                "hyperparameters, or read them with optimizer_config()."
             )
 
     def _choose_schedule_hessian(
@@ -459,7 +348,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         cls,
         name: str,
         factory: Callable,
-        schema: Optional[type[optimizers_configs.OptimizerOptions]] = None,
+        schema: Optional[type[optimizers.OptimizerConfig]] = None,
         stop: tuple[str, ...] = ("gradient_norm",),
         metrics: tuple[str, ...] = (),
     ) -> None:
@@ -470,8 +359,8 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             factory: Callable ``(model, params) -> Optimizer`` where ``model``
                 is the ``DelphiModel`` instance and ``params`` the parameter
                 groups to optimize; with a ``schema``, ``(model, params,
-                options)`` where ``options`` is the validated section.
-            schema: Options of the method, validated when the model is built;
+                config)`` where ``config`` is the validated section.
+            schema: The method's config class, validated when the model is built;
                 None accepts ``lr``, ``weight_decay`` and any further key.
             stop: Names of the method's default stopping criteria; the
                 gradient norm's runs only with ``early_stopping`` and
@@ -482,11 +371,11 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         # the entry does not leak to sibling classes or up to the base.
         if "_OPTIMIZER_REGISTRY" not in cls.__dict__:
             cls._OPTIMIZER_REGISTRY = {}
-        cls._OPTIMIZER_REGISTRY[name.lower()] = OptimizerEntry(
+        cls._OPTIMIZER_REGISTRY[name.lower()] = registry.OptimizerEntry(
             factory, schema, stop, metrics
         )
 
-    def _optimizer_entry(self, name: str) -> "OptimizerEntry":
+    def _optimizer_entry(self, name: str) -> registry.OptimizerEntry:
         """Return the entry registered for name, searching base classes.
 
         Resolving along the MRO rather than copying at class-definition time
@@ -505,11 +394,11 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             ValueError: If the name is neither registered nor built in.
         """
         for klass in type(self).__mro__:
-            registry = klass.__dict__.get("_OPTIMIZER_REGISTRY")
-            if registry and name in registry:
-                return registry[name]
-        if name in OPTIMIZERS:
-            return OPTIMIZERS[name]
+            own = klass.__dict__.get("_OPTIMIZER_REGISTRY")
+            if own and name in own:
+                return own[name]
+        if name in registry.OPTIMIZERS:
+            return registry.OPTIMIZERS[name]
         raise ValueError(f"Unsupported optimizer: {name}")
 
     def adopt_registered_schemas(self, hp: base.DelphiConfig) -> None:
@@ -566,7 +455,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         self,
         hp: base.DelphiConfig,
         optimizer: optim.Optimizer,
-        options: Optional[schedulers_configs.SchedulerOptions],
+        config: Optional[schedulers.SchedulerConfig],
         hessian: Optional[Callable[..., ch.Tensor]] = None,
     ) -> Optional[lr_scheduler.LRScheduler]:
         """Create the learning-rate scheduler of one optimizer, or None.
@@ -574,19 +463,19 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         Args:
             hp: The stage's config, whose budget sets the decay horizons.
             optimizer: The optimizer to schedule.
-            options: Its scheduler section; None holds the rate constant.
+            config: Its scheduler section; None holds the rate constant.
             hessian: The Hessian to read; ``self.hessian`` when None.
         """
-        if options is None:
+        if config is None:
             return None
-        base_schedule = self._build_scheduler(hp, optimizer, options, hessian)
-        return self._with_warmup(optimizer, options, base_schedule)
+        base_schedule = self._build_scheduler(hp, optimizer, config, hessian)
+        return self._with_warmup(optimizer, config, base_schedule)
 
     def _build_scheduler(
         self,
         hp: base.DelphiConfig,
         optimizer: optim.Optimizer,
-        options: schedulers_configs.SchedulerOptions,
+        config: schedulers.SchedulerConfig,
         hessian: Optional[Callable[..., ch.Tensor]] = None,
     ):
         """Build a scheduler from its section.
@@ -594,25 +483,25 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         Args:
             hp: The stage's config.
             optimizer: The optimizer to schedule.
-            options: The scheduler's section; its name keys ``SCHEDULER_SECTIONS``.
+            config: The scheduler's section; its name keys ``registry.SCHEDULERS``.
             hessian: The Hessian to read; ``self.hessian`` when None.
 
         Returns:
             The constructed scheduler.
         """
-        target, _ = SCHEDULER_SECTIONS[constants.SchedulerType(options.name)]
-        kwargs = options.kwargs()
+        target, _ = registry.SCHEDULERS[constants.SchedulerType(config.name)]
+        kwargs = config.kwargs()
 
         # These cannot come from a section: the horizon is the trainer's, and
         # CyclicLR's max_lr is only known once the optimizer exists.
-        if options.name == constants.SchedulerType.COSINE:
-            kwargs["T_max"] = self._schedule_horizon(hp, options.name)
-        elif options.name == constants.SchedulerType.LINEAR:
-            kwargs["total_iters"] = self._schedule_horizon(hp, options.name)
-        elif options.name == constants.SchedulerType.CYCLIC:
+        if config.name == constants.SchedulerType.COSINE:
+            kwargs["T_max"] = self._schedule_horizon(hp, config.name)
+        elif config.name == constants.SchedulerType.LINEAR:
+            kwargs["total_iters"] = self._schedule_horizon(hp, config.name)
+        elif config.name == constants.SchedulerType.CYCLIC:
             kwargs.setdefault("max_lr", optimizer.param_groups[0]["lr"])
             kwargs["cycle_momentum"] = False
-        elif options.name == constants.SchedulerType.FISHER:
+        elif config.name == constants.SchedulerType.FISHER:
             supplied = kwargs.keys() & {"mu", "smoothness"}
             # Skip the sampling round when the caller supplied both.
             if supplied != {"mu", "smoothness"}:
@@ -683,20 +572,20 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
     def _with_warmup(
         self,
         optimizer: optim.Optimizer,
-        options: schedulers_configs.SchedulerOptions,
+        config: schedulers.SchedulerConfig,
         base_schedule: lr_scheduler.LRScheduler,
     ) -> lr_scheduler.LRScheduler:
         """Prepend a linear warmup phase to a scheduler when configured.
 
         Args:
             optimizer: The optimizer the scheduler drives.
-            options: The scheduler's section, which sets ``warmup_steps``.
+            config: The scheduler's section, which sets ``warmup_steps``.
             base_schedule: The scheduler to wrap.
 
         Returns:
             ``base_schedule`` unchanged, or a SequentialLR that warms up first.
         """
-        warmup_steps = options.warmup_steps
+        warmup_steps = config.warmup_steps
         is_plateau = isinstance(base_schedule, lr_scheduler.ReduceLROnPlateau)
         if warmup_steps <= 0 or is_plateau:
             return base_schedule
@@ -754,10 +643,6 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
     def _load_checkpoint(self, checkpoint: dict) -> None:
         """Restore weights, optimizers, schedulers and the generator.
 
-        Reads the roles of ``optimizers`` and ``schedulers``. A checkpoint
-        from before roles, with a single ``optimizer`` and ``scheduler``,
-        restores the ``"main"`` role and warns.
-
         Args:
             checkpoint: A checkpoint written by ``Trainer.checkpoint_state``.
 
@@ -771,19 +656,6 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
 
         optimizers = checkpoint.get(keys.OPTIMIZERS)
         schedulers = checkpoint.get(keys.SCHEDULERS) or {}
-        if optimizers is None and (
-            checkpoint.get(keys.OPTIMIZER) is not None
-            or checkpoint.get(keys.SCHEDULER) is not None
-        ):
-            warnings.warn(
-                "A checkpoint with a single optimizer and scheduler is "
-                "deprecated; it restores the 'main' role. Save again to "
-                "write every role.",
-                DeprecationWarning,
-                stacklevel=3,
-            )
-            optimizers = {optimizers_configs.MAIN_ROLE: checkpoint[keys.OPTIMIZER]}
-            schedulers = {optimizers_configs.MAIN_ROLE: checkpoint.get(keys.SCHEDULER)}
         if optimizers is not None:
             if optimizers.keys() != self.optimizers.keys():
                 raise ValueError(
@@ -846,13 +718,6 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
     ) -> None:  # pylint: disable=unused-argument
         """Hook called after each complete pass through the dataset."""
 
-    def post_training_hook(self) -> None:
-        """Deprecated: override ``adopt`` instead.
-
-        ``adopt`` calls it, after assigning ``procedure``, when a subclass
-        overrides it.
-        """
-
     def adopt(self, procedure: training.ProcedureResult) -> None:
         """Take the result of a finished fit, before ``on_fit_end`` fires.
 
@@ -866,20 +731,13 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             procedure: The record of the whole procedure.
         """
         self.procedure = procedure
-        if type(self).post_training_hook is not DelphiModel.post_training_hook:
-            warnings.warn(
-                "post_training_hook is deprecated; override adopt.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            self.post_training_hook()
 
     def _run_trainer(
         self,
         train_loader: Optional[data.DataLoader],
         val_loader: Optional[data.DataLoader],
         *,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
         config: Optional[base.DelphiConfig] = None,
         algorithm: Optional[type] = None,
     ) -> training.ProcedureResult:
@@ -913,6 +771,21 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             result: The warm-start run.
         """
 
+    def make_phase_policy(self, hp: base.DelphiConfig) -> phases.PhasePolicy:  # pylint: disable=unused-argument
+        """Return the policy that decides what follows each phase.
+
+        Override for a model whose config selects phases, or one whose
+        problem is itself a sequence of solves.
+
+        Args:
+            hp: The procedure's validated config.
+
+        Returns:
+            A new policy, holding the state of one procedure; by default,
+            one that trains once.
+        """
+        return phases.SinglePhase()
+
     def post_phase_hook(self, result: training.RunResult) -> tuple[bool, Optional[str]]:  # pylint: disable=unused-argument
         """Decide whether the procedure stops after a phase, and prepare the next.
 
@@ -924,7 +797,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             result: The phase just finished.
 
         Returns:
-            Tuple of (stop, reason), as ``should_stop``.
+            Whether to stop, and why.
         """
         return True, constants.ProcedureStop.SINGLE
 
@@ -1016,7 +889,7 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
             batch: Observations for the upcoming training step.
         """
 
-    def train_batch(self, batch: object) -> training.StepResult:
+    def train_batch(self, batch: Optional[training.Batch]) -> training.StepResult:
         """Execute a model-owned solver update.
 
         Args:
@@ -1042,13 +915,14 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
         """
         return {}
 
-    def should_stop(self) -> tuple[bool, Optional[ModelStopReason]]:
-        """Return a problem-specific completion signal for the algorithm.
+    def should_stop(self) -> Optional[convergence.Convergence]:
+        """Report the model's own completion test, called after each update.
 
         Returns:
-            Whether the model's own criterion fired and its optional explanation.
+            The test met, whose ``converged`` says whether it certifies the
+            estimate, or None to continue.
         """
-        return False, None
+        return None
 
     def batch_metrics(self) -> dict:
         """Return per-batch metrics for the trainer to track.

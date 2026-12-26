@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""Optimizer options and the config fields that select them.
+"""Optimizer configs and the fields that select them.
 
 Each method has its own section, selected by a ``name``::
 
@@ -8,12 +8,9 @@ Each method has its own section, selected by a ``name``::
     {"optimizers": {"generator": {"name": "adam", "lr": 2e-4},
                     "discriminator": {"name": "adam", "lr": 1e-4}}}
 
-A section validates only its own method's options, so Adam options on SGD
-fail. A single optimizer has the role ``"main"``. ``OptimizerConfig`` also
-translates the flat spellings that predate sections (``lr``, ``sgd_momentum``,
-``newton_ridge``, ``scheduler``, ``fisher_mu``) into the section, with a
-``DeprecationWarning``. After validation only sections exist: read them with
-``optimizer_sections`` or ``options_as(SGDOptions)``, which are typed.
+A section validates only its own method's fields, so Adam fields on SGD
+fail. A single optimizer has the role ``"main"``. Read the sections with
+``optimizer_sections`` or ``config_as(SGDConfig)``, which are typed.
 """
 
 from collections.abc import Mapping
@@ -27,7 +24,6 @@ from typing import (
     TypeVar,
     Union,
 )
-import warnings
 
 import pydantic
 
@@ -39,7 +35,7 @@ _Beta = Annotated[float, pydantic.Field(ge=0.0, le=1.0)]
 MAIN_ROLE = "main"
 
 
-class OptimizerOptions(pydantic.BaseModel):
+class OptimizerConfig(pydantic.BaseModel):
     """Fields every optimizer section has.
 
     Attributes:
@@ -75,7 +71,7 @@ class OptimizerOptions(pydantic.BaseModel):
         return self.model_dump(exclude=set(self.model_only), exclude_none=True)
 
 
-class LearningRateOptions(OptimizerOptions):
+class LearningRateConfig(OptimizerConfig):
     """Fields of the sections that take a learning rate.
 
     Attributes:
@@ -85,8 +81,8 @@ class LearningRateOptions(OptimizerOptions):
     lr: float = pydantic.Field(default=0.1, gt=0.0)
 
 
-class SGDOptions(LearningRateOptions):
-    """Options of torch.optim.SGD.
+class SGDConfig(LearningRateConfig):
+    """Configuration of torch.optim.SGD.
 
     Attributes:
         lr: Learning rate.
@@ -111,8 +107,8 @@ class SGDOptions(LearningRateOptions):
     fused: Optional[bool] = None
 
 
-class AdamOptions(LearningRateOptions):
-    """Options of torch.optim.Adam.
+class AdamConfig(LearningRateConfig):
+    """Configuration of torch.optim.Adam.
 
     Attributes:
         lr: Learning rate.
@@ -140,14 +136,14 @@ class AdamOptions(LearningRateOptions):
     fused: Optional[bool] = None
 
 
-class AdamWOptions(AdamOptions):
-    """Options of torch.optim.AdamW, which are Adam's."""
+class AdamWConfig(AdamConfig):
+    """Configuration of torch.optim.AdamW, whose fields are Adam's."""
 
     name: Literal["adamw"] = "adamw"  # type: ignore[assignment]
 
 
-class LBFGSOptions(LearningRateOptions):
-    """Options of torch.optim.LBFGS.
+class LBFGSConfig(LearningRateConfig):
+    """Configuration of torch.optim.LBFGS.
 
     Attributes:
         lr: Learning rate.
@@ -168,8 +164,8 @@ class LBFGSOptions(LearningRateOptions):
     line_search_fn: Optional[Literal["strong_wolfe"]] = None
 
 
-class NewtonOptions(OptimizerOptions):
-    """Options of delphi.optim.newton.Newton.
+class NewtonConfig(OptimizerConfig):
+    """Configuration of delphi.optim.newton.Newton.
 
     Newton's own arguments are ``damping_threshold``, ``ridge`` and
     ``max_backtracks``; the rest
@@ -233,8 +229,8 @@ class NewtonOptions(OptimizerOptions):
         return self.tolerance_scale * num_params / num_samples
 
 
-class CustomOptions(LearningRateOptions):
-    """Options of a method registered with ``DelphiModel.register_optimizer``.
+class CustomConfig(LearningRateConfig):
+    """Configuration of a method registered with ``DelphiModel.register_optimizer``.
 
     Any further key is kept for the factory; a registered schema replaces
     this section when the model is built.
@@ -249,13 +245,19 @@ class CustomOptions(LearningRateOptions):
     weight_decay: float = pydantic.Field(default=0.0, ge=0.0)
 
 
-SCHEMAS: dict[str, type[OptimizerOptions]] = {
-    "sgd": SGDOptions,
-    "adam": AdamOptions,
-    "adamw": AdamWOptions,
-    "lbfgs": LBFGSOptions,
-    "newton": NewtonOptions,
+SCHEMAS: dict[str, type[OptimizerConfig]] = {
+    "sgd": SGDConfig,
+    "adam": AdamConfig,
+    "adamw": AdamWConfig,
+    "lbfgs": LBFGSConfig,
+    "newton": NewtonConfig,
 }
+
+
+# Every built-in section's fields, to catch one set outside its section.
+SECTION_FIELDS: frozenset[str] = frozenset().union(
+    *(schema.model_fields for schema in SCHEMAS.values())
+)
 
 
 def _tag(value: Any) -> str:
@@ -266,12 +268,12 @@ def _tag(value: Any) -> str:
 
 _Section = Annotated[
     Union[
-        Annotated[SGDOptions, pydantic.Tag("sgd")],
-        Annotated[AdamOptions, pydantic.Tag("adam")],
-        Annotated[AdamWOptions, pydantic.Tag("adamw")],
-        Annotated[LBFGSOptions, pydantic.Tag("lbfgs")],
-        Annotated[NewtonOptions, pydantic.Tag("newton")],
-        Annotated[CustomOptions, pydantic.Tag("custom")],
+        Annotated[SGDConfig, pydantic.Tag("sgd")],
+        Annotated[AdamConfig, pydantic.Tag("adam")],
+        Annotated[AdamWConfig, pydantic.Tag("adamw")],
+        Annotated[LBFGSConfig, pydantic.Tag("lbfgs")],
+        Annotated[NewtonConfig, pydantic.Tag("newton")],
+        Annotated[CustomConfig, pydantic.Tag("custom")],
     ],
     pydantic.Discriminator(_tag),
 ]
@@ -282,63 +284,14 @@ if TYPE_CHECKING:
 else:
     Optimizer = _Section
 
-_Options = TypeVar("_Options", bound=OptimizerOptions)
+_OptimizerConfigT = TypeVar("_OptimizerConfigT", bound=OptimizerConfig)
 
 
-def _resolved(value: Any) -> OptimizerOptions:
+def _resolved(value: Any) -> OptimizerConfig:
     """Return a validated section, which is never a raw input spelling."""
-    if not isinstance(value, OptimizerOptions):
+    if not isinstance(value, OptimizerConfig):
         raise TypeError(f"the optimizer {value!r} is not validated.")
     return value
-
-
-_SHARED_LEGACY = (
-    "lr",
-    "weight_decay",
-    "maximize",
-    "foreach",
-    "differentiable",
-    "fused",
-)
-_LEGACY_OPTIMIZER_PREFIXES = {
-    "sgd_": ("sgd",),
-    "adam_": ("adam", "adamw"),
-    "lbfgs_": ("lbfgs",),
-    "newton_": ("newton",),
-}
-
-
-def _legacy_optimizer_keys() -> dict[str, tuple[tuple[str, ...], str]]:
-    """Map each flat optimizer key to the methods it applies to and its field."""
-    keys: dict[str, tuple[tuple[str, ...], str]] = {
-        name: (tuple(SCHEMAS), name) for name in _SHARED_LEGACY
-    }
-    keys["momentum"] = (("sgd",), "momentum")
-    keys["betas"] = (("adam", "adamw"), "betas")
-    for prefix, methods in _LEGACY_OPTIMIZER_PREFIXES.items():
-        schema = SCHEMAS[methods[0]]
-        for field in schema.model_fields:
-            if field not in _SHARED_LEGACY and field not in ("name", "scheduler"):
-                keys[prefix + field] = (methods, field)
-    return keys
-
-
-def _legacy_scheduler_keys() -> dict[str, tuple[str, str]]:
-    """Map each flat scheduler key to its scheduler and field."""
-    keys = {}
-    for name, schema in schedulers.SCHEMAS.items():
-        for field in schema.model_fields:
-            if field not in schema.model_only:
-                keys[schedulers.LEGACY_PREFIXES[name] + field] = (name, field)
-    return keys
-
-
-LEGACY_OPTIMIZER_KEYS = _legacy_optimizer_keys()
-LEGACY_SCHEDULER_KEYS = _legacy_scheduler_keys()
-LEGACY_KEYS = frozenset(
-    {*LEGACY_OPTIMIZER_KEYS, *LEGACY_SCHEDULER_KEYS}
-    | {"scheduler", "constant", "warmup_steps", "newton_max_draws"}
-)
 
 
 def _section(value: Any) -> Any:
@@ -363,7 +316,7 @@ def _merge_scheduler(default: Any, explicit: Any) -> Any:
     return explicit
 
 
-class OptimizerConfig(pydantic.BaseModel):
+class OptimizerFieldsConfig(pydantic.BaseModel):
     """The optimizer fields of a training config.
 
     Attributes:
@@ -386,7 +339,7 @@ class OptimizerConfig(pydantic.BaseModel):
 
     @classmethod
     def estimator_defaults(cls, name: str) -> dict[str, Any]:
-        """Return the estimator's default options for a method.
+        """Return the estimator's default fields for a method.
 
         Args:
             name: The method.
@@ -397,97 +350,19 @@ class OptimizerConfig(pydantic.BaseModel):
         defaults = cls.optimizer_defaults
         return {**defaults.get("*", {}), **defaults.get(name, {})}
 
-    @pydantic.model_validator(mode="before")
+    @pydantic.field_validator("optimizer", mode="before")
     @classmethod
-    def _translate_flat_spellings(cls, data: Any) -> Any:
-        """Move flat optimizer and scheduler fields into the section.
+    def _name_optimizer(cls, value: Any) -> Any:
+        """Accept a method's name for its default section."""
+        return _section(value)
 
-        Args:
-            data: The raw input; never modified.
-
-        Returns:
-            The input with the section in place of the flat fields.
-
-        Raises:
-            ValueError: If flat fields come with a section.
-        """
-        if not isinstance(data, Mapping):
-            return data
-        data = dict(data)
-        if "newton_max_draws" in data:
-            warnings.warn(
-                "newton_max_draws is deprecated; use max_draws.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            data.setdefault("max_draws", data.pop("newton_max_draws"))
-        legacy = sorted(LEGACY_KEYS.intersection(data) - {"newton_max_draws"})
-        if "optimizers" in data and data["optimizers"] is not None:
-            data["optimizers"] = {
-                role: _section(value) for role, value in data["optimizers"].items()
-            }
-        given = data.get("optimizer")
-        if "optimizer" in data:
-            data["optimizer"] = _section(given)
-        if not legacy:
-            return data
-        if data.get("optimizers") is not None or not (
-            given is None or isinstance(given, str)
-        ):
-            raise ValueError(
-                f"set {', '.join(legacy)} inside the optimizer section, not beside it."
-            )
-        warnings.warn(
-            f"{', '.join(legacy)} are deprecated spellings; set them in the "
-            'optimizer section, as {"optimizer": {"name": ..., ...}}.',
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        data["optimizer"] = cls._section_from_flat(data, data.get("optimizer"))
-        for key in legacy:
-            data.pop(key)
-        return data
-
+    @pydantic.field_validator("optimizers", mode="before")
     @classmethod
-    def _section_from_flat(
-        cls, data: Mapping[str, Any], given: Optional[Mapping[str, Any]]
-    ) -> dict[str, Any]:
-        """Build the section the flat fields in ``data`` describe."""
-        name = given["name"] if given else cls.default_optimizer
-        section: dict[str, Any] = {"name": name}
-        for key, (methods, field) in LEGACY_OPTIMIZER_KEYS.items():
-            if key in data and name in methods:
-                section[field] = data[key]
-        if name not in SCHEMAS:
-            for key in _SHARED_LEGACY:
-                if key in data:
-                    section[key] = data[key]
-        scheduler = cls._scheduler_from_flat(data, name)
-        if scheduler != "unset":
-            section["scheduler"] = scheduler
-        return section
-
-    @classmethod
-    def _scheduler_from_flat(cls, data: Mapping[str, Any], method: str) -> Any:
-        """Return the scheduler the flat fields describe, or ``"unset"``."""
-        default = cls.estimator_defaults(method).get("scheduler")
-        if "scheduler" in data:
-            default = data["scheduler"]
-        if isinstance(default, Mapping):
-            default = default["name"]
-        scheduler = str(default).lower() if default else None
-        fields = {
-            field: data[key]
-            for key, (owner, field) in LEGACY_SCHEDULER_KEYS.items()
-            if key in data and owner == scheduler
-        }
-        if "warmup_steps" in data:
-            fields["warmup_steps"] = data["warmup_steps"]
-        if data.get("constant") or (scheduler is None and "scheduler" in data):
-            return None
-        if "scheduler" in data or fields:
-            return {"name": scheduler, **fields} if scheduler else None
-        return "unset"
+    def _name_optimizers(cls, value: Any) -> Any:
+        """Accept a method's name for each role's default section."""
+        if not isinstance(value, Mapping):
+            return value
+        return {role: _section(section) for role, section in value.items()}
 
     def resolve_optimizers(self) -> None:
         """Validate the exclusive fields and fill in the estimator's defaults.
@@ -519,9 +394,9 @@ class OptimizerConfig(pydantic.BaseModel):
     @classmethod
     def _layer(
         cls,
-        explicit: OptimizerOptions,
-        schema: Optional[type[OptimizerOptions]] = None,
-    ) -> OptimizerOptions:
+        explicit: OptimizerConfig,
+        schema: Optional[type[OptimizerConfig]] = None,
+    ) -> OptimizerConfig:
         """Return a section under the estimator and method defaults.
 
         Args:
@@ -548,12 +423,12 @@ class OptimizerConfig(pydantic.BaseModel):
         )
         return layered
 
-    def adopt_schema(self, role: str, schema: type[OptimizerOptions]) -> None:
-        """Revalidate a role's section as a registered method's options.
+    def adopt_schema(self, role: str, schema: type[OptimizerConfig]) -> None:
+        """Revalidate a role's section as a registered method's config.
 
         Args:
             role: The optimizer's role.
-            schema: The method's options class.
+            schema: The method's config class.
 
         Raises:
             ValidationError: If the section does not fit the schema.
@@ -565,7 +440,7 @@ class OptimizerConfig(pydantic.BaseModel):
             self.optimizers[role] = section  # type: ignore[assignment]
 
     @property
-    def optimizer_sections(self) -> dict[str, OptimizerOptions]:
+    def optimizer_sections(self) -> dict[str, OptimizerConfig]:
         """The sections by role: ``{"main": optimizer}`` or ``optimizers``."""
         if self.optimizers is not None:
             return {r: _resolved(s) for r, s in self.optimizers.items()}
@@ -573,11 +448,13 @@ class OptimizerConfig(pydantic.BaseModel):
             raise RuntimeError("the optimizer sections are not resolved yet.")
         return {MAIN_ROLE: _resolved(self.optimizer)}
 
-    def options_as(self, cls: type[_Options], role: str = MAIN_ROLE) -> _Options:
-        """Return a role's section as a given options class.
+    def config_as(
+        self, cls: type[_OptimizerConfigT], role: str = MAIN_ROLE
+    ) -> _OptimizerConfigT:
+        """Return a role's section as a given config class.
 
         Args:
-            cls: The expected options class; subclasses match.
+            cls: The expected config class; subclasses match.
             role: The optimizer's role.
 
         Returns:

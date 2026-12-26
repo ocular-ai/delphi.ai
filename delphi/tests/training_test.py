@@ -1,8 +1,6 @@
 # Author: pstefanou12@
 """Contracts for execution settings and batch results."""
 
-import dataclasses
-
 import pytest
 import torch as ch
 
@@ -10,17 +8,6 @@ from delphi import training
 from delphi.base import errors
 from delphi.configs import base
 from delphi.utils import constants
-
-
-def test_run_settings_exclude_algorithm_and_model_fields():
-    config = base.DelphiConfig(iterations=2, optimizer="adam", patience=3)
-    settings = training.RunSettings.from_config(config)
-    config.iterations = 10
-    assert settings.iterations == 2
-    assert not hasattr(settings, "optimizer")
-    assert not hasattr(settings, "patience")
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        settings.iterations = 4
 
 
 @pytest.mark.parametrize("loss", [ch.zeros(2), ch.tensor(1.0, requires_grad=True)])

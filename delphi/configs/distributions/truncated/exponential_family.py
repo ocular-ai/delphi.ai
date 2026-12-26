@@ -2,24 +2,24 @@
 """Configuration models for truncated distribution algorithms."""
 
 from collections.abc import Mapping
-from typing import Any, ClassVar, Literal, Optional, Union
+from typing import Any, ClassVar, Literal, Optional
 
 import pydantic
 
-from delphi.configs.models import psgd
-from delphi.utils import constants
+from delphi.configs.algorithms import phases as phases_configs
+from delphi.configs.models import projected
 
 
-class TruncatedExponentialFamilyDistributionConfig(psgd.PSGDModelConfig):
+class TruncatedExponentialFamilyDistributionConfig(projected.ProjectedModelConfig):
     """Configuration for truncated exponential family distribution algorithms.
 
     Attributes:
         eps: Numerical stability constant for the NLL criterion.
         min_radius: Initial NLL budget above the empirical initialization
             for the sublevel-set projection (phase 1).
-        max_radius: Maximum NLL budget; the procedure stops when reached.
-        rate: Multiplicative expansion factor for geometric phases.
-            The automatic schedule expands only when alpha is unknown.
+        phases: Widens that budget between phases, at most to its
+            ``max_radius``; the automatic schedule widens it only when
+            alpha is unknown.
         batch_size: Mini-batch size for training.
         max_draws: Limit on gradient draw growth per training row, rounded
             up, for Newton's adaptive sampling. Sampled Hessians use at
@@ -31,12 +31,6 @@ class TruncatedExponentialFamilyDistributionConfig(psgd.PSGDModelConfig):
             parameter's domain; 30 leaves 2^-30 of the step.
         projection_bisections: Halvings locating the sublevel set's boundary
             when projecting onto it; 50 leaves 2^-50 of the segment.
-        phase_loss_tol: Stop widening the budget when a phase improves the
-            best loss by less than this; None disables it.
-        phase_relative_loss_tol: As phase_loss_tol, relative to the previous
-            phase's best loss; None disables it.
-        phase_loss_increase_tol: Stop widening the budget when a phase raises
-            the best loss by more than this; None disables it.
         precondition: Multiply each phase's gradient by the inverse
             covariance of ``T(x)`` over the sample, for families whose
             sufficient statistics are strongly correlated.
@@ -46,7 +40,7 @@ class TruncatedExponentialFamilyDistributionConfig(psgd.PSGDModelConfig):
             the largest degree up to 4 whose basis has at most 250 terms: 4
             up to 6 dims, 3 up to 9, 2 up to 20, and 1 beyond.
         truncation_set_learner: How the set is learned: ``"pu"``, the
-            positive-unlabeled reduction (``delphi.truncation_set``), or
+            positive-unlabeled reduction (``delphi.truncated.truncation_set``), or
             ``"constrained"``, Constrained Regression
             (``delphi.pu_learning.constrained_regression_set``).
         truncation_set_rho: Weight of the reference draws in the
@@ -66,12 +60,9 @@ class TruncatedExponentialFamilyDistributionConfig(psgd.PSGDModelConfig):
 
     model_config = pydantic.ConfigDict(extra="ignore")
 
-    supported_algorithms: ClassVar[tuple[constants.AlgorithmType, ...]] = (
-        constants.AlgorithmType.PROJECTED,
-        constants.AlgorithmType.SUBLEVEL,
-    )
-    default_algorithm: ClassVar[constants.AlgorithmType] = (
-        constants.AlgorithmType.SUBLEVEL
+    widening_defaults: ClassVar[Mapping[str, Any]] = {"rate": 1.1, "max_radius": 10.0}
+    phases: phases_configs.PhasesConfig = pydantic.Field(
+        default_factory=phases_configs.WideningSublevelConfig, validate_default=True
     )
     batch_size: int = 10
     tol: float = pydantic.Field(default=1e-1, ge=0.0)
@@ -88,8 +79,6 @@ class TruncatedExponentialFamilyDistributionConfig(psgd.PSGDModelConfig):
 
     eps: float = pydantic.Field(default=1e-5, gt=0.0)
     min_radius: float = pydantic.Field(default=3.0, ge=0.0)
-    max_radius: float = pydantic.Field(default=10.0, ge=0.0)
-    rate: float = pydantic.Field(default=1.1, gt=1.0)
     num_samples: int = pydantic.Field(default=1000, ge=1)
     boundary_bisections: int = pydantic.Field(default=30, ge=1)
     projection_bisections: int = pydantic.Field(default=50, ge=1)
@@ -104,42 +93,13 @@ class TruncatedExponentialFamilyDistributionConfig(psgd.PSGDModelConfig):
     )
     truncation_set_num_samples: Optional[int] = pydantic.Field(default=None, ge=1)
 
-    @pydantic.field_validator("projection_set", mode="before")
-    @classmethod
-    def sublevel_projection(cls, value):
-        """The built-in projection for these families is the NLL sublevel set."""
-        return "default" if isinstance(value, str) and value == "sublevel" else value
-
-    def legacy_phases(
-        self, algorithm: constants.AlgorithmType, schedule: Optional[str]
-    ) -> Union[psgd.SinglePhaseOptions, psgd.WideningSublevelOptions]:
-        """Return the legacy policy; ``psgd`` trains one phase.
-
-        Args:
-            algorithm: The legacy algorithm.
-            schedule: The legacy projection schedule, or None.
-
-        Returns:
-            The equivalent ``phases`` section.
-
-        Raises:
-            ValueError: If ``psgd`` is given an expanding schedule.
-        """
-        if algorithm != constants.AlgorithmType.PROJECTED:
-            return super().legacy_phases(algorithm, schedule)
-        if schedule not in (None, "fixed", "auto"):
-            raise ValueError(
-                "Use phases with widening_sublevel for an expanding distribution fit."
-            )
-        return psgd.SinglePhaseOptions()
-
     @pydantic.model_validator(mode="after")
     def check_radius(self) -> "TruncatedExponentialFamilyDistributionConfig":
-        """Validate that min_radius does not exceed max_radius."""
-        if self.min_radius > self.max_radius:
+        """Validate that min_radius does not exceed the phases' max_radius."""
+        limit = getattr(self.phases, "max_radius", None)
+        if limit is not None and self.min_radius > limit:
             raise ValueError(
-                f"min_radius ({self.min_radius}) must be <= "
-                f"max_radius ({self.max_radius})."
+                f"min_radius ({self.min_radius}) must be <= max_radius ({limit})."
             )
         return self
 

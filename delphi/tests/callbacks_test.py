@@ -10,8 +10,7 @@ import torch as ch
 from torch import nn
 from torch.utils import data
 
-from delphi import callbacks, delphi, training
-from delphi import trainer as trainer_lib
+from delphi import callbacks, delphi, trainer, training
 from delphi.algorithms import (
     constrained_regression,
     gradient_descent,
@@ -19,13 +18,14 @@ from delphi.algorithms import (
     plan,
 )
 from delphi.configs import base
-from delphi.configs.models import psgd
+from delphi.configs.models import projected
 from delphi.projection_sets import projection_set
 from delphi.stats.linear import lasso
 from delphi.utils import constants
 
 _TARGET = 3.0
-_SETTINGS: dict = {"iterations": 4, "lr": 0.1, "record_params_every": 1}
+_SGD: dict = {"name": "sgd", "lr": 0.1}
+_SETTINGS: dict = {"iterations": 4, "optimizer": _SGD, "record_params_every": 1}
 
 
 class Mean(delphi.DelphiModel[base.DelphiConfig]):
@@ -52,9 +52,9 @@ class AdoptingMean(Mean):
 
 
 def _loader(batches: int = 10) -> data.DataLoader:
-    ch.manual_seed(0)
     n = 20 * batches
-    samples = _TARGET + 0.1 * ch.randn(n)
+    generator = ch.Generator().manual_seed(0)
+    samples = _TARGET + 0.1 * ch.randn(n, generator=generator)
     return data.DataLoader(data.TensorDataset(ch.zeros(n, 1), samples), batch_size=20)
 
 
@@ -77,22 +77,19 @@ class Recorder:
         return [name for name, _ in self.events]
 
 
-def test_fit_runs_a_custom_model_and_train_model_still_works():
+def test_fit_runs_a_custom_model_and_the_model_keeps_the_procedure():
     loader = _loader()
-    procedure = trainer_lib.Trainer.fit(Mean(_SETTINGS), loader, loader)
-    assert procedure.iterations == 4
     model = Mean(_SETTINGS)
-    trainer = trainer_lib.Trainer(plan.TrainingPlan(model))
-    with pytest.warns(DeprecationWarning, match="Trainer.fit"):
-        trainer.train_model(loader, loader)
-    assert model.procedure is trainer.procedure
+    procedure = trainer.Trainer.fit(model, loader, loader)
+    assert procedure.iterations == 4
+    assert model.procedure is procedure
 
 
 def test_events_follow_the_lifecycle_through_interval_validation_and_the_stop():
     recorder = Recorder()
     model = Mean({**_SETTINGS, "val_interval": 2})
     loader = _loader()
-    trainer_lib.Trainer.fit(model, loader, loader, callbacks=[recorder])
+    trainer.Trainer.fit(model, loader, loader, callbacks=[recorder])
     updates = ["on_update"]
     assert recorder.names == (
         ["on_fit_start", "on_phase_start", "on_epoch_start"]
@@ -108,14 +105,14 @@ def test_update_events_carry_the_role_the_index_and_the_batch():
     seen: list = []
     model = Mean(_SETTINGS)
     loader = _loader()
-    trainer_lib.Trainer.fit(
+    trainer.Trainer.fit(
         model,
         loader,
         None,
         callbacks={"on_update": [lambda t, m, e: seen.append((t, m, e))]},
     )
-    trainer, owner, _ = seen[0]
-    assert isinstance(trainer, trainer_lib.Trainer) and owner is model
+    runner, owner, _ = seen[0]
+    assert isinstance(runner, trainer.Trainer) and owner is model
     events = [event for _, _, event in seen]
     assert [(e.role, e.index, e.iteration) for e in events] == [
         ("main", i, i) for i in range(1, 5)
@@ -126,8 +123,8 @@ def test_update_events_carry_the_role_the_index_and_the_batch():
 
 def test_a_closure_evaluated_many_times_fires_one_update():
     updates: list = []
-    model = Mean({"iterations": 3, "optimizer": "lbfgs", "lbfgs_max_iter": 5})
-    trainer_lib.Trainer.fit(
+    model = Mean({"iterations": 3, "optimizer": {"name": "lbfgs", "max_iter": 5}})
+    trainer.Trainer.fit(
         model,
         _loader(),
         None,
@@ -145,7 +142,7 @@ def test_a_solver_without_an_optimizer_fires_one_event_per_counted_update():
             return training.StepResult(updates={"newton": 2, "refine": 1})
 
     seen: list = []
-    trainer_lib.Trainer.fit(
+    trainer.Trainer.fit(
         Solver(hyperparameters={"iterations": 2}),
         None,
         None,
@@ -167,13 +164,13 @@ def test_a_solver_without_an_optimizer_fires_one_event_per_counted_update():
 def test_an_unknown_event_raises_before_training(bad):
     model = Mean(_SETTINGS)
     with pytest.raises(ValueError, match="on_bogus"):
-        trainer_lib.Trainer.fit(model, _loader(), None, callbacks=bad)
+        trainer.Trainer.fit(model, _loader(), None, callbacks=bad)
     assert model.mu.item() == 0.0 and model.procedure is None
 
 
 def test_an_object_without_event_methods_raises():
     with pytest.raises(ValueError, match="no on_"):
-        trainer_lib.Trainer.fit(Mean(_SETTINGS), _loader(), None, callbacks=[1])
+        trainer.Trainer.fit(Mean(_SETTINGS), _loader(), None, callbacks=[1])
 
 
 def test_a_raising_callback_aborts_with_the_original_error_and_on_exception():
@@ -187,7 +184,7 @@ def test_a_raising_callback_aborts_with_the_original_error_and_on_exception():
         raise KeyError("ignored")
 
     with pytest.raises(RuntimeError, match="boom"):
-        trainer_lib.Trainer.fit(
+        trainer.Trainer.fit(
             Mean(_SETTINGS),
             _loader(),
             None,
@@ -210,24 +207,11 @@ def test_on_fit_end_sees_the_parameters_fit_returns_after_adoption():
         "on_phase_end": [lambda t, m, e: before.append(m.mu.item())],
         "on_fit_end": [lambda t, m, e: seen.append((m.mu.item(), m.procedure))],
     }
-    trainer_lib.Trainer.fit(model, _loader(), None, callbacks=model_events)
+    trainer.Trainer.fit(model, _loader(), None, callbacks=model_events)
     (observed, procedure), (last,) = seen[0], before
     assert observed == model.mu.item()
     assert procedure is model.procedure
     assert observed != last
-
-
-def test_post_training_hook_remains_a_deprecated_adoption_shim():
-    class Legacy(Mean):
-        finished = 0
-
-        def post_training_hook(self):
-            self.finished += 1
-
-    model = Legacy(_SETTINGS)
-    with pytest.warns(DeprecationWarning, match="adopt"):
-        trainer_lib.Trainer.fit(model, _loader(), None)
-    assert model.finished == 1
 
 
 def test_config_callbacks_run_first_and_unknown_names_are_rejected(monkeypatch):
@@ -242,7 +226,7 @@ def test_config_callbacks_run_first_and_unknown_names_are_rejected(monkeypatch):
 
     monkeypatch.setitem(callbacks.BUILTINS, "named", Named)
     model = Mean({**_SETTINGS, "callbacks": [{"name": "named", "label": "cfg"}]})
-    trainer_lib.Trainer.fit(
+    trainer.Trainer.fit(
         model,
         _loader(),
         None,
@@ -262,7 +246,7 @@ def test_the_store_callback_logs_each_epoch_and_the_config(tmp_path):
             "callbacks": [{"name": "store", "path": str(tmp_path)}],
         }
     )
-    trainer_lib.Trainer.fit(model, _loader(2), _loader(2))
+    trainer.Trainer.fit(model, _loader(2), _loader(2))
     (store_dir,) = [p for p in tmp_path.iterdir() if p.is_dir()]
     store = Store(str(tmp_path), exp_id=store_dir.name)
     logs = store[constants.LOGS_TABLE].df
@@ -276,15 +260,15 @@ def test_checkpoints_need_an_explicit_directory_not_the_store_path(tmp_path):
     store = Store(str(tmp_path / "runs"))
     model = Mean({**_SETTINGS, "checkpoint_every": 1})
     loader = _loader()
-    trainer = trainer_lib.Trainer(plan.TrainingPlan(model), store=store)
-    trainer.run(loader, loader)
+    runner = trainer.Trainer(plan.TrainingPlan(model), store=store)
+    runner.run(loader, loader)
     assert not list(tmp_path.rglob(constants.CKPT_NAME_LATEST))
     assert not list(tmp_path.rglob(constants.CKPT_NAME_BEST))
     store.close()
 
 
 def test_the_tqdm_setting_still_shows_progress(capsys):
-    trainer_lib.Trainer.fit(Mean({**_SETTINGS, "tqdm": True}), _loader(), None)
+    trainer.Trainer.fit(Mean({**_SETTINGS, "tqdm": True}), _loader(), None)
     assert "Epoch 1" in capsys.readouterr().err
 
 
@@ -292,16 +276,16 @@ def test_dispatch_calls_nobody_without_a_listener():
     hooks: dict = {}
     for name, listeners in [("none", None), ("update", {"on_update": [print]})]:
         model = Mean(_SETTINGS)
-        trainer = trainer_lib.Trainer(plan.TrainingPlan(model), callbacks=listeners)
-        trainer.run(_loader(), None)
-        hooks[name] = trainer
+        runner = trainer.Trainer(plan.TrainingPlan(model), callbacks=listeners)
+        runner.run(_loader(), None)
+        hooks[name] = runner
     assert hooks["none"]._handlers == {}  # pylint: disable=protected-access
     # The hook also advances the schedule, so it counts updates regardless.
     assert hooks["none"]._role_updates == hooks["update"]._role_updates  # pylint: disable=protected-access
 
 
 def test_record_times_gives_one_wall_time_per_committed_update():
-    on = trainer_lib.Trainer.fit(
+    on = trainer.Trainer.fit(
         Mean({**_SETTINGS, "accumulate_grad_batches": 2, "record_times": True}),
         _loader(),
         None,
@@ -309,7 +293,7 @@ def test_record_times_gives_one_wall_time_per_committed_update():
     run = on.final
     assert run.update_times.shape == (run.updates["optimizer"],)
     assert bool((run.update_times > 0).all())
-    off = trainer_lib.Trainer.fit(Mean(_SETTINGS), _loader(), None)
+    off = trainer.Trainer.fit(Mean(_SETTINGS), _loader(), None)
     assert off.final.update_times.numel() == 0
 
 
@@ -318,15 +302,15 @@ def test_validation_pass_selects_which_passes_advance_patience():
         model = Mean(
             {
                 "epochs": 2,
-                "lr": 0.1,
+                "optimizer": _SGD,
                 "val_interval": 4,
                 **settings,
             }
         )
         loader = _loader(5)
-        trainer = trainer_lib.Trainer(plan.TrainingPlan(model))
-        trainer.run(loader, loader)
-        return trainer.epoch_val_losses
+        runner = trainer.Trainer(plan.TrainingPlan(model))
+        runner.run(loader, loader)
+        return runner.epoch_val_losses
 
     assert len(passes()) == 2
     # Interval passes at iterations 4 and 8; the epochs' own passes are skipped.
@@ -344,9 +328,9 @@ def test_validation_pass_decides_when_the_plateau_scheduler_steps():
 
     def count(**settings):
         steps.clear()
-        model = Mean({"epochs": 2, "lr": 0.1, "val_interval": 3, **settings})
+        model = Mean({"epochs": 2, "optimizer": _SGD, "val_interval": 3, **settings})
         loader = _loader(5)
-        trainer_lib.Trainer.fit(model, loader, loader, algorithm=Spy)
+        trainer.Trainer.fit(model, loader, loader, algorithm=Spy)
         return len(steps)
 
     assert count() == 2
@@ -375,9 +359,9 @@ def test_estimators_forward_callbacks_and_report_the_adopted_estimate():
 
 
 def test_constrained_regression_gives_inner_solves_no_outer_callbacks():
-    ch.manual_seed(0)
-    positive = ch.cat([ch.ones(40, 1), ch.randn(40, 1)], 1).double()
-    reference = ch.cat([ch.ones(40, 1), ch.randn(40, 1)], 1).double()
+    generator = ch.Generator().manual_seed(0)
+    draws = ch.randn(2, 40, 1, dtype=ch.float64, generator=generator)
+    positive, reference = ch.cat([ch.ones_like(draws), draws], 2)
     starts: list = []
     fit = constrained_regression.ConstrainedRegression().fit(
         positive,
@@ -392,7 +376,7 @@ def test_constrained_regression_gives_inner_solves_no_outer_callbacks():
 )
 def test_the_store_records_a_config_holding_any_projection(tmp_path, projection):
     store = Store(str(tmp_path))
-    config = psgd.PSGDModelConfig(projection_set=projection)
+    config = projected.ProjectedModelConfig(projection_set=projection)
     callbacks.StoreCallback(store=store).on_fit_start(
         None, None, callbacks.FitStartEvent(config)
     )

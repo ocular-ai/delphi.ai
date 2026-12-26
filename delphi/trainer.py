@@ -1,7 +1,7 @@
 # Author: pstefanou12@
 """Module used for training models."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 import copy
 import dataclasses
 import itertools
@@ -9,7 +9,6 @@ import logging
 import os
 from time import perf_counter, time
 from typing import Optional, Union
-import warnings
 
 from cox.store import Store
 import torch as ch
@@ -18,23 +17,12 @@ from torch.nn import utils
 from torch.optim import lr_scheduler
 from torch.utils import data
 
-from delphi import callbacks as callbacks_module
-from delphi import delphi
-from delphi import training as training_lib
-from delphi.algorithms import base as algorithms
-from delphi.algorithms import convergence
-from delphi.algorithms import convergence as criteria
-from delphi.algorithms import phases as phases_lib
-from delphi.algorithms import plan as plan_lib
+from delphi import callbacks, delphi, training
+from delphi.algorithms import base, convergence, phases, plan
 from delphi.base import errors
+from delphi.configs import base as base_configs
 from delphi.sampling import rng
 from delphi.utils import constants, helpers
-
-# Keep the existing public result types available from delphi.trainer.
-RunResult = training_lib.RunResult
-ProcedureResult = training_lib.ProcedureResult
-Stage = training_lib.Stage
-
 
 # The run's state a checkpoint carries so a resumed run's record matches an
 # uninterrupted one.
@@ -51,18 +39,21 @@ _PROGRESS_FIELDS = (
     "_ema_steps",
     "_best_index",
     "_best_params",
-    "_final_params",
     "_updates",
     "_role_updates",
     "convergence",
 )
+
+# __init__ has a parameter named after the module.
+_Callbacks = callbacks.Callbacks
+_Handlers = callbacks.Handlers
 
 
 class _Hooks:
     """The handles of the hooks a stage installs, removed together."""
 
     def __init__(self, handles: list):
-        self._handles = handles
+        self._handles: list = handles
 
     def remove(self) -> None:
         """Remove every hook."""
@@ -71,45 +62,49 @@ class _Hooks:
 
 
 class Trainer:  # pylint: disable=too-many-instance-attributes
-    """Trainer class for fitting delphi models using iterative optimization."""
+    """Runs a model's training procedure: its loops, records and checkpoints.
+
+    Attributes:
+        hp: The running stage's config, or the procedure's outside a stage.
+    """
 
     def __init__(
         self,
-        plan: plan_lib.TrainingPlan,
+        training_plan: plan.TrainingPlan,
         *,
         store: Optional[Store] = None,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
     ):
         """Bind a resolved procedure, an optional store and callbacks.
 
         Prefer ``Trainer.fit``, which builds the plan itself.
 
         Args:
-            plan: Validated model, algorithm selection and stage settings.
+            training_plan: Validated model, algorithm selection and stage settings.
             store: Optional experiment log, logged to as the ``store``
                 built-in callback does.
             callbacks: Observers for this trainer's runs; see
                 ``delphi.callbacks``. They follow those the config names.
         """
-        if not isinstance(plan, plan_lib.TrainingPlan):
+        if not isinstance(training_plan, plan.TrainingPlan):
             raise errors.InvalidArgumentValueError("Trainer requires a TrainingPlan.")
-        self.plan = plan
-        self.model = plan.model
-        self.settings = training_lib.RunSettings.from_config(plan.main)
-        self._algorithm: Optional[algorithms.Algorithm] = None
+        self.plan: plan.TrainingPlan = training_plan
+        self.model: delphi.DelphiModel = training_plan.model
+        self.hp: base_configs.DelphiConfig = training_plan.main
+        self._algorithm: Optional[base.Algorithm] = None
         self.logger: logging.Logger = logging.getLogger(__name__)
         self._store: Optional[Store] = store
-        self._callbacks = callbacks
-        self._handlers: callbacks_module.Handlers = {}
+        self._callbacks: Optional[_Callbacks] = callbacks
+        self._handlers: _Handlers = {}
 
-        self._stage: Optional[Stage] = None
-        self.result: Optional[RunResult] = None
-        self.procedure: Optional[ProcedureResult] = None
-        self.phase_policy: phases_lib.PhasePolicy = plan.phase_policy()
+        self._stage: Optional[training.Stage] = None
+        self.result: Optional[training.RunResult] = None
+        self.procedure: Optional[training.ProcedureResult] = None
+        self.phase_policy: phases.PhasePolicy = training_plan.phase_policy()
         # The procedure around the running stage, which a checkpoint adds.
-        self._warm_run: Optional[RunResult] = None
+        self._warm_run: Optional[training.RunResult] = None
         self._warm_model: Optional[dict] = None
-        self._completed: list[RunResult] = []
+        self._completed: list[training.RunResult] = []
         self._stage_start: Optional[dict] = None
         self._reset_run_state()
 
@@ -120,12 +115,12 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         train_loader: Optional[data.DataLoader],
         val_loader: Optional[data.DataLoader],
         *,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
         config=None,
-        algorithm: Optional[type[algorithms.Algorithm]] = None,
+        algorithm: Optional[type[base.Algorithm]] = None,
         checkpoint: Optional[dict] = None,
         adopt: bool = True,
-    ) -> ProcedureResult:
+    ) -> training.ProcedureResult:
         """Train a model: an optional warm start, then phases until done.
 
         Builds the ``TrainingPlan`` from the model's config, runs it, has
@@ -154,13 +149,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             ValueError: As ``run``.
         """
         trainer = cls(
-            plan_lib.TrainingPlan(model, config=config, algorithm=algorithm),
+            plan.TrainingPlan(model, config=config, algorithm=algorithm),
             callbacks=callbacks,
         )
         return trainer.run(train_loader, val_loader, checkpoint=checkpoint, adopt=adopt)
 
     @property
-    def algorithm(self) -> algorithms.Algorithm:
+    def algorithm(self) -> base.Algorithm:
         """Return the current stage's procedure.
 
         Raises:
@@ -183,7 +178,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         # Store procedure history in lists to avoid torch.cat overhead.
         self.train_losses: list[ch.Tensor] = []
         self.val_losses: list[ch.Tensor] = []
-        # Epoch-level averages for loss_tol and patience stop criteria.
+        # Epoch-level averages for loss_tol and patience stop convergence.
         self.epoch_train_losses: list[float] = []
         self.epoch_val_losses: list[float] = []
         self.param_history: list[ch.Tensor] = []
@@ -221,49 +216,22 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self.t_end: Optional[float] = None
         self.procedure_duration: Optional[float] = None
         self._best_index: Optional[int] = None
-        # Kept apart from the sampled param_history so its cadence cannot
-        # replace either iterate with an earlier one.
+        # param_history keeps one update in record_params_every, so
+        # _best_index alone may not find the best pass's iterate there.
         self._best_params: Optional[ch.Tensor] = None
-        self._final_params: Optional[ch.Tensor] = None
         # Either a state_dict (in-memory) or a filesystem path (disk) to the
         # best checkpoint; None when neither saving mode is active.
         self._best_model_state: Optional[Union[dict, str]] = None
-        self.limit: Optional[training_lib.Limit] = None
-        self.convergence: Optional[criteria.Convergence] = None
-        # Size of the training dataset; set by train_model for ELBO scaling etc.
+        self.limit: Optional[training.Limit] = None
+        self.convergence: Optional[convergence.Convergence] = None
+        # Size of the training dataset; set by run for ELBO scaling etc.
         self.dataset_size: Optional[int] = None
 
         self._updates: dict[str, int] = {}
-        self._last_step = training_lib.StepResult()
+        self._last_step = training.StepResult()
         # Most recent global gradient L2 norm; set every step regardless of
         # record_params_every so it is always available for logging.
         self._last_grad_norm: Optional[float] = None
-
-    def train_model(
-        self,
-        train_loader: Optional[data.DataLoader],
-        val_loader: Optional[data.DataLoader],
-        store: Optional[Store] = None,
-        checkpoint: Optional[dict] = None,
-    ) -> ProcedureResult:
-        """Deprecated: use ``Trainer.fit`` or ``run``.
-
-        Args:
-            train_loader: DataLoader for the training set, or ``None``.
-            val_loader: DataLoader for the validation set, or ``None``.
-            store: Optional cox store for logging epoch metrics.
-            checkpoint: Optional checkpoint dict to resume from, in the
-                warm start or the phase it was saved in.
-
-        Returns:
-            The record of the procedure.
-        """
-        warnings.warn(
-            "Trainer.train_model is deprecated; use Trainer.fit.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.run(train_loader, val_loader, store=store, checkpoint=checkpoint)
 
     def run(  # pylint: disable=too-many-arguments
         self,
@@ -273,7 +241,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         store: Optional[Store] = None,
         checkpoint: Optional[dict] = None,
         adopt: bool = True,
-    ) -> ProcedureResult:
+    ) -> training.ProcedureResult:
         """Train the model: an optional warm start, then phases until done.
 
         A config with a warm-start budget runs the model's warm-start
@@ -319,7 +287,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         self._handlers = self._build_handlers(store or self._store)
 
         try:
-            self._emit("on_fit_start", callbacks_module.FitStartEvent(self.plan.main))
+            self._emit("on_fit_start", callbacks.FitStartEvent(self.plan.main))
             procedure = self._run_procedure(train_loader, val_loader, checkpoint)
             if adopt:
                 self.model.adopt(procedure)
@@ -334,7 +302,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         train_loader: Optional[data.DataLoader],
         val_loader: Optional[data.DataLoader],
         checkpoint: Optional[dict],
-    ) -> ProcedureResult:
+    ) -> training.ProcedureResult:
         """Run the warm start and the phases, and return their record."""
         started = time()
         # Criteria drawing from torch.distributions cannot take a generator.
@@ -345,7 +313,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             phases, reason, met, limit = self._train_phases(
                 train_loader, val_loader, checkpoint
             )
-        self.procedure = ProcedureResult(
+        self.procedure = training.ProcedureResult(
             warm_start=warm_start,
             phases=phases,
             converged=(
@@ -367,7 +335,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         train_loader: Optional[data.DataLoader],
         val_loader: Optional[data.DataLoader],
         checkpoint: Optional[dict],
-    ) -> Optional[RunResult]:
+    ) -> Optional[training.RunResult]:
         """Run the planned warm start, or take its record from a checkpoint.
 
         Raises:
@@ -387,7 +355,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 raise ValueError(
                     "the checkpoint has no warm start, which this procedure begins with."
                 )
-            run = RunResult(config=stage.config, **checkpoint[keys.WARM_START])
+            run = training.RunResult(config=stage.config, **checkpoint[keys.WARM_START])
             # The hook reads the weights the warm start ended at.
             self.model.load_state_dict(checkpoint[keys.WARM_START_MODEL])
         self._warm_run = run
@@ -396,33 +364,31 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         return run
 
     def _resume_phases(
-        self, checkpoint: Optional[dict], policy: phases_lib.PhasePolicy
-    ) -> list[RunResult]:
+        self, checkpoint: Optional[dict], policy: phases.PhasePolicy
+    ) -> list[training.RunResult]:
         """Return a checkpoint's finished phases, and restore the policy."""
         if not checkpoint:
             return []
         keys = constants.CheckpointKey
         phases = [
-            RunResult(config=self.plan.main.model_copy(), **record)
+            training.RunResult(config=self.plan.main.model_copy(), **record)
             for record in checkpoint.get(keys.COMPLETED, ())
         ]
         if phases:
             policy.load_state_dict(checkpoint[keys.POLICY], phases[-1])
         return phases
 
-    def _build_handlers(self, store: Optional[Store]) -> callbacks_module.Handlers:
+    def _build_handlers(self, store: Optional[Store]) -> callbacks.Handlers:
         """Resolve the callbacks: config-named, the store, then local ones."""
         named = list(self.plan.main.callbacks)
         names = [e if isinstance(e, str) else e.get("name") for e in named]
         if self.plan.main.tqdm and "progress" not in names:
             named.insert(0, "progress")
-        handlers: callbacks_module.Handlers = {}
-        callbacks_module.add_callbacks(handlers, callbacks_module.resolve_named(named))
+        handlers: callbacks.Handlers = {}
+        callbacks.add_callbacks(handlers, callbacks.resolve_named(named))
         if store is not None:
-            callbacks_module.add_callbacks(
-                handlers, [callbacks_module.StoreCallback(store=store)]
-            )
-        callbacks_module.add_callbacks(handlers, self._callbacks)
+            callbacks.add_callbacks(handlers, [callbacks.StoreCallback(store=store)])
+        callbacks.add_callbacks(handlers, self._callbacks)
         return handlers
 
     def _emit(self, name: str, event: object) -> None:
@@ -432,7 +398,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def _emit_exception(self, error: BaseException) -> None:
         """Report a failure without letting a callback replace it."""
-        event = callbacks_module.ExceptionEvent(error)
+        event = callbacks.ExceptionEvent(error)
         for function in self._handlers.get("on_exception", ()):
             try:
                 function(self, self.model, event)
@@ -464,7 +430,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             return
         if metrics is None:
             metrics = self.model.batch_metrics()
-        event = callbacks_module.UpdateEvent(role, index, self.iterations + 1, metrics)
+        event = callbacks.UpdateEvent(role, index, self.iterations + 1, metrics)
         for function in handlers:
             function(self, self.model, event)
 
@@ -509,10 +475,10 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         val_loader: Optional[data.DataLoader],
         checkpoint: Optional[dict],
     ) -> tuple[
-        tuple[RunResult, ...],
+        tuple[training.RunResult, ...],
         str,
         Optional[convergence.Convergence],
-        Optional[training_lib.Limit],
+        Optional[training.Limit],
     ]:
         """Run phases until the policy settles or ``max_phases`` caps them.
 
@@ -527,7 +493,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         policy = self.phase_policy = self.plan.phase_policy()
         phases = self._completed = self._resume_phases(checkpoint, policy)
         while True:
-            stage = Stage(
+            stage = training.Stage(
                 phase=len(phases) + 1,
                 config=self.plan.main.model_copy(),
                 previous=phases[-1] if phases else None,
@@ -538,19 +504,19 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             checkpoint = None
             met = policy.evaluate(run)
             reason = self._phase_stop(policy, run, met)
-            cap = self.settings.max_phases
+            cap = self.hp.max_phases
             capped = cap is not None and len(phases) >= cap
             if reason is None and capped:
                 reason = constants.ProcedureStop.PHASE_LIMIT
             if reason is not None:
-                limit = training_lib.Limit.PHASES if capped else None
+                limit = training.Limit.PHASES if capped else None
                 return tuple(phases), reason, met, limit
             policy.prepare_next()
 
     def _phase_stop(
         self,
-        policy: phases_lib.PhasePolicy,
-        run: RunResult,
+        policy: phases.PhasePolicy,
+        run: training.RunResult,
         met: Optional[convergence.Convergence],
     ) -> Optional[str]:
         """Return why the procedure ends after this phase, or None.
@@ -569,18 +535,18 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def _run_stage(
         self,
-        stage: Stage,
+        stage: training.Stage,
         train_loader: Optional[data.DataLoader],
         val_loader: Optional[data.DataLoader],
-    ) -> RunResult:
+    ) -> training.RunResult:
         """Run a stage without changing the model's estimator config."""
         self._reset_run_state()
         self._stage = stage
-        self.settings = training_lib.RunSettings.from_config(stage.config)
+        self.hp = stage.config
         handle = None
         try:
-            self._emit("on_phase_start", callbacks_module.PhaseStartEvent(stage))
-            self.model.to(self.settings.device)
+            self._emit("on_phase_start", callbacks.PhaseStartEvent(stage))
+            self.model.to(self.hp.device)
             self._mark_stage_start(stage.checkpoint)
             if not stage.warm_start:
                 self.model.pre_phase_hook()
@@ -631,19 +597,17 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 self.dataset_size = None  # IterableDataset has no len().
         self.num_batches = _count_batches(train_loader)
 
-        self.logger.info(
-            "training %s with %s", type(self.model).__name__, self.settings
-        )
+        self.logger.info("training %s with %s", type(self.model).__name__, self.hp)
 
         if checkpoint:
-            self._resume(checkpoint, val_loader)
+            self._resume(checkpoint)
 
         while self.limit is None and self.convergence is None:
             self.epoch += 1
             self.model.train()
             self._emit(
                 "on_epoch_start",
-                callbacks_module.EpochStartEvent(self.epoch, self.iterations),
+                callbacks.EpochStartEvent(self.epoch, self.iterations),
             )
             before = self.iterations
             train_loss, train_metrics = self.run_epoch(train_loader, val_loader)
@@ -657,18 +621,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             val_loss, val_metrics = self._val_epoch(val_loader)
 
             if self.limit is None and self.convergence is None:
-                self.convergence = self.algorithm.after_epoch(
-                    self.epoch_train_losses, self.epoch_val_losses
-                )
-                if (
-                    self.settings.epochs is not None
-                    and self.epoch >= self.settings.epochs
-                ):
-                    self.limit = training_lib.Limit.EPOCHS
+                self.convergence = self._check_early_stopping(self.epoch_train_losses)
+                if self.hp.epochs is not None and self.epoch >= self.hp.epochs:
+                    self.limit = training.Limit.EPOCHS
 
             self._emit(
                 "on_epoch_end",
-                callbacks_module.EpochEndEvent(
+                callbacks.EpochEndEvent(
                     self.epoch,
                     self.iterations,
                     train_loss,
@@ -679,8 +638,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             )
 
             if (
-                self.settings.checkpoint_every > 0
-                and self.epoch % self.settings.checkpoint_every == 0
+                self.hp.checkpoint_every > 0
+                and self.epoch % self.hp.checkpoint_every == 0
             ):
                 self._checkpoint_due = True
             self._save_due_checkpoint()
@@ -721,8 +680,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         metric_meters: dict[str, helpers.AverageMeter] = {}
 
         batches: Iterable = (None,) if loader is None else loader
-        training = self.model.training
-        if training:
+        is_training = self.model.training
+        if is_training:
             batches = self._begin_training_epoch(batches)
             loss_, metric_meters = self._train_loss, self._train_meters
         loss: Optional[ch.Tensor] = None
@@ -764,7 +723,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 self._validate(val_loader)
                 if self.convergence is not None:
                     break
-        if training:
+        if is_training:
             self._epoch_batches, self._in_epoch = 0, False
         self._log_epoch_summary(mode, loss_, metric_meters)
         self.model.post_epoch_hook(self.epoch, self.model.training, loss)
@@ -797,9 +756,9 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         rng.set_state(current)
         return iterator
 
-    def train_step(self, batch: Optional[Iterable]) -> Optional[ch.Tensor]:
+    def train_step(self, batch: Optional[training.Batch]) -> Optional[ch.Tensor]:
         """Execute one logical step and record only completed updates."""
-        timing = self.settings.record_times
+        timing = self.hp.record_times
         if timing and self._commit_started is None:
             self._commit_started = perf_counter()
         self._in_step = True
@@ -848,21 +807,28 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
         # Skip full parameter-vector operations for large models.
         self.grad_norms.append(self._last_grad_norm)
-        if self.settings.record_params_every == 0:
+        if self.hp.record_params_every == 0:
             return
 
-        param_vec = utils.parameters_to_vector(
-            [p.contiguous() for p in self.model.parameters() if p.requires_grad]
-        ).detach()
-        decay = self.settings.ema_decay
+        param_vec = self._param_vector()
+        decay = self.hp.ema_decay
         if self._ema_sum is None:
             self._ema_sum = ch.zeros_like(param_vec)
         self._ema_sum = decay * self._ema_sum + (1 - decay) * param_vec
         self._ema_steps += 1
-        self._final_params = param_vec
         # Sample history by completed updates even when batches accumulate.
-        if (self._ema_steps - 1) % self.settings.record_params_every == 0:
+        if (self._ema_steps - 1) % self.hp.record_params_every == 0:
             self.param_history.append(param_vec)
+
+    def _param_vector(self) -> ch.Tensor:
+        """Return the trainable parameters as one detached vector."""
+        return utils.parameters_to_vector(
+            [p.contiguous() for p in self.model.parameters() if p.requires_grad]
+        ).detach()
+
+    def _recorded_params(self) -> Optional[ch.Tensor]:
+        """Return the current iterate, or None if the run records none."""
+        return self._param_vector() if self._ema_steps else None
 
     def _compute_grad_norm(self) -> float:
         """Compute the global L2 gradient norm without materialising the parameter vector.
@@ -909,23 +875,9 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         Returns:
             Whether to stop this run.
         """
-        if (
-            self.settings.iterations is not None
-            and self.iterations >= self.settings.iterations
-        ):
-            self.limit = training_lib.Limit.ITERATIONS
-        decision = self.algorithm.after_step(self._last_step)
-        if isinstance(decision, criteria.Convergence):
-            self.convergence = decision
-        elif decision is not None:
-            self.convergence = criteria.Convergence(
-                True,
-                criteria.StopCriterion.MODEL,
-                0.0,
-                0.0,
-                self.iterations,
-                message=str(decision),
-            )
+        if self.hp.iterations is not None and self.iterations >= self.hp.iterations:
+            self.limit = training.Limit.ITERATIONS
+        self.convergence = self.algorithm.after_step(self._last_step)
         return self.limit is not None or self.convergence is not None
 
     def _validate(self, val_loader: Optional[data.DataLoader]) -> None:
@@ -941,13 +893,13 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         if (
             not self.model.training
             or val_loader is None
-            or self.settings.val_interval is None
-            or self.iterations % self.settings.val_interval != 0
+            or self.hp.val_interval is None
+            or self.iterations % self.hp.val_interval != 0
         ):
             return
         self._emit(
             "on_validation_start",
-            callbacks_module.ValidationStartEvent(self.epoch, self.iterations),
+            callbacks.ValidationStartEvent(self.epoch, self.iterations),
         )
         try:
             loss, metrics = self._val_epoch(val_loader, end_of_epoch=False)
@@ -955,9 +907,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             self.model.train()
         self._emit(
             "on_validation_end",
-            callbacks_module.ValidationEndEvent(
-                self.epoch, self.iterations, loss, metrics
-            ),
+            callbacks.ValidationEndEvent(self.epoch, self.iterations, loss, metrics),
         )
 
     def update_best(self, loss: ch.Tensor) -> None:
@@ -967,7 +917,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             or loss.item() < self.val_losses[self._best_index].item()
         ):
             self._best_index = len(self.val_losses) - 1
-            self._best_params = self._final_params
+            self._best_params = self._recorded_params()
             self._save_best_model_state()
 
     def _save_best_model_state(self) -> None:
@@ -978,14 +928,14 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         and no disk target is configured.  When neither condition holds the
         method is a no-op and only the loss/param indices are tracked.
         """
-        ckpt_dir = self.settings.checkpoint_dir
+        ckpt_dir = self.hp.checkpoint_dir
         if ckpt_dir is not None:
             ckpt_path = os.path.join(ckpt_dir, constants.CKPT_NAME_BEST)
             ch.save(self.model.state_dict(), ckpt_path)
             self._best_model_state = ckpt_path
             return
 
-        if self.settings.record_params_every > 0:
+        if self.hp.record_params_every > 0:
             self._best_model_state = copy.deepcopy(self.model.state_dict())
             return
 
@@ -1033,14 +983,27 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
                 self.val_param_history_indices.append(len(self.param_history) - 1)
             self.update_best(observed)
             # Only the configured passes advance patience and the plateau.
-            if end_of_epoch == (self.settings.validation_pass == "epoch"):
+            if end_of_epoch == (self.hp.validation_pass == "epoch"):
                 self.epoch_val_losses.append(loss)
                 self.algorithm.after_validation(loss)
                 if not end_of_epoch and self.limit is None and self.convergence is None:
-                    self.convergence = self.algorithm.check_patience(
-                        self.epoch_val_losses
-                    )
+                    self.convergence = self._check_early_stopping()
         return loss, metrics
+
+    def _check_early_stopping(
+        self, epoch_losses: Sequence[float] = ()
+    ) -> Optional[convergence.Convergence]:
+        """Return the epoch-level test met, if ``early_stopping`` runs them.
+
+        Args:
+            epoch_losses: Mean training losses, given only at an epoch's end.
+        """
+        if not self.hp.early_stopping:
+            return None
+        settled = convergence.check_epoch_loss(epoch_losses, self.hp.loss_tol)
+        return settled or convergence.check_patience(
+            self.epoch_val_losses, self.hp.patience
+        )
 
     def checkpoint_state(self) -> dict:
         """Return a checkpoint a later run resumes from, bit for bit.
@@ -1128,11 +1091,8 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         """Return the training metrics' running sums and counts by name."""
         return {name: vars(meter) for name, meter in self._train_meters.items()}
 
-    def _resume(self, checkpoint: dict, val_loader: Optional[data.DataLoader]) -> None:
+    def _resume(self, checkpoint: dict) -> None:
         """Restore the stage's state from a checkpoint, before its first epoch.
-
-        A checkpoint from before roles carries the epoch, weights and
-        optimizer alone; it restores those and runs one validation pass.
 
         Raises:
             ValueError: If the checkpoint was saved in another phase.
@@ -1146,13 +1106,6 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             )
         self.model._load_checkpoint(checkpoint)  # pylint: disable=protected-access
         self.epoch = checkpoint.get(keys.EPOCH, 0)
-        if keys.PROGRESS not in checkpoint:
-            if val_loader is not None:
-                with ch.no_grad():
-                    self.model.eval()
-                    self.run_epoch(val_loader)
-                self.model.train()
-            return
         self.algorithm.load_state_dict(checkpoint.get(keys.ALGORITHM) or {})
         self.iterations = checkpoint[keys.ITERATIONS]
         self._skip_batches = checkpoint[keys.BATCH_IN_EPOCH]
@@ -1172,11 +1125,11 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
 
     def _restore_limit(self) -> None:
         """Meet the budget of a checkpoint saved as the stage ended."""
-        iterations, epochs = self.settings.iterations, self.settings.epochs
+        iterations, epochs = self.hp.iterations, self.hp.epochs
         if iterations is not None and self.iterations >= iterations:
-            self.limit = training_lib.Limit.ITERATIONS
+            self.limit = training.Limit.ITERATIONS
         elif epochs is not None and self.epoch >= epochs:
-            self.limit = training_lib.Limit.EPOCHS
+            self.limit = training.Limit.EPOCHS
 
     def _restore_epoch_means(self, means: Optional[tuple]) -> None:
         """Take back the running means of the epoch the checkpoint was inside."""
@@ -1193,7 +1146,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
     def _restore_best(self, state: Optional[dict]) -> None:
         """Take back the best model state, on disk when a directory is set."""
         self._best_model_state = state
-        ckpt_dir = self.settings.checkpoint_dir
+        ckpt_dir = self.hp.checkpoint_dir
         if state is not None and ckpt_dir is not None:
             path = os.path.join(ckpt_dir, constants.CKPT_NAME_BEST)
             ch.save(state, path)
@@ -1211,14 +1164,14 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
         Written as ``CKPT_NAME_LATEST`` after an epoch; a no-op without the
         directory.
         """
-        ckpt_dir = self.settings.checkpoint_dir
+        ckpt_dir = self.hp.checkpoint_dir
         if ckpt_dir is None:
             return
         ckpt_path = os.path.join(ckpt_dir, constants.CKPT_NAME_LATEST)
         ch.save(self.checkpoint_state(), ckpt_path)
         self.logger.info(f"Saved checkpoint at epoch {self.epoch} to {ckpt_path}.")
 
-    def _finish_run(self, stage: Stage) -> RunResult:
+    def _finish_run(self, stage: training.Stage) -> training.RunResult:
         """Stack the run's histories and return its record."""
         self.stacked_train_losses = (
             ch.stack(self.train_losses) if self.train_losses else ch.tensor([])
@@ -1230,7 +1183,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             ch.stack(self.param_history) if self.param_history else ch.empty(0)
         )
         self.stacked_grad_norms = ch.tensor(self.grad_norms)
-        return RunResult(
+        return training.RunResult(
             stage=stage.kind,
             phase=None if stage.warm_start else stage.phase,
             algorithm=self.algorithm.describe(
@@ -1243,7 +1196,7 @@ class Trainer:  # pylint: disable=too-many-instance-attributes
             grad_norms=self.stacked_grad_norms,
             best_index=self._best_index,
             best_params=self._best_params,
-            final_params=self._final_params,
+            final_params=self._recorded_params(),
             ema_sum=self._ema_sum,
             ema_steps=self._ema_steps,
             iterations=self.iterations,

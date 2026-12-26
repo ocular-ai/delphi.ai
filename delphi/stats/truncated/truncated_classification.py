@@ -225,7 +225,7 @@ class TruncatedClassification(
                     "no R_alpha holds emp_weight: phi leaves a label no mass "
                     "at its latent means."
                 )
-            radius = min(radius * self.hp.rate, _MAX_START_RADIUS)
+            radius = min(radius * self.START_RADIUS_GROWTH, _MAX_START_RADIUS)
             projection.radius = radius
             self.logger.warning(f"emp_weight lies outside R_alpha; r -> {radius:.4f}.")
         return projection

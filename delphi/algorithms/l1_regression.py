@@ -18,15 +18,14 @@ from typing import Optional
 
 import torch as ch
 
-from delphi import callbacks as callbacks_module
-from delphi import delphi, trainer, training
-from delphi.algorithms import interior_point
+from delphi import callbacks, delphi, training
+from delphi.algorithms import convergence, interior_point
 from delphi.configs import base
-from delphi.configs.algorithms import l1_regression as l1_regression_configs
+from delphi.configs.algorithms import l1_regression
 
 
 class L1Regression(  # pylint: disable=too-many-instance-attributes
-    delphi.DelphiModel[l1_regression_configs.L1RegressionConfig]
+    delphi.DelphiModel[l1_regression.L1RegressionConfig]
 ):
     """Weighted least absolute deviations, by an interior point method.
 
@@ -47,7 +46,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         procedure: The trainer's record of the fit.
     """
 
-    defaults = l1_regression_configs.L1RegressionConfig
+    defaults = l1_regression.L1RegressionConfig
     owns_updates = True
 
     def __init__(self, *, hyperparameters: base.Hyperparameters = None):
@@ -58,14 +57,17 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         """
         super().__init__(hyperparameters=hyperparameters)
         self.coef_: Optional[ch.Tensor] = None
-        self.objective_ = float("inf")
-        self.gap_ = float("inf")
-        self.primal_residual_ = float("inf")
-        self.dual_residual_ = float("inf")
-        self._dtype = ch.float32
+        self.objective_: float = float("inf")
+        self.gap_: float = float("inf")
+        self.primal_residual_: float = float("inf")
+        self.dual_residual_: float = float("inf")
+        # The dtype coef_ is returned in: that of the rows passed to fit.
+        self._dtype: ch.dtype = ch.float32
         # The rows with the weights folded in and their levels, set by fit;
         # the solver, set by pre_phase_hook.
-        self._X = self._y = self._tau = ch.zeros(0)  # pylint: disable=invalid-name
+        self._X: ch.Tensor = ch.zeros(0)  # pylint: disable=invalid-name
+        self._y: ch.Tensor = ch.zeros(0)
+        self._quantiles: ch.Tensor = ch.zeros(0)
         self._solver: Optional[interior_point.QuantileInteriorPoint] = None
 
     def fit(
@@ -75,7 +77,7 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         weights: Optional[ch.Tensor] = None,
         quantiles: Optional[ch.Tensor] = None,
         *,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
     ) -> "L1Regression":
         """Fit c to minimize the weighted check loss of the residuals.
 
@@ -85,7 +87,6 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
             weights: Nonnegative row weights, shaped (n,); ones if None.
             quantiles: Each row's level tau in [0, 1], shaped (n,); one half,
                 least absolute deviations, if None.
-
             callbacks: Observers local to this fit; see ``delphi.callbacks``.
 
         Returns:
@@ -98,23 +99,23 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         n = X.size(0)
         if y.shape != (n,):
             raise ValueError(f"y must be shaped ({n},); got {tuple(y.shape)}.")
-        features = X.to(self.dtype)
-        targets = y.to(device=features.device, dtype=self.dtype)
-        w = ch.ones_like(targets) if weights is None else weights.to(targets)
-        if w.shape != (n,) or bool((w < 0).any()):
-            raise ValueError(f"weights must be nonnegative and shaped ({n},).")
-        tau = ch.full_like(targets, 0.5) if quantiles is None else quantiles.to(targets)
-        if tau.shape != (n,) or bool(((tau < 0) | (tau > 1)).any()):
-            raise ValueError(f"quantiles must lie in [0, 1] and be shaped ({n},).")
-        kept = w > 0
-        self._X = features[kept] * w[kept, None]  # pylint: disable=invalid-name
-        self._y = targets[kept] * w[kept]
-        self._tau = tau[kept]
         self._dtype = X.dtype
+        X = X.to(self.dtype)
+        y = y.to(X)
+        weights = ch.ones_like(y) if weights is None else weights.to(y)
+        if weights.shape != (n,) or bool((weights < 0).any()):
+            raise ValueError(f"weights must be nonnegative and shaped ({n},).")
+        quantiles = ch.full_like(y, 0.5) if quantiles is None else quantiles.to(y)
+        if quantiles.shape != (n,) or bool(((quantiles < 0) | (quantiles > 1)).any()):
+            raise ValueError(f"quantiles must lie in [0, 1] and be shaped ({n},).")
+        kept = weights > 0
+        self._X = X[kept] * weights[kept, None]
+        self._y = y[kept] * weights[kept]
+        self._quantiles = quantiles[kept]
         self._run_trainer(None, None, callbacks=callbacks)
         return self
 
-    def adopt(self, procedure: trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: training.ProcedureResult) -> None:
         """Report the iterate in the dtype of the features."""
         super().adopt(procedure)
         self.coef_ = self._interior_point.coef.to(self._dtype)
@@ -128,7 +129,9 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
 
     def pre_phase_hook(self) -> None:
         """Start the interior point solver on the weighted rows."""
-        self._solver = interior_point.QuantileInteriorPoint(self._X, self._y, self._tau)
+        self._solver = interior_point.QuantileInteriorPoint(
+            self._X, self._y, self._quantiles
+        )
         self._solver.start()
         self._sync()
 
@@ -139,11 +142,11 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
         self.gap_ = solver.gap
         self.primal_residual_, self.dual_residual_ = solver.residuals()
 
-    def train_batch(self, batch: object) -> training.StepResult:
+    def train_batch(self, batch: Optional[training.Batch]) -> training.StepResult:
         """Take one predictor-corrector Newton step.
 
         Args:
-            batch: Unused; the solver holds its own data.
+            batch: None; the solver holds its own data.
 
         Returns:
             The objective after the step, in the step result.
@@ -154,15 +157,17 @@ class L1Regression(  # pylint: disable=too-many-instance-attributes
             loss=ch.tensor(self.objective_), updates={"solver": 1}
         )
 
-    def should_stop(
-        self,
-    ) -> tuple[bool, Optional[delphi.ModelStopReason]]:
+    def should_stop(self) -> Optional[convergence.Convergence]:
         """Stop once the duality gap and both residuals meet the tolerance."""
-        stop, reason = super().should_stop()
-        if stop:
-            return stop, reason
-        done = self._interior_point.converged(self.hp.tolerance)
-        return done, "duality_gap" if done else None
+        if not self._interior_point.converged(self.hp.tolerance):
+            return None
+        return convergence.Convergence(
+            True,
+            convergence.StopCriterion.DUALITY_GAP,
+            self.gap_,
+            self.hp.tolerance,
+            self._interior_point.steps,
+        )
 
     def evaluate(self) -> dict:
         """Return the objective at the iterate."""

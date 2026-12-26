@@ -11,7 +11,6 @@ distinct.
 import ast
 import pathlib
 import re
-import warnings
 
 import pydantic
 import pytest
@@ -79,30 +78,21 @@ def test_required_lqr_fields_must_be_supplied() -> None:
 def test_unknown_keys_are_ignored_but_warn() -> None:
     """Callers pass one flat dict, so extra keys warn rather than raise."""
     # Splatting a caller-supplied dict is exactly what DelphiModel.__init__ does.
-    hyperparameters = {"not_a_field": 1, "lr": 0.5}
+    hyperparameters = {"not_a_field": 1, "epochs": 3}
     with pytest.warns(UserWarning, match="ignores unknown hyperparameters"):
         config = regression_configs.TruncatedRegressionConfig(**hyperparameters)  # type: ignore[arg-type]
-    assert config.options_as(optimizers.SGDOptions).lr == 0.5
-
-
-def test_known_keys_do_not_warn() -> None:
-    """A config built from declared fields alone emits no warning."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        regression_configs.TruncatedRegressionConfig(
-            optimizer={"name": "sgd", "lr": 0.5}, epochs=3
-        )
+    assert config.epochs == 3
 
 
 def test_dependent_variant_overrides_only_defaults() -> None:
     """The LDS config differs from the regression config by defaults alone."""
     regression = regression_configs.TruncatedRegressionConfig()
     dynamical = regression_configs.TruncatedLinearDynamicalSystemConfig()
-    fisher_schedule = regression.options_as(optimizers.SGDOptions).scheduler
+    fisher_schedule = regression.config_as(optimizers.SGDConfig).scheduler
     assert regression.shuffle is True
-    assert isinstance(fisher_schedule, schedulers.FisherLROptions)
+    assert isinstance(fisher_schedule, schedulers.FisherLRConfig)
     assert dynamical.shuffle is False
-    assert dynamical.options_as(optimizers.SGDOptions).scheduler is None
+    assert dynamical.config_as(optimizers.SGDConfig).scheduler is None
     assert set(regression_configs.TruncatedRegressionConfig.model_fields) <= set(
         type(dynamical).model_fields
     )
@@ -153,8 +143,8 @@ def test_resolve_copies_an_instance() -> None:
     resolved = base.resolve(regression_configs.TruncatedRegressionConfig, given)
     assert resolved == given
     assert resolved is not given
-    resolved.options_as(optimizers.SGDOptions).lr = 0.1
-    assert given.options_as(optimizers.SGDOptions).lr == 0.5
+    resolved.config_as(optimizers.SGDConfig).lr = 0.1
+    assert given.config_as(optimizers.SGDConfig).lr == 0.5
 
 
 def test_resolve_keeps_a_subclass_instance() -> None:

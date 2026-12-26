@@ -17,9 +17,8 @@ from typing import Optional
 
 import torch as ch
 
-from delphi import callbacks as callbacks_module
-from delphi import delphi, trainer, training
-from delphi.algorithms import fista
+from delphi import callbacks, delphi, training
+from delphi.algorithms import convergence, fista
 from delphi.configs import base
 from delphi.configs.stats import linear
 
@@ -71,20 +70,22 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         if l1 <= 0.0:
             raise ValueError(f"l1 must be positive; got {l1}.")
         super().__init__(hyperparameters=hyperparameters)
-        self.l1 = l1
-        self.fit_intercept = fit_intercept
+        self.l1: float = l1
+        self.fit_intercept: bool = fit_intercept
         self.coef_: Optional[ch.Tensor] = None
         self.intercept_: Optional[ch.Tensor] = None
-        self.objective_ = float("inf")
-        self.gap_ = float("inf")
+        self.objective_: float = float("inf")
+        self.gap_: float = float("inf")
         # The centered data and the means it was centered by, set by fit;
         # the solver, set by pre_phase_hook.
-        self._X = self._y = self._x_mean = ch.zeros(0)  # pylint: disable=invalid-name
-        self._y_mean = 0.0
-        self._lipschitz = 1.0
+        self._X: ch.Tensor = ch.zeros(0)  # pylint: disable=invalid-name
+        self._y: ch.Tensor = ch.zeros(0)
+        self._x_mean: ch.Tensor = ch.zeros(0)
+        self._y_mean: float = 0.0
+        self._lipschitz: float = 1.0
         self._start: Optional[ch.Tensor] = None
         self._solver: Optional[fista.Fista] = None
-        self._dtype = ch.float32
+        self._dtype: ch.dtype = ch.float32
 
     def fit(
         self,
@@ -92,7 +93,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         y: ch.Tensor,
         start: Optional[ch.Tensor] = None,
         *,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
     ) -> "Lasso":
         """Fit c and b to minimize the penalized squared residuals.
 
@@ -115,7 +116,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         self,
         start: Optional[ch.Tensor],
         dtype: ch.dtype,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
     ) -> "Lasso":
         """Run the steps on the data _set_data holds, from start."""
         self._start = None if start is None else start.to(self._X)
@@ -123,7 +124,7 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         self._run_trainer(None, None, callbacks=callbacks)
         return self
 
-    def adopt(self, procedure: trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: training.ProcedureResult) -> None:
         """Report the iterate and intercept in the dtype of the features."""
         super().adopt(procedure)
         dtype = self._dtype
@@ -193,15 +194,15 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
                 f"expected X shaped (n, p) and y shaped (n,); got "
                 f"{tuple(X.shape)} and {tuple(y.shape)}."
             )
-        features = X.to(self.dtype)
-        targets = y.to(device=features.device, dtype=self.dtype)
+        X = X.to(self.dtype)
+        y = y.to(X)
         self._x_mean = ch.zeros(X.size(1), dtype=self.dtype)
         self._y_mean = 0.0
         if self.fit_intercept:
-            self._x_mean = features.mean(0)
-            self._y_mean = float(targets.mean())
-        self._X = features - self._x_mean  # pylint: disable=invalid-name
-        self._y = targets - self._y_mean
+            self._x_mean = X.mean(0)
+            self._y_mean = float(y.mean())
+        self._X = X - self._x_mean  # pylint: disable=invalid-name
+        self._y = y - self._y_mean
         self._lipschitz = fista.lipschitz_constant(self._X)
 
     @property
@@ -235,11 +236,11 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
         self._fista.load_state_dict(state)
         self._sync()
 
-    def train_batch(self, batch: object) -> training.StepResult:
+    def train_batch(self, batch: Optional[training.Batch]) -> training.StepResult:
         """Take one FISTA step.
 
         Args:
-            batch: Unused; the solver holds its own data.
+            batch: None; the solver holds its own data.
 
         Returns:
             The objective after the step, in the step result.
@@ -250,15 +251,17 @@ class Lasso(  # pylint: disable=too-many-instance-attributes
             loss=ch.tensor(self.objective_), updates={"solver": 1}
         )
 
-    def should_stop(
-        self,
-    ) -> tuple[bool, Optional[delphi.ModelStopReason]]:
+    def should_stop(self) -> Optional[convergence.Convergence]:
         """Stop once the gap is below tolerance times the objective at zero."""
-        stop, reason = super().should_stop()
-        if stop:
-            return stop, reason
-        done = self._fista.converged(self.hp.tolerance)
-        return done, "duality_gap" if done else None
+        if not self._fista.converged(self.hp.tolerance):
+            return None
+        return convergence.Convergence(
+            True,
+            convergence.StopCriterion.DUALITY_GAP,
+            self.gap_,
+            self._fista.gap_bound(self.hp.tolerance),
+            self._fista.steps,
+        )
 
     def evaluate(self) -> dict:
         """Return the objective at the iterate."""

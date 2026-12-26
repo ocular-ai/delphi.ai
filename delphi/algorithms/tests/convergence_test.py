@@ -134,3 +134,32 @@ def test_the_description_names_the_test_and_its_outcome():
         True, convergence.StopCriterion.MODEL, 0, 0, 1, message="duality_gap"
     )
     assert str(model) == "duality_gap"
+
+
+def test_epoch_loss_settles_between_the_last_two_epochs():
+    assert convergence.check_epoch_loss([1.0], 0.01) is None
+    assert convergence.check_epoch_loss([1.0, 1.0], None) is None
+    assert convergence.check_epoch_loss([2.0, 1.0], 0.01) is None
+    met = convergence.check_epoch_loss([2.0, 1.0, 1.0], 0.01)
+    assert met is not None and met.converged and met.steps == 3
+
+
+@pytest.mark.parametrize(
+    "losses,stops",
+    [([1, 2], False), ([3, 1, 2], False), ([3, 1, 2, 1], True), ([1, 2, 3], True)],
+)
+def test_patience_counts_passes_since_the_last_new_best(losses, stops):
+    assert convergence.check_patience(losses, None) is None
+    met = convergence.check_patience(losses, 2)
+    assert (met is not None) == stops
+    if met is not None:
+        assert not met.converged and met.steps == len(losses)
+
+
+def test_a_restored_criterion_continues_its_window():
+    first = convergence.GradientNorm(tol=1.0, window=2)
+    first.check({"grad_norm": 0.5})
+    second = convergence.GradientNorm(tol=1.0, window=2)
+    second.load_state_dict(first.state_dict())
+    met = second.check({"grad_norm": 0.5})
+    assert met is not None and met.steps == 2

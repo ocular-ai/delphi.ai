@@ -12,19 +12,19 @@ from collections.abc import Callable
 import contextlib
 import copy
 import math
-from typing import Any, Generic, Optional, TypeVar
+from typing import Any, ClassVar, Generic, Optional, TypeVar, cast
 
 import torch as ch
 from torch import nn
 from torch.utils import data
 
-from delphi import callbacks as callbacks_module
-from delphi import trainer as trainer_lib
+from delphi import callbacks, training
+from delphi.algorithms import phases, widening_sublevel
 from delphi.algorithms import summary as algorithm_summary
 from delphi.configs import base, optimizers
+from delphi.configs.models import projected
 from delphi.configs.stats.truncated import linear
 from delphi.distributions.truncated import summary
-from delphi.optim import newton
 from delphi.projection_sets import projection_set
 from delphi.sampling import rng
 from delphi.stats import linear_model
@@ -43,7 +43,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     Generic[_TruncatedConfigT],
     abc.ABC,
 ):
-    """Projected SGD on the truncated NLL of a linear model.
+    """A linear model fit on its truncated NLL, with an optional projection.
 
     Subclasses supply ``criterion_parameters``, ``_hessian`` and, to
     constrain the descent, ``_constrained_projection_set``; ``newton_steps``
@@ -52,8 +52,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     The descent starts from ``emp_weight`` when the caller gives one, and
     from the OLS fit otherwise. The radius starts at the ``radius``
     hyperparameter when set, and otherwise at the radius alpha implies,
-    taking alpha = 1 when it is unknown. ``PSGD`` runs the phases from
-    there.
+    taking alpha = 1 when it is unknown. The ``phases`` section widens it
+    from there.
 
     Attributes:
         phi: Truncation oracle over latents shaped (n, m, k), returning a
@@ -66,6 +66,8 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     # The covariates are correlated, so the Hessian's off-diagonal entries
     # carry curvature and FisherLR reads its eigenvalues.
     independent_coordinates: bool = False
+    # Factor widening a first set that leaves out the start, until it is in.
+    START_RADIUS_GROWTH: ClassVar[float] = 1.5
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -112,9 +114,9 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self._train_loader: Optional[data.DataLoader] = None
         self._data: Optional[tuple[ch.Tensor, ch.Tensor]] = None
         self.sampler: Any = None
-        # The last Newton step's squared decrement, and the doublings so far.
-        self._last_decrement = math.inf
-        self._draw_doublings = 0
+        # The last step's squared decrement, and the doublings so far.
+        self._last_decrement: float = math.inf
+        self._draw_doublings: int = 0
 
     @abc.abstractmethod
     def criterion_parameters(self, X: ch.Tensor, y: ch.Tensor) -> list:  # pylint: disable=invalid-name
@@ -189,7 +191,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         X: ch.Tensor,  # pylint: disable=invalid-name
         y: ch.Tensor,
         *,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
     ):
         """Fit the model to the observed (truncated) samples.
 
@@ -237,15 +239,15 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         self.sampler = sampler
 
     def step_post_hook(self, optimizer, args, kwargs) -> None:
-        """Double a fit's draws once their noise stalls Newton.
+        """Double a fit's draws once their noise stalls its decrement.
 
         A converging decrement shrinks by far more than half a step, so one
         that does not, above the tolerance, measures the draws' noise.
         """
         super().step_post_hook(optimizer, args, kwargs)
-        if not isinstance(optimizer, newton.Newton) or optimizer.diagnostics is None:
+        squared = self.squared_decrement(optimizer)
+        if squared is None:
             return
-        squared = optimizer.diagnostics.squared_decrement
         stalled = max(self._last_decrement / 2, self.decrement_tolerance()) < squared
         self._last_decrement = squared
         if (
@@ -253,13 +255,38 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             and self._draw_doublings < _MAX_DRAW_DOUBLINGS
             and hasattr(self.sampler, "num_samples")
         ):
+            self._multiply_draws(2)
             self._draw_doublings += 1
-            # A copy, since the caller may share the sampler.
-            grown = copy.copy(self.sampler)
-            grown.num_samples *= 2
-            self._use_sampler(grown)
 
-    def adopt(self, procedure: trainer_lib.ProcedureResult) -> None:
+    def _multiply_draws(self, factor: int) -> None:
+        """Sample from a copy with more draws, as callers may share a sampler."""
+        grown = copy.copy(self.sampler)
+        grown.num_samples *= factor
+        self._use_sampler(grown)
+
+    def training_state(self) -> dict:
+        """Return how far the draws have grown, and the last decrement."""
+        return {"doublings": self._draw_doublings, "decrement": self._last_decrement}
+
+    def load_training_state(self, state: dict) -> None:
+        """Take back what ``training_state`` returned."""
+        if state["doublings"] > self._draw_doublings:
+            self._multiply_draws(2 ** (state["doublings"] - self._draw_doublings))
+        self._draw_doublings = state["doublings"]
+        self._last_decrement = state["decrement"]
+
+    def make_phase_policy(self, hp: base.DelphiConfig) -> phases.PhasePolicy:
+        """Return the policy the config's ``phases`` section names.
+
+        Args:
+            hp: The procedure's validated config.
+
+        Returns:
+            A new policy, holding the state of one procedure.
+        """
+        return widening_sublevel.select(cast(projected.ProjectedModelConfig, hp), self)
+
+    def adopt(self, procedure: training.ProcedureResult) -> None:
         """Take the record, then refine the fit with Newton steps."""
         super().adopt(procedure)
         if self._train_loader is not None:
@@ -354,7 +381,7 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
     def decrement_tolerance(self) -> float:
         """Return the squared Newton decrement at which the fit has converged."""
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
-        return self.hp.options_as(optimizers.NewtonOptions).statistical_tolerance(
+        return self.hp.config_as(optimizers.NewtonConfig).statistical_tolerance(
             self.weight.numel(), X.size(0)
         )
 

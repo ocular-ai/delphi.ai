@@ -27,6 +27,6 @@ class TruncatedMultivariateNormalConfig(
     @pydantic.model_validator(mode="after")
     def check_covariance_rate(self) -> "TruncatedMultivariateNormalConfig":
         """Reject a separate rate for Newton, which solves for all parameters."""
-        if self.covariance_matrix_lr is not None and self._newton_options():
+        if self.covariance_matrix_lr is not None and self._newton_config():
             raise ValueError("Newton takes no covariance_matrix_lr.")
         return self

@@ -22,4 +22,4 @@ class _Model(statistical.StatisticalModel[statistical_configs.StatisticalModelCo
 
 def test_newton_refuses_an_inherited_hessian():
     with pytest.raises(errors.InvalidArgumentValueError, match="hessian"):
-        _Model({"optimizer": "newton", "constant": True}).make_optimizer_and_schedule()
+        _Model({"optimizer": "newton"}).make_optimizer_and_schedule()

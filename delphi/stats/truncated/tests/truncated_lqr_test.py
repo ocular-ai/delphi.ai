@@ -4,15 +4,15 @@ Test suite for evaluating truncated lqr algorithm.
 
 import pytest
 
-from delphi import oracle
 from delphi.base import errors
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import lqr
 from delphi.stats.truncated import truncated_lqr
+from delphi.truncated import oracle
 
 # import torch as ch
 
-# from delphi import oracle
+# from delphi.truncated import oracle
 # from delphi.stats.truncated.truncated_lqr import TruncatedLQR
 # from delphi.utils.helpers import Parameters, calc_spectral_norm
 
@@ -119,7 +119,7 @@ _LQR_HYPERPARAMETERS = {
     "delta": 0.1,
     "gamma": 2.0,
     "target_thickness": 1.0,
-    "lr": 0.5,
+    "optimizer": {"name": "sgd", "lr": 0.5},
 }
 
 

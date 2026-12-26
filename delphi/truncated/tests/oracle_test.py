@@ -5,13 +5,13 @@ import pytest
 import torch as ch
 from torch import distributions
 
-from delphi import oracle
 from delphi.algorithms import l1_regression
 from delphi.base import errors
 from delphi.configs.algorithms import l1_regression as l1_regression_configs
 from delphi.configs.stats import linear
 from delphi.torchnomials import hermite
 from delphi.transformations import standardization
+from delphi.truncated import oracle
 
 
 def _half_plane_sample() -> ch.Tensor:

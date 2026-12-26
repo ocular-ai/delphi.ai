@@ -9,11 +9,11 @@ from torch import nn
 from torch.nn import utils
 from torch.utils import data
 
-from delphi import delphi, training
-from delphi import trainer as trainer_lib
+from delphi import delphi, trainer, training
+from delphi.algorithms import widening_sublevel
 from delphi.base import errors
 from delphi.configs import base
-from delphi.configs.models import psgd
+from delphi.configs.models import projected
 from delphi.projection_sets import projection_set
 from delphi.sampling import rng
 from delphi.stats.linear import lasso
@@ -100,7 +100,7 @@ def _settings(**overrides) -> dict:
 
 def _fit(model, checkpoint=None, callbacks=None) -> training.ProcedureResult:
     loader = _loader()
-    return trainer_lib.Trainer.fit(
+    return trainer.Trainer.fit(
         model, loader, loader, checkpoint=checkpoint, callbacks=callbacks
     )
 
@@ -260,9 +260,10 @@ def test_a_checkpoint_from_another_phase_or_other_roles_is_refused():
 
 
 def test_a_solver_without_an_optimizer_resumes_exactly(tmp_path):
-    ch.manual_seed(0)
-    features = ch.randn(30, 5, dtype=ch.float64)
-    targets = features[:, 0] - 2 * features[:, 1] + 0.1 * ch.randn(30, dtype=ch.float64)
+    generator = ch.Generator().manual_seed(0)
+    features = ch.randn(30, 5, dtype=ch.float64, generator=generator)
+    noise = 0.1 * ch.randn(30, dtype=ch.float64, generator=generator)
+    targets = features[:, 0] - 2 * features[:, 1] + noise
 
     def solver(**settings):
         model = lasso.Lasso(
@@ -272,41 +273,18 @@ def test_a_solver_without_an_optimizer_resumes_exactly(tmp_path):
         return model
 
     straight = solver()
-    trainer_lib.Trainer.fit(straight, None, None)
+    trainer.Trainer.fit(straight, None, None)
     first = solver(iterations=10, checkpoint_every=1, checkpoint_dir=str(tmp_path))
-    trainer_lib.Trainer.fit(first, None, None)
+    trainer.Trainer.fit(first, None, None)
     checkpoint = ch.load(tmp_path / constants.CKPT_NAME_LATEST, weights_only=False)
     assert not checkpoint[constants.CheckpointKey.OPTIMIZERS]
     second = solver()
-    resumed = trainer_lib.Trainer.fit(second, None, None, checkpoint=checkpoint)
+    resumed = trainer.Trainer.fit(second, None, None, checkpoint=checkpoint)
     assert resumed.iterations == 20
     for name, value in second.training_state().items():
         assert ch.as_tensor(value).equal(ch.as_tensor(straight.training_state()[name]))
     for name in ("objective_", "gap_"):
         assert getattr(second, name) == getattr(straight, name)
-
-
-def test_a_checkpoint_of_one_optimizer_and_scheduler_still_loads(tmp_path):
-    first = Pair(
-        _settings(iterations=4, checkpoint_every=1, checkpoint_dir=str(tmp_path))
-    )
-    _fit(first)
-    new = ch.load(tmp_path / constants.CKPT_NAME_LATEST, weights_only=False)
-    keys = constants.CheckpointKey
-    old = {
-        keys.EPOCH: 1,
-        keys.MODEL: new[keys.MODEL],
-        keys.OPTIMIZER: new[keys.OPTIMIZERS]["a"],
-        keys.SCHEDULER: new[keys.SCHEDULERS]["a"],
-        keys.RANDOM_STATES: {},
-    }
-    single = Pair(_settings(optimizers=None, optimizer={**_OPTIMIZERS["a"]}), None)
-    single.make_optimizer_and_schedule()
-    # The model's optimizer is "main", as the baseline's was.
-    with pytest.warns(DeprecationWarning, match="single optimizer"):
-        single._load_checkpoint(old)  # pylint: disable=protected-access
-    assert single.optimizers["main"].state_dict() == first.optimizers["a"].state_dict()
-    assert single.schedules["main"].state_dict() == first.schedules["a"].state_dict()
 
 
 def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
@@ -349,7 +327,7 @@ def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
 
     whole = line(tmp_path / "whole")
     (tmp_path / "whole").mkdir()
-    procedure = trainer_lib.Trainer.fit(
+    procedure = trainer.Trainer.fit(
         whole, loader, loader, callbacks={"on_epoch_end": [read]}
     )
     assert sum(procedure.final.updates.values()) == 3
@@ -357,18 +335,18 @@ def test_a_periodic_checkpoint_waits_for_a_pending_accumulation(tmp_path):
     assert saved[constants.CheckpointKey.BATCH_IN_EPOCH] == 1
     (tmp_path / "resumed").mkdir()
     resumed = line(tmp_path / "resumed")
-    trainer_lib.Trainer.fit(resumed, loader, loader, checkpoint=saved)
+    trainer.Trainer.fit(resumed, loader, loader, checkpoint=saved)
     assert ch.equal(resumed.mu, whole.mu)
 
 
-class Widening(delphi.DelphiModel[psgd.PSGDModelConfig]):
+class Widening(delphi.DelphiModel[projected.ProjectedModelConfig]):
     """A noisy scalar fit in a ball that each phase widens.
 
     The warm start sets the ball's center, and each phase pulls towards the
     weight it began at; neither is in a state dict.
     """
 
-    defaults = psgd.PSGDModelConfig
+    defaults = projected.ProjectedModelConfig
     project_initial = False
     fixed_radius = False
 
@@ -377,9 +355,12 @@ class Widening(delphi.DelphiModel[psgd.PSGDModelConfig]):
             hyperparameters={
                 "epochs": 2,
                 "warm_start_epochs": 2,
-                "max_radius": 2.0,
-                "rate": 2.0,
-                "phases": {"name": "widening_sublevel", "loss_tol": None},
+                "phases": {
+                    "name": "widening_sublevel",
+                    "rate": 2.0,
+                    "max_radius": 2.0,
+                    "loss_tol": None,
+                },
                 "optimizer": {"name": "sgd", "lr": 0.1, "momentum": 0.5},
                 "record_params_every": 1,
             },
@@ -394,6 +375,9 @@ class Widening(delphi.DelphiModel[psgd.PSGDModelConfig]):
 
     def forward(self, _batch):
         return self.weight
+
+    def make_phase_policy(self, hp):
+        return widening_sublevel.select(hp, self)
 
     def compute_loss(self, batch, criterion=None):
         if criterion is not None:

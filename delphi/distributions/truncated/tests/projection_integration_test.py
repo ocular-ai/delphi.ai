@@ -6,7 +6,7 @@ import torch as ch
 from torch.distributions import constraints
 
 from delphi import training
-from delphi.algorithms import phases
+from delphi.algorithms import phases, widening_sublevel
 from delphi.base import errors
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal,
@@ -24,9 +24,7 @@ def _fit(**settings):
             "iterations": 4,
             "num_samples": 100,
             "batch_size": 10,
-            "scheduler": None,
-            "optimizer": "sgd",
-            "lr": 0.01,
+            "optimizer": {"name": "sgd", "lr": 0.01, "scheduler": None},
             **settings,
         },
         generator=ch.Generator().manual_seed(7),
@@ -58,7 +56,11 @@ def test_disabled_projection_preserves_parameter_domain():
     def forbidden(_):
         pytest.fail("project=False must skip the supplied function")
 
-    model = _fit(project=False, projection_set=forbidden, lr=500.0)
+    model = _fit(
+        project=False,
+        projection_set=forbidden,
+        optimizer={"name": "sgd", "lr": 500.0, "scheduler": None},
+    )
     assert model.theta.item() < 0
     assert model.projection_set is None
     assert model.procedure.final.metrics["projections"] == 0
@@ -110,13 +112,15 @@ def test_bad_custom_projection_is_rejected(project):
 
 def test_additive_phases_can_converge_after_the_inner_iteration_limit():
     model = _fit(
-        projection_set="sublevel",
-        projection_schedule="additive",
+        phases={
+            "name": "widening_sublevel",
+            "schedule": "additive",
+            "loss_tol": 100.0,
+        },
         min_radius=0.5,
-        phase_loss_tol=100.0,
         max_phases=4,
     )
-    assert isinstance(model.trainer.phase_policy, phases.WideningSublevel)
+    assert isinstance(model.trainer.phase_policy, widening_sublevel.WideningSublevel)
     assert model.procedure.series("radius") == [0.5, 1.5]
     assert model.procedure.iterations == 8
     assert model.procedure.final.limit == training.Limit.ITERATIONS
@@ -126,22 +130,23 @@ def test_additive_phases_can_converge_after_the_inner_iteration_limit():
 
 def test_expanding_schedule_ends_at_cap_without_claiming_convergence():
     model = _fit(
-        projection_schedule="geometric",
-        rate=2.0,
+        phases={
+            "name": "widening_sublevel",
+            "schedule": "geometric",
+            "rate": 2.0,
+            "max_radius": 2.5,
+            "loss_tol": None,
+        },
         min_radius=1.0,
-        max_radius=2.5,
-        phase_loss_tol=None,
     )
     assert model.procedure.series("radius") == [1.0, 2.0, 2.5]
     assert model.procedure.stop_reason == "max_radius"
     assert not model.converged_
 
 
-def test_selecting_psgd_keeps_one_fixed_set():
-    model = _fit(algorithm="psgd")
+def test_the_single_phase_policy_keeps_one_fixed_set():
+    model = _fit(phases="single")
     assert model.procedure.final.config.phases.name == "single"
     assert isinstance(model.trainer.phase_policy, phases.SinglePhase)
     assert len(model.procedure.phases) == 1
     assert model.procedure.stop_reason == constants.ProcedureStop.SINGLE
-    with pytest.raises(ValueError, match="widening_sublevel"):
-        _fit(algorithm="psgd", projection_schedule="additive")

@@ -102,6 +102,8 @@ class Newton(optim.Optimizer):
     """
 
     metric_names = ("squared_decrement", "repaired")
+    # A model need not precondition the gradient this rule solves for.
+    solves_curvature = True
 
     def __init__(
         self,
@@ -166,7 +168,7 @@ class Newton(optim.Optimizer):
             )
         if not callable(hessian):
             raise errors.InvalidArgumentTypeError("hessian must be callable.")
-        self.hessian = hessian
+        self.hessian: Callable[[ch.Tensor], ch.Tensor] = hessian
 
     @ch.no_grad()
     def step(  # type: ignore[override]  # pylint: disable=arguments-renamed
@@ -275,7 +277,7 @@ class Newton(optim.Optimizer):
             ch.random.set_rng_state(draws)
             with ch.enable_grad():
                 # False for a NaN, which a step out of the domain can give.
-                accepted = float(closure()) <= limit
+                accepted = float(closure().detach()) <= limit
             if accepted:
                 break
         if not accepted:

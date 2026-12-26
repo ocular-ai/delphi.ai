@@ -56,43 +56,46 @@ class QuantileInteriorPoint:  # pylint: disable=too-many-instance-attributes
         objective: ``sum_i 2 rho_{tau_i}(y_i - x_i^T c)``, which is
             ``sum_i |y_i - x_i^T c|`` at ``tau = 1/2``.
         gap: The complementarity, relative to ``1 + objective``.
+        steps: The steps taken since ``start``.
     """
 
     def __init__(
         self,
-        features: ch.Tensor,
-        targets: ch.Tensor,
-        quantiles: ch.Tensor,
+        X: ch.Tensor,  # pylint: disable=invalid-name
+        y: ch.Tensor,
+        tau: ch.Tensor,
     ):
         """Bind the problem; call ``start`` before stepping.
 
         Args:
-            features: The rows X, shaped (n, p), of full column rank, with
-                any weights folded in.
-            targets: The targets y, shaped (n,).
-            quantiles: Each row's level tau in [0, 1], shaped (n,).
+            X: The rows, shaped (n, p), of full column rank, with any
+                weights folded in.
+            y: The targets, shaped (n,).
+            tau: Each row's quantile level in [0, 1], shaped (n,).
 
         Raises:
             ValueError: If the shapes disagree or a level is outside [0, 1].
         """
-        n = features.size(0)
-        if features.dim() != 2 or targets.shape != (n,) or quantiles.shape != (n,):
+        n = X.size(0)
+        if X.dim() != 2 or y.shape != (n,) or tau.shape != (n,):
             raise ValueError(
-                f"expected X shaped (n, p), y and quantiles shaped (n,); got "
-                f"{tuple(features.shape)}, {tuple(targets.shape)} and "
-                f"{tuple(quantiles.shape)}."
+                f"expected X shaped (n, p), y and tau shaped (n,); got "
+                f"{tuple(X.shape)}, {tuple(y.shape)} and "
+                f"{tuple(tau.shape)}."
             )
-        if bool(((quantiles < 0) | (quantiles > 1)).any()):
-            raise ValueError("quantiles must lie in [0, 1].")
-        self._X = features  # pylint: disable=invalid-name
-        self._y = targets
-        self._tau = quantiles
-        self._b = (1.0 - quantiles) @ features
-        self._a = ch.full_like(targets, 0.5)
-        self.coef = ch.zeros(features.size(1), dtype=features.dtype)
-        self._z = self._v = ch.zeros_like(targets)
-        self.objective = float("inf")
-        self.gap = float("inf")
+        if bool(((tau < 0) | (tau > 1)).any()):
+            raise ValueError("tau must lie in [0, 1].")
+        self._X: ch.Tensor = X  # pylint: disable=invalid-name
+        self._y: ch.Tensor = y
+        self._tau: ch.Tensor = tau
+        self._b: ch.Tensor = (1.0 - tau) @ X
+        self._a: ch.Tensor = ch.full_like(y, 0.5)
+        self.coef: ch.Tensor = ch.zeros(X.size(1), dtype=X.dtype)
+        self._z: ch.Tensor = ch.zeros_like(y)
+        self._v: ch.Tensor = ch.zeros_like(y)
+        self.objective: float = float("inf")
+        self.gap: float = float("inf")
+        self.steps: int = 0
 
     def start(self) -> None:
         """Start the iterate: a = 1/2, c by least squares.
@@ -107,6 +110,7 @@ class QuantileInteriorPoint:  # pylint: disable=too-many-instance-attributes
         shift = float(residual.abs().mean()) + 1.0
         self._z = (-residual).clamp_min(0.0) + shift
         self._v = residual.clamp_min(0.0) + shift
+        self.steps = 0
         self._measure()
 
     def residuals(self) -> tuple[float, float]:
@@ -159,6 +163,7 @@ class QuantileInteriorPoint:  # pylint: disable=too-many-instance-attributes
         self.coef = self.coef + dual * dc
         self._z = z + dual * dz
         self._v = v + dual * dv
+        self.steps += 1
         self._measure()
 
     def _residual_vectors(self) -> tuple[ch.Tensor, ch.Tensor]:

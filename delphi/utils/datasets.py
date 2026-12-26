@@ -8,7 +8,7 @@ import torch as ch
 from torch import linalg
 from torch.utils import data
 
-from delphi.configs import dataset as dataset_configs
+from delphi.configs import dataset
 
 
 class Normalize:
@@ -51,7 +51,7 @@ class Normalize:
 
 
 def make_train_and_val(  # pylint: disable=invalid-name
-    args: dataset_configs.DatasetConfig,
+    args: dataset.DatasetConfig,
     X,
     y,
     generator: Optional[ch.Generator] = None,
@@ -106,7 +106,7 @@ def make_train_and_val(  # pylint: disable=invalid-name
 
 
 def make_train_and_val_distr(  # pylint: disable=invalid-name
-    args: dataset_configs.DatasetConfig,
+    args: dataset.DatasetConfig,
     S,
     ds,
     kwargs=None,

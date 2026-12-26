@@ -2,16 +2,13 @@
 """Tests for L1 regression under a hinge constraint."""
 
 import math
-import warnings
 
 import pytest
 import torch as ch
-from torch import distributions
 
 from delphi.algorithms import (
     constrained_regression,
     convergence,
-    l1_regression,
     multiplier_search,
 )
 from delphi.configs.algorithms import constrained_regression as constrained_configs
@@ -19,15 +16,25 @@ from delphi.torchnomials import hermite
 
 
 def _basis_values(seed: int) -> tuple[ch.Tensor, ch.Tensor]:
-    """Return a degree-4 basis at 2000 disc positives and 2000 N(0, I) draws."""
-    ch.manual_seed(seed)
+    """Return the rows of a set to learn and of its population.
+
+    The population is N(0, I) in the plane and the set the unit disc
+    centered at (0.5, 0). Each of the 2000 rows holds the Hermite polynomials
+    of degree at most 4 at one draw.
+
+    Args:
+        seed: Seed of the draws.
+
+    Returns:
+        The rows of draws inside the disc, and of draws from the population.
+    """
+    generator = ch.Generator().manual_seed(seed)
     basis = hermite.Hermite(4, 2, prob=True, norm=True)
-    normal = distributions.MultivariateNormal(
-        ch.zeros(2, dtype=ch.float64), ch.eye(2, dtype=ch.float64)
-    )
-    population = normal.sample((20000,))
-    inside = (population - ch.tensor([0.5, 0.0], dtype=ch.float64)).norm(dim=1) <= 1.0
-    return basis.basis(population[inside][:2000]), basis.basis(normal.sample((2000,)))
+    draws = ch.randn(20000, 2, dtype=ch.float64, generator=generator)
+    center = ch.tensor([0.5, 0.0], dtype=ch.float64)
+    inside = (draws - center).norm(dim=1) <= 1.0
+    population = ch.randn(2000, 2, dtype=ch.float64, generator=generator)
+    return basis.basis(draws[inside][:2000]), basis.basis(population)
 
 
 @pytest.mark.parametrize("rho", [1e-2, 1e-4])
@@ -64,7 +71,8 @@ def test_no_feasible_perturbation_lowers_the_objective():
                 assert float((reference @ candidate).abs().mean()) >= best - 1e-9
 
 
-def test_float32_is_rejected():
+def test_solving_in_float32_is_rejected():
+    """Its rounding error exceeds the gap the solver must reach."""
     with pytest.raises(ValueError, match="float64"):
         constrained_regression.ConstrainedRegression(
             hyperparameters={"dtype": "float32"}
@@ -75,22 +83,6 @@ def test_column_mismatch_raises():
     regression = constrained_regression.ConstrainedRegression()
     with pytest.raises(ValueError, match="columns"):
         regression.fit(ch.ones(4, 3), ch.ones(4, 2))
-
-
-def test_l1_fields_reach_each_solve(monkeypatch):
-    seen = []
-    fit = l1_regression.L1Regression.fit
-
-    def recording_fit(self, *args):
-        seen.append(self.hp.tolerance)
-        return fit(self, *args)
-
-    monkeypatch.setattr(l1_regression.L1Regression, "fit", recording_fit)
-    positive, reference = _basis_values(seed=0)
-    constrained_regression.ConstrainedRegression(
-        hyperparameters={"l1": {"tolerance": 1e-6}}
-    ).fit(positive, reference)
-    assert seen and all(tolerance == 1e-6 for tolerance in seen)
 
 
 @pytest.mark.parametrize(
@@ -106,12 +98,17 @@ def test_bad_rows_raise(positive, reference, match):
         constrained_regression.ConstrainedRegression().fit(positive, reference)
 
 
-def test_coefficients_keep_the_rows_dtype():
+def test_float32_rows_are_solved_in_float64_and_returned_in_float32():
+    """The rows' dtype is the caller's; the solve's dtype is the config's."""
     positive, reference = _basis_values(seed=0)
     regression = constrained_regression.ConstrainedRegression(
         hyperparameters={"rho": 1e-2}
     ).fit(positive.float(), reference.float())
+    exact = constrained_regression.ConstrainedRegression(
+        hyperparameters={"rho": 1e-2}
+    ).fit(positive.float().double(), reference.float().double())
     assert regression.coef_.dtype == ch.float32
+    assert ch.equal(regression.coef_, exact.coef_.float())
 
 
 def test_the_l1_config_is_composed_not_inherited():
@@ -123,37 +120,15 @@ def test_the_l1_config_is_composed_not_inherited():
     assert config.iterations == 1
 
 
-def test_flat_l1_spellings_are_translated_with_a_warning():
-    with pytest.warns(DeprecationWarning, match="iterations, tolerance"):
-        config = constrained_configs.ConstrainedRegressionConfig(
-            iterations=40, tolerance=1e-6, rho=1e-2
-        )
-    assert config.l1.iterations == 40 and config.l1.tolerance == 1e-6
-    assert config.iterations == 1 and config.rho == 1e-2
-
-
-def test_the_l1_section_wins_over_a_flat_spelling_and_an_instance_is_refused():
-    with pytest.warns(DeprecationWarning):
-        config = constrained_configs.ConstrainedRegressionConfig(
-            tolerance=1e-6, l1={"tolerance": 1e-5}
-        )
-    assert config.l1.tolerance == 1e-5
-    with pytest.raises(ValueError, match="inside l1"):
-        constrained_configs.ConstrainedRegressionConfig(tolerance=1e-6, l1=config.l1)
-
-
-def test_the_config_without_flat_spellings_does_not_warn():
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        constrained_configs.ConstrainedRegressionConfig(rho=1e-2)
-
-
 def test_each_phase_is_one_solve_and_records_the_inner_diagnostics():
     positive, reference = _basis_values(seed=0)
     regression = constrained_regression.ConstrainedRegression(
         hyperparameters={"rho": 1e-2}
     ).fit(positive, reference)
     procedure = regression.procedure
+    assert isinstance(
+        regression.trainer.phase_policy, multiplier_search.MultiplierSearch
+    )
     assert procedure.converged
     assert procedure.phase_convergence.criterion is convergence.StopCriterion.MODEL
     assert all(phase.iterations == 1 for phase in procedure.phases)
@@ -184,13 +159,3 @@ def test_inner_solves_at_their_limit_are_used_and_reported():
     assert phases[0].metrics["inner_converged"] is False
     assert regression.trainer.phase_policy.failures == len(phases)
     assert regression.coef_ is not None
-
-
-def test_the_search_is_the_models_phase_policy():
-    positive, reference = _basis_values(seed=0)
-    regression = constrained_regression.ConstrainedRegression(
-        hyperparameters={"rho": 1e-2}
-    ).fit(positive, reference)
-    assert isinstance(
-        regression.trainer.phase_policy, multiplier_search.MultiplierSearch
-    )

@@ -1,11 +1,9 @@
 # Author: pstefanou12@
-"""Learning-rate scheduler options.
+"""Learning-rate scheduler configs.
 
 One section per scheduler, selected by its ``name``. A section's fields are
 torch's own parameter names, so ``kwargs()`` is what the scheduler's
 constructor takes; the fields in ``model_only`` are read by delphi instead.
-``LEGACY_PREFIXES`` maps the flat spellings that predate sections
-(``step_lr_gamma``) onto them.
 """
 
 from typing import Annotated, ClassVar, Literal, Optional, Union
@@ -13,7 +11,7 @@ from typing import Annotated, ClassVar, Literal, Optional, Union
 import pydantic
 
 
-class SchedulerOptions(pydantic.BaseModel):
+class SchedulerConfig(pydantic.BaseModel):
     """Fields shared by every scheduler section.
 
     Attributes:
@@ -34,8 +32,8 @@ class SchedulerOptions(pydantic.BaseModel):
         return self.model_dump(exclude=set(self.model_only), exclude_none=True)
 
 
-class StepLROptions(SchedulerOptions):
-    """Options of torch.optim.lr_scheduler.StepLR.
+class StepLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.StepLR.
 
     Attributes:
         step_size: Epochs between learning-rate decays.
@@ -47,8 +45,8 @@ class StepLROptions(SchedulerOptions):
     gamma: float = pydantic.Field(default=0.1, ge=0.0, le=1.0)
 
 
-class MultiStepLROptions(SchedulerOptions):
-    """Options of torch.optim.lr_scheduler.MultiStepLR.
+class MultiStepLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.MultiStepLR.
 
     Attributes:
         milestones: Epoch indices at which to decay.
@@ -60,8 +58,8 @@ class MultiStepLROptions(SchedulerOptions):
     gamma: float = pydantic.Field(default=0.1, ge=0.0, le=1.0)
 
 
-class ExponentialLROptions(SchedulerOptions):
-    """Options of torch.optim.lr_scheduler.ExponentialLR.
+class ExponentialLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.ExponentialLR.
 
     Attributes:
         gamma: Multiplicative decay factor applied every epoch.
@@ -71,8 +69,8 @@ class ExponentialLROptions(SchedulerOptions):
     gamma: float = pydantic.Field(default=0.95, ge=0.0, le=1.0)
 
 
-class CosineLROptions(SchedulerOptions):
-    """Options of torch.optim.lr_scheduler.CosineAnnealingLR.
+class CosineLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.CosineAnnealingLR.
 
     ``T_max`` comes from the trainer's budget, so it is not a field.
 
@@ -84,8 +82,8 @@ class CosineLROptions(SchedulerOptions):
     eta_min: float = pydantic.Field(default=0.0, ge=0.0)
 
 
-class LinearLROptions(SchedulerOptions):
-    """Options of torch.optim.lr_scheduler.LinearLR.
+class LinearLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.LinearLR.
 
     ``total_iters`` comes from the trainer's budget, so it is not a field.
 
@@ -99,8 +97,8 @@ class LinearLROptions(SchedulerOptions):
     end_factor: float = pydantic.Field(default=0.0, ge=0.0)
 
 
-class CyclicLROptions(SchedulerOptions):
-    """Options of torch.optim.lr_scheduler.CyclicLR.
+class CyclicLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.CyclicLR.
 
     Attributes:
         base_lr: Lower learning-rate bound.
@@ -122,8 +120,8 @@ class CyclicLROptions(SchedulerOptions):
     gamma: float = pydantic.Field(default=1.0, ge=0.0)
 
 
-class PlateauLROptions(SchedulerOptions):
-    """Options of torch.optim.lr_scheduler.ReduceLROnPlateau.
+class PlateauLRConfig(SchedulerConfig):
+    """Configuration of torch.optim.lr_scheduler.ReduceLROnPlateau.
 
     Attributes:
         mode: Whether the tracked metric is minimized or maximized.
@@ -147,8 +145,8 @@ class PlateauLROptions(SchedulerOptions):
     eps: float = pydantic.Field(default=1e-8, ge=0.0)
 
 
-class InverseTimeLROptions(SchedulerOptions):
-    """Options of delphi.optim.lr_scheduler.inverse_time.InverseTimeLR.
+class InverseTimeLRConfig(SchedulerConfig):
+    """Configuration of delphi.optim.lr_scheduler.inverse_time.InverseTimeLR.
 
     Attributes:
         tau: Steps over which the rate falls by half.
@@ -158,8 +156,8 @@ class InverseTimeLROptions(SchedulerOptions):
     tau: float = pydantic.Field(default=100.0, gt=0.0)
 
 
-class FisherLROptions(SchedulerOptions):
-    """Options of delphi.optim.lr_scheduler.fisher.FisherLR.
+class FisherLRConfig(SchedulerConfig):
+    """Configuration of delphi.optim.lr_scheduler.fisher.FisherLR.
 
     Both constants are read off the model's Hessian when omitted; setting
     either overrides that derivation.
@@ -179,41 +177,27 @@ class FisherLROptions(SchedulerOptions):
 
 Scheduler = Annotated[
     Union[
-        StepLROptions,
-        MultiStepLROptions,
-        ExponentialLROptions,
-        CosineLROptions,
-        LinearLROptions,
-        CyclicLROptions,
-        PlateauLROptions,
-        InverseTimeLROptions,
-        FisherLROptions,
+        StepLRConfig,
+        MultiStepLRConfig,
+        ExponentialLRConfig,
+        CosineLRConfig,
+        LinearLRConfig,
+        CyclicLRConfig,
+        PlateauLRConfig,
+        InverseTimeLRConfig,
+        FisherLRConfig,
     ],
     pydantic.Field(discriminator="name"),
 ]
 
-SCHEMAS: dict[str, type[SchedulerOptions]] = {
-    "step": StepLROptions,
-    "multi_step": MultiStepLROptions,
-    "exponential": ExponentialLROptions,
-    "cosine": CosineLROptions,
-    "linear": LinearLROptions,
-    "cyclic": CyclicLROptions,
-    "reduce_on_plateau": PlateauLROptions,
-    "inverse_time": InverseTimeLROptions,
-    "fisher": FisherLROptions,
-}
-
-# The prefix each scheduler's flat fields carried before sections, as in
-# ``step_lr_gamma``.
-LEGACY_PREFIXES: dict[str, str] = {
-    "step": "step_lr_",
-    "multi_step": "multi_step_",
-    "exponential": "exponential_",
-    "cosine": "cosine_",
-    "linear": "linear_",
-    "cyclic": "cyclic_",
-    "reduce_on_plateau": "plateau_",
-    "inverse_time": "inverse_time_",
-    "fisher": "fisher_",
+SCHEMAS: dict[str, type[SchedulerConfig]] = {
+    "step": StepLRConfig,
+    "multi_step": MultiStepLRConfig,
+    "exponential": ExponentialLRConfig,
+    "cosine": CosineLRConfig,
+    "linear": LinearLRConfig,
+    "cyclic": CyclicLRConfig,
+    "reduce_on_plateau": PlateauLRConfig,
+    "inverse_time": InverseTimeLRConfig,
+    "fisher": FisherLRConfig,
 }

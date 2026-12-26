@@ -9,11 +9,13 @@ from typing import Optional
 
 import pydantic
 
-from delphi.configs.models import psgd
+from delphi.configs.models import projected
 from delphi.configs.stats import linear
 
 
-class TruncatedLinearModelConfig(linear.LinearModelConfig, psgd.PSGDModelConfig):
+class TruncatedLinearModelConfig(
+    linear.LinearModelConfig, projected.ProjectedModelConfig
+):
     """Shared configuration for the truncated delphi.stats linear models.
 
     Separate from LinearModelConfig because alpha describes a truncation set,
@@ -30,9 +32,6 @@ class TruncatedLinearModelConfig(linear.LinearModelConfig, psgd.PSGDModelConfig)
         projection_set: Default projection, fixed set, custom function or "none".
         radius: The projection set's radius; None lets the model derive it
             from alpha.
-        rate: Factor the projection radius grows by per phase when alpha
-            is not given.
-        max_radius: Largest projection radius those phases reach.
         scale_covariates: Divide the design matrix by ``B sqrt(d + 1)``, for ``B``
             its largest entry, so every row has norm at most 1. Estimates
             are reported in the original units either way.
@@ -46,8 +45,6 @@ class TruncatedLinearModelConfig(linear.LinearModelConfig, psgd.PSGDModelConfig)
     min_accepted: int = pydantic.Field(default=10, ge=1)
     eps: float = pydantic.Field(default=1e-5, gt=0.0)
     radius: Optional[float] = pydantic.Field(default=None, gt=0.0)
-    rate: float = pydantic.Field(default=1.5, gt=1.0)
-    max_radius: float = pydantic.Field(default=50.0, gt=0.0)
     scale_covariates: bool = True
     bisection_steps: int = pydantic.Field(default=40, ge=1)
     max_quadratic_entries: int = pydantic.Field(default=2**24, ge=0)

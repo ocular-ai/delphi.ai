@@ -15,7 +15,7 @@ from delphi.base import errors
 from delphi.configs import base, optimizers
 from delphi.configs.stats import linear
 from delphi.configs.stats.truncated import regression
-from delphi.optim import newton
+from delphi.optim import newton, registry
 from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
@@ -65,7 +65,7 @@ def test_builtin_optimizers_build_from_their_sections() -> None:
 
 def test_every_scheduler_builds() -> None:
     """Each scheduler is constructed from its section."""
-    for name, (target, _) in delphi.SCHEDULER_SECTIONS.items():
+    for name, (target, _) in registry.SCHEDULERS.items():
         scheduler: dict = {"name": name.value}
         if name is constants.SchedulerType.FISHER:
             # Model declares no hessian(), which is the path a caller takes
@@ -187,8 +187,8 @@ def test_a_config_instance_configures_like_its_dict() -> None:
     model = Model(given)
     same = Model({"optimizer": {"name": "sgd", "lr": 0.5}, "epochs": 3})
     assert model.hp == same.hp
-    model.hp.options_as(optimizers.SGDOptions).lr = 0.1
-    assert given.options_as(optimizers.SGDOptions).lr == 0.5
+    model.hp.config_as(optimizers.SGDConfig).lr = 0.1
+    assert given.config_as(optimizers.SGDConfig).lr == 0.5
 
 
 def test_a_config_of_another_model_raises() -> None:
@@ -359,35 +359,35 @@ def test_an_override_may_read_its_options_from_the_config() -> None:
         """Reads its learning rate from the config."""
 
         def configure_optimizers(self):
-            options = self.optimizer_options()
-            return optim.SGD([self.first], lr=options.lr)
+            config = self.optimizer_config()
+            return optim.SGD([self.first], lr=config.lr)
 
     model = Tuned({"optimizer": {"name": "sgd", "lr": 0.25}})
     optimizer, _ = model.make_optimizer_and_schedule()
     assert optimizer is not None
     assert optimizer.param_groups[0]["lr"] == 0.25
     with pytest.raises(errors.InvalidArgumentValueError, match="no 'other'"):
-        model.optimizer_options("other")
+        model.optimizer_config("other")
 
 
-class RMSpropOptions(optimizers.OptimizerOptions):
-    """Options of the registered RMSprop."""
+class RMSpropConfig(optimizers.OptimizerConfig):
+    """Config of the registered RMSprop."""
 
     name: Literal["rms"] = "rms"
     lr: float = 0.01
     alpha: float = pydantic.Field(default=0.9, gt=0.0)
 
 
-def test_a_registered_factory_receives_its_validated_options() -> None:
+def test_a_registered_factory_receives_its_validated_config() -> None:
     class Registered(Scalars):
         """Owns its registration."""
 
     Registered.register_optimizer(
         "rms",
-        lambda model, params, options: optim.RMSprop(
-            params, lr=options.lr, alpha=options.alpha
+        lambda model, params, config: optim.RMSprop(
+            params, lr=config.lr, alpha=config.alpha
         ),
-        schema=RMSpropOptions,
+        schema=RMSpropConfig,
         stop=("gradient_norm",),
     )
     model = Registered(
@@ -407,9 +407,9 @@ def test_a_registered_factory_receives_its_validated_options() -> None:
     assert model._optimizer_entry("rms").stop == ("gradient_norm",)  # pylint: disable=protected-access
     with pytest.raises(pydantic.ValidationError, match="alpha"):
         Registered({"optimizer": {"name": "rms", "alpha": -1.0}})
-    assert delphi.OPTIMIZERS["newton"].stop == ("decrement",)
-    assert delphi.OPTIMIZERS["sgd"].stop == ("gradient_norm",)
-    assert delphi.OPTIMIZERS["lbfgs"].stop == ("loss_change",)
+    assert registry.OPTIMIZERS["newton"].stop == ("decrement",)
+    assert registry.OPTIMIZERS["sgd"].stop == ("gradient_norm",)
+    assert registry.OPTIMIZERS["lbfgs"].stop == ("loss_change",)
 
 
 def test_building_optimizers_leaves_the_config_and_later_fits_unchanged() -> None:
@@ -417,7 +417,7 @@ def test_building_optimizers_leaves_the_config_and_later_fits_unchanged() -> Non
     before = {"optimizer": {"name": "sgd", "scheduler": "cosine"}, "epochs": 3}
     first = Scalars(given)
     first.make_optimizer_and_schedule()
-    first.hp.options_as(optimizers.SGDOptions).lr = 9.0
+    first.hp.config_as(optimizers.SGDConfig).lr = 9.0
     second = Scalars(given)
     optimizer, _ = second.make_optimizer_and_schedule()
     assert optimizer is not None
@@ -444,14 +444,14 @@ def test_a_registered_schema_keeps_estimator_defaults_in_any_config() -> None:
 
     Registered.register_optimizer(
         "rms",
-        lambda model, params, options: optim.RMSprop(params, lr=options.lr),
-        schema=RMSpropOptions,
+        lambda model, params, config: optim.RMSprop(params, lr=config.lr),
+        schema=RMSpropConfig,
     )
     given = {"optimizer": {"name": "rms", "alpha": 0.5}, "iterations": 3}
     model = Registered(given)
     override = plan.TrainingPlan(model, config=LayeredConfig.model_validate(given)).main
     for config in (model.hp, override):
-        options = config.options_as(RMSpropOptions)
-        assert (options.lr, options.alpha) == (0.3, 0.5)
-        assert options.scheduler is not None and options.scheduler.name == "cosine"
-        assert options.model_fields_set == {"name", "alpha"}
+        section = config.config_as(RMSpropConfig)
+        assert (section.lr, section.alpha) == (0.3, 0.5)
+        assert section.scheduler is not None and section.scheduler.name == "cosine"
+        assert section.model_fields_set == {"name", "alpha"}

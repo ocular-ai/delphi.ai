@@ -8,7 +8,7 @@ import torch as ch
 from torch import distributions
 
 from delphi.base import errors
-from delphi.configs.sampling import rejection as rejection_configs
+from delphi.configs.sampling import rejection
 from delphi.sampling import rng
 
 
@@ -16,7 +16,7 @@ def rejection_sample(
     dist: distributions.Distribution,
     phi: Callable,
     num_samples: int,
-    config: Optional[rejection_configs.RejectionSamplingConfig] = None,
+    config: Optional[rejection.RejectionSamplingConfig] = None,
     generator: Optional[ch.Generator] = None,
 ) -> tuple[ch.Tensor, ch.Tensor]:
     """Draw from dist and keep whatever falls inside the truncation set.
@@ -43,7 +43,7 @@ def rejection_sample(
         errors.SamplingBudgetExceeded: If ``num_samples / min_acceptance``
             draws pass without collecting ``num_samples``.
     """
-    config = config or rejection_configs.RejectionSamplingConfig()
+    config = config or rejection.RejectionSamplingConfig()
     budget = num_samples / config.min_acceptance
     accepted_samples = []
     num_sampled = 0

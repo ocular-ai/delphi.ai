@@ -1,16 +1,12 @@
 # Author: pstefanou12@
 """Configuration for L1 regression under a hinge constraint."""
 
-from typing import Any, Literal, Optional
-import warnings
+from typing import Literal, Optional
 
 import pydantic
 
 from delphi.configs import base
 from delphi.configs.algorithms import l1_regression
-
-# Fields the config took from ``L1RegressionConfig`` before composing it.
-_LEGACY_L1_FIELDS = ("iterations", "tolerance")
 
 
 class ConstrainedRegressionConfig(base.DelphiConfig):
@@ -21,10 +17,6 @@ class ConstrainedRegressionConfig(base.DelphiConfig):
     ``multiplier_tolerance`` is its stopping gap. Both are separate from the
     inner solve's ``l1.iterations`` and its tolerance. ``iterations``, the
     outer run's budget, is one solve and is not a field to set.
-
-    The L1 fields ``iterations`` and ``tolerance`` still work as flat
-    spellings of ``l1.iterations`` and ``l1.tolerance``, with a
-    ``DeprecationWarning``.
 
     Attributes:
         l1: Configures each Lagrangian solve's ``L1Regression``: its
@@ -48,30 +40,6 @@ class ConstrainedRegressionConfig(base.DelphiConfig):
     max_solves: int = pydantic.Field(default=50, ge=1)
     multiplier_tolerance: float = pydantic.Field(default=1e-4, gt=0.0)
     rank_tolerance: float = pydantic.Field(default=1e-10, gt=0.0)
-
-    @pydantic.model_validator(mode="before")
-    @classmethod
-    def translate_flat_l1_fields(cls, data: Any) -> Any:
-        """Move the flat ``iterations`` and ``tolerance`` into ``l1``."""
-        if not isinstance(data, dict):
-            return data
-        legacy = [name for name in _LEGACY_L1_FIELDS if name in data]
-        if not legacy:
-            return data
-        section = data.get("l1", {})
-        if not isinstance(section, dict):
-            raise ValueError(
-                f"set {', '.join(legacy)} inside l1, not beside an l1 config."
-            )
-        warnings.warn(
-            f"{', '.join(legacy)} configure the inner L1 solve; set them in "
-            "l1 instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        moved = {name: data[name] for name in legacy}
-        rest = {k: v for k, v in data.items() if k not in legacy}
-        return {**rest, "l1": {**moved, **section}}
 
     @pydantic.field_validator("dtype")
     @classmethod

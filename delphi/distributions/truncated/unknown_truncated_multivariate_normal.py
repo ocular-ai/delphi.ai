@@ -39,8 +39,7 @@ from torch import distributions as torch_distributions
 from torch import nn
 from torch.utils import data
 
-from delphi import callbacks as callbacks_module
-from delphi import oracle, trainer
+from delphi import callbacks, trainer, training
 from delphi.configs import base, optimizers
 from delphi.configs.distributions.truncated import (
     unknown_truncation_multivariate_normal,
@@ -48,6 +47,7 @@ from delphi.configs.distributions.truncated import (
 from delphi.distributions.truncated import distributions, losses
 from delphi.torchnomials import polynomial
 from delphi.transformations import standardization
+from delphi.truncated import oracle
 from delphi.utils import datasets
 
 # Sizes the projection set when the caller gives no survival mass. A smaller
@@ -125,7 +125,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self.train_loader_: Optional[data.DataLoader] = None
         self.val_loader_: Optional[data.DataLoader] = None
         self.trainer: Optional[trainer.Trainer] = None
-        self.procedure: Optional[trainer.ProcedureResult] = None
+        self.procedure: Optional[training.ProcedureResult] = None
         self.best_params: Optional[ch.Tensor] = None
         self.final_params: Optional[ch.Tensor] = None
         self.ema_params: Optional[ch.Tensor] = None
@@ -166,7 +166,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self,
         S: ch.Tensor,  # pylint: disable=invalid-name
         *,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
     ):
         """Fit the estimator to samples from the truncated distribution.
 
@@ -221,7 +221,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         self._run_trainer(self.train_loader_, self.val_loader_, callbacks=callbacks)
         return self
 
-    def adopt(self, procedure: trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: training.ProcedureResult) -> None:
         """Take the estimates from the last phase."""
         super().adopt(procedure)
         final = procedure.final
@@ -326,7 +326,7 @@ class UnknownTruncationMultivariateNormalBase(  # pylint: disable=too-many-insta
         rows = self._rows
         if rows is None:
             raise RuntimeError("the estimator has not been fit.")
-        return self.hp.options_as(optimizers.NewtonOptions).statistical_tolerance(
+        return self.hp.config_as(optimizers.NewtonConfig).statistical_tolerance(
             self.theta.numel(), rows.size(0)
         )
 

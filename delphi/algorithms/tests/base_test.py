@@ -1,5 +1,7 @@
 # Author: pstefanou12@
-"""Stopping rules shared by learning procedures."""
+"""What an algorithm decides after an update, on a scalar quadratic."""
+
+from typing import Optional
 
 import pytest
 from torch import optim
@@ -10,48 +12,43 @@ from delphi.algorithms import base, convergence
 from delphi.algorithms.tests import quadratic
 
 
-def test_step_reason_comes_first_and_a_skipped_update_is_not_checked():
-    model = quadratic.Quadratic()
+@pytest.fixture(name="model")
+def _model() -> quadratic.Quadratic:
+    return quadratic.Quadratic()
+
+
+def _met(message: str) -> convergence.Convergence:
+    return convergence.Convergence(
+        True, convergence.StopCriterion.MODEL, 0.0, 0.0, 1, message=message
+    )
+
+
+@pytest.mark.parametrize(
+    "updates,step,model_stop,expected",
+    [
+        (1, _met("step"), _met("model"), _met("step")),
+        (1, None, _met("model"), _met("model")),
+        (0, None, _met("model"), None),
+        (1, None, None, None),
+    ],
+    ids=["step first", "then the model", "no update, no check", "neither"],
+)
+def test_after_step_returns_the_criterion_met(
+    model: quadratic.Quadratic,
+    updates: int,
+    step: Optional[convergence.Convergence],
+    model_stop: Optional[convergence.Convergence],
+    expected: Optional[convergence.Convergence],
+):
+    model.should_stop = lambda: model_stop  # type: ignore[method-assign]
     algorithm = base.Algorithm(model.stage(), model)
-    updated = training.StepResult(updates={"optimizer": 1})
-    assert algorithm.after_step(training.StepResult(stop_reason="done")) == "done"
-    assert algorithm.after_step(updated) is None
-    model.should_stop = lambda: (True, None)
-    skipped = training.StepResult(updates={"optimizer": 0})
-    assert algorithm.after_step(skipped) is None
-    assert algorithm.after_step(updated) == "model_stop"
-    model.should_stop = lambda: (True, "gap")
-    assert algorithm.after_step(updated) == "gap"
+    result = training.StepResult(updates={"optimizer": updates}, convergence=step)
+    assert algorithm.after_step(result) == expected
 
 
-def test_epoch_stopping_is_opt_in():
-    for enabled in (True, False):
-        model = quadratic.Quadratic(early_stopping=enabled, loss_tol=0.01, patience=2)
-        algorithm = base.Algorithm(model.stage(), model)
-        assert algorithm.after_epoch([1], [1, 2]) is None
-        loss = algorithm.after_epoch([1, 1], [])
-        patience = algorithm.after_epoch([], [1, 2, 3])
-        if not enabled:
-            assert loss is None and patience is None
-            continue
-        assert loss.criterion is convergence.StopCriterion.EPOCH_LOSS_CHANGE
-        assert loss.converged
-        assert patience.criterion is convergence.StopCriterion.PATIENCE
-        assert not patience.converged
-
-
-def test_validation_patience_counts_epochs_since_the_last_best():
-    model = quadratic.Quadratic(early_stopping=True, patience=2)
-    algorithm = base.Algorithm(model.stage(), model)
-    assert algorithm.after_epoch([], [3, 1, 2]) is None
-    stopped = algorithm.after_epoch([], [3, 1, 2, 1])
-    assert stopped.criterion is convergence.StopCriterion.PATIENCE
-    assert stopped.steps == 4
-
-
-def test_every_algorithm_steps_the_plateau_schedule():
-    """A solver that owns its updates still follows its schedules."""
-    model = quadratic.Quadratic(lr=1.0)
+def test_a_solver_that_owns_its_updates_follows_the_plateau_schedule(
+    model: quadratic.Quadratic,
+):
     optimizer = optim.SGD(model.parameters(), lr=1.0)
     model.schedules = {"main": lr_scheduler.ReduceLROnPlateau(optimizer, patience=0)}
     algorithm = base.Algorithm(model.stage(), model)

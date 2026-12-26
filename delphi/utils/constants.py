@@ -21,17 +21,6 @@ class ProcedureStage(StrEnum):
     VAL = "val"
 
 
-class StopReason(StrEnum):
-    """Stop reasons recorded by the Trainer when a stop criterion fires."""
-
-    GRAD_TOL = "grad_tol"
-    LOSS_TOL = "loss_tol"
-    EARLY_STOP = "early_stop"
-    MAX_ITERATIONS = "max_iterations"
-    MAX_EPOCHS = "max_epochs"
-    MODEL_STOP = "model_stop"
-
-
 class ProcedureStop(StrEnum):
     """Reasons for ending a sequence of optimization phases."""
 
@@ -43,14 +32,6 @@ class ProcedureStop(StrEnum):
     ABSOLUTE = "phase_loss_converged"
     RELATIVE = "phase_relative_loss_converged"
     INCREASE = "phase_loss_increasing"
-
-
-class AlgorithmType(StrEnum):
-    """Learning procedures available in an estimator configuration."""
-
-    GRADIENT = "gradient_descent"
-    PROJECTED = "psgd"
-    SUBLEVEL = "progressive_sublevel"
 
 
 class StageKind(StrEnum):
@@ -120,8 +101,6 @@ class CheckpointKey(StrEnum):
     """Standard keys used in checkpoint dicts."""
 
     MODEL = "model"
-    OPTIMIZER = "optimizer"
-    SCHEDULER = "scheduler"
     EPOCH = "epoch"
     RANDOM_STATES = "random_states"
     TRAINING_STATE = "training_state"

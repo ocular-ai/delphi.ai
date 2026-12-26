@@ -3,20 +3,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 import enum
 from typing import Optional, Union
-import warnings
 
 import torch as ch
 
-from delphi.algorithms import convergence as criteria
+from delphi.algorithms import convergence
 from delphi.base import errors
 from delphi.configs import base, optimizers
 from delphi.utils import constants
 
-ModelStopReason = Union[str, criteria.Convergence]
+# What a data loader yields: one tensor, or several by position or name.
+Batch = Union[ch.Tensor, Sequence[ch.Tensor], Mapping[str, ch.Tensor]]
+
+# The records below have a field named after the module.
+_Convergence = convergence.Convergence
 
 
 class Limit(enum.StrEnum):
@@ -25,25 +28,6 @@ class Limit(enum.StrEnum):
     ITERATIONS = "iterations"
     EPOCHS = "epochs"
     PHASES = "phases"
-
-
-_REASONS = {
-    criteria.StopCriterion.GRADIENT_NORM: constants.StopReason.GRAD_TOL,
-    criteria.StopCriterion.LOSS_CHANGE: constants.StopReason.LOSS_TOL,
-    criteria.StopCriterion.EPOCH_LOSS_CHANGE: constants.StopReason.LOSS_TOL,
-    criteria.StopCriterion.PATIENCE: constants.StopReason.EARLY_STOP,
-    criteria.StopCriterion.DECREMENT: constants.StopReason.MODEL_STOP,
-    criteria.StopCriterion.MODEL: constants.StopReason.MODEL_STOP,
-}
-
-
-def _deprecated(name: str, instead: str) -> None:
-    """Warn that the read-only property name has been replaced."""
-    warnings.warn(
-        f"RunResult.{name} is deprecated; read {instead}.",
-        DeprecationWarning,
-        stacklevel=3,
-    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -57,14 +41,14 @@ class StepResult:
             several objectives; logged as ``loss_<role>`` metrics.
         metrics: Scalar observations for this batch.
         updates: Completed updates by name. Zero denotes accumulation or a skip.
-        stop_reason: Algorithm criterion met on this batch, otherwise None.
+        convergence: The algorithm's criterion met on this batch, if any.
     """
 
     loss: Optional[ch.Tensor] = None
     losses: dict[str, ch.Tensor] = dataclasses.field(default_factory=dict)
     metrics: dict[str, float] = dataclasses.field(default_factory=dict)
     updates: dict[str, int] = dataclasses.field(default_factory=dict)
-    stop_reason: Optional[ModelStopReason] = None
+    convergence: Optional[_Convergence] = None
 
     def __post_init__(self) -> None:
         """Reject records that would corrupt histories or retain a graph."""
@@ -117,37 +101,12 @@ class RunResult:  # pylint: disable=too-many-instance-attributes
     # The budget reached, and the criterion met; both when on the same step.
     # A limit alone cannot prove convergence.
     limit: Optional[Limit] = None
-    convergence: Optional[criteria.Convergence] = None
+    convergence: Optional[_Convergence] = None
     updates: dict[str, int] = dataclasses.field(default_factory=dict)
     # Seconds per committed update when the config sets record_times.
     update_times: ch.Tensor = dataclasses.field(
         default_factory=lambda: ch.empty(0, dtype=ch.float64)
     )
-
-    @property
-    def stop_reason(self) -> Optional[constants.StopReason]:
-        """Return the deprecated reason this run ended, from limit and convergence."""
-        _deprecated("stop_reason", "limit and convergence")
-        if self.limit is Limit.ITERATIONS:
-            return constants.StopReason.MAX_ITERATIONS
-        if self.convergence is not None:
-            return _REASONS[self.convergence.criterion]
-        if self.limit is Limit.EPOCHS:
-            return constants.StopReason.MAX_EPOCHS
-        return None
-
-    @property
-    def model_stop_reason(self) -> Optional[ModelStopReason]:
-        """Return the deprecated detail of a model or decrement stop."""
-        _deprecated("model_stop_reason", "convergence")
-        found = self.convergence
-        if found is None:
-            return None
-        if found.criterion is criteria.StopCriterion.MODEL:
-            return found.message
-        if found.criterion is criteria.StopCriterion.DECREMENT:
-            return found
-        return None
 
     @property
     def best_loss(self) -> Optional[ch.Tensor]:
@@ -213,7 +172,7 @@ class ProcedureResult:
     seconds: float
     converged: bool = False
     # The criterion the last phase met, set by the phase policy.
-    phase_convergence: Optional[criteria.Convergence] = None
+    phase_convergence: Optional[_Convergence] = None
     # Set when max_phases ended the procedure.
     limit: Optional[Limit] = None
 
@@ -237,49 +196,6 @@ class ProcedureResult:
             The metric's value in each phase.
         """
         return [phase.metrics[metric] for phase in self.phases]
-
-
-@dataclasses.dataclass(frozen=True, kw_only=True)
-class RunSettings:
-    """Only the iteration, recording and runtime controls the trainer uses."""
-
-    epochs: Optional[int]
-    iterations: Optional[int]
-    max_phases: Optional[int]
-    device: str
-    val_interval: Optional[int]
-    record_params_every: int
-    ema_decay: float
-    checkpoint_dir: Optional[str]
-    checkpoint_every: int
-    tqdm: bool
-    record_times: bool
-    validation_pass: str
-
-    @classmethod
-    def from_config(cls, hp: base.TrainerConfig) -> RunSettings:
-        """Select execution controls from the validated stage config.
-
-        Args:
-            hp: Resolved settings for the current stage.
-
-        Returns:
-            An immutable snapshot without optimizer or estimator options.
-        """
-        return cls(
-            epochs=hp.epochs,
-            iterations=hp.iterations,
-            max_phases=hp.max_phases,
-            device=hp.device,
-            val_interval=hp.val_interval,
-            record_params_every=hp.record_params_every,
-            ema_decay=hp.ema_decay,
-            checkpoint_dir=hp.checkpoint_dir,
-            checkpoint_every=hp.checkpoint_every,
-            tqdm=hp.tqdm,
-            record_times=hp.record_times,
-            validation_pass=hp.validation_pass,
-        )
 
 
 @dataclasses.dataclass(frozen=True)

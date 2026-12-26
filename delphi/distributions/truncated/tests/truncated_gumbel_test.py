@@ -8,9 +8,9 @@ import pytest
 import torch as ch
 from torch import distributions
 
-from delphi import oracle
 from delphi.distributions.truncated import truncated_gumbel
 from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.truncated import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 

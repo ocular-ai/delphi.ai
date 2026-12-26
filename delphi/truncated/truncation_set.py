@@ -8,7 +8,7 @@ adds unlabeled draws from a reference distribution close to the untruncated
 one, labeled 0, at weight rho in the mixture. The positives keep weight
 ``1 - rho`` and label 1. Labels inside the set are then noisy but mostly 1,
 labels outside it are all 0, and a polynomial threshold fit by L1 regression
-(``delphi.oracle.PolynomialThreshold``) learns the set agnostically.
+(``delphi.truncated.oracle.PolynomialThreshold``) learns the set agnostically.
 
 How close the reference is matters: where it outweighs the truncated
 density inside the set, the mixture labels that region 0 too.
@@ -25,14 +25,14 @@ from typing import Literal, Optional, Union
 import torch as ch
 from torch import distributions
 
-from delphi import oracle
 from delphi.configs import base
 from delphi.configs.pu_learning import (
     constrained_regression_set as constrained_regression_set_configs,
 )
 from delphi.pu_learning import constrained_regression_set
 from delphi.sampling import rng
-from delphi.torchnomials import polynomial as polynomial_lib
+from delphi.torchnomials import polynomial
+from delphi.truncated import oracle
 
 # Weight of the unlabeled draws in the mixture. At 0.01, marking everything
 # inside costs so little that a degree-2 threshold learned a half plane
@@ -80,7 +80,7 @@ def positive_unlabeled_sample(
 def learn_truncation_set(
     positive: ch.Tensor,
     unlabeled: Union[ch.Tensor, distributions.Distribution],
-    polynomial: polynomial_lib.Polynomial,
+    polynomial: polynomial.Polynomial,
     *,
     learner: Literal["pu", "constrained"] = "pu",
     rho: Optional[float] = None,

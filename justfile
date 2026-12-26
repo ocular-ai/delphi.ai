@@ -41,10 +41,12 @@ lint:
 # is the legacy constructor: it ignores the data's dtype, takes no dtype
 # argument, and ch.Tensor(3) is an uninitialized length-3 tensor. Build
 # tensors with ch.tensor(...); ch.Tensor stays for annotations and
-# isinstance, which the grep skips.
+# isinstance, which the grep skips. Torch submodules are imported as
+# `from torch import nn`, which ruff has no rule for.
 lint-check *PATHS:
     poetry run ruff check "${@:-delphi/}"
     ! grep -rnE --include='*.py' '\b(ch|torch)\.Tensor\(' "${@:-delphi/}"
+    ! grep -rnE --include='*.py' '^\s*import torch\.' "${@:-delphi/}"
 
 # Detect logical errors with pylint, in the given paths or delphi/.
 pylint *PATHS:

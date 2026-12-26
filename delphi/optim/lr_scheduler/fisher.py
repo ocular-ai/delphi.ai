@@ -68,11 +68,11 @@ class FisherLR(inverse_time.InverseTimeLR):
             raise ValueError(
                 f"refresh_every must be non-negative; got {refresh_every}."
             )
-        self.mu = mu
-        self.smoothness = smoothness
+        self.mu: float = mu
+        self.smoothness: float = smoothness
         # Before LRScheduler.__init__, which calls step() once.
         self.curvature = curvature
-        self.refresh_every = refresh_every
+        self.refresh_every: int = refresh_every
         # Before LRScheduler.__init__, which captures base_lrs and applies
         # the first rate immediately.
         for group in optimizer.param_groups:

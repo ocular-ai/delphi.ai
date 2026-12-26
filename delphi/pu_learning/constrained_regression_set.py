@@ -37,13 +37,13 @@ import warnings
 import torch as ch
 from torch import distributions
 
-from delphi import oracle
 from delphi.algorithms import constrained_regression
 from delphi.base import papers
 from delphi.configs import base
 from delphi.configs.pu_learning import constrained_regression_set
 from delphi.sampling import rejection, rng
-from delphi.torchnomials import polynomial as polynomial_lib
+from delphi.torchnomials import polynomial
+from delphi.truncated import oracle
 
 
 def _fraction(inside: ch.Tensor) -> float:
@@ -76,7 +76,7 @@ class ConstrainedRegressionSet(  # pylint: disable=too-many-instance-attributes
 
     def __init__(
         self,
-        polynomial: polynomial_lib.Polynomial,
+        polynomial: polynomial.Polynomial,
         *,
         hyperparameters: base.Hyperparameters = None,
         generator: Optional[ch.Generator] = None,

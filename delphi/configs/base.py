@@ -9,7 +9,7 @@ derives from.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, ClassVar, Literal, Optional, TypeVar, Union
+from typing import Any, Literal, Optional, TypeVar, Union
 import warnings
 
 import pydantic
@@ -193,7 +193,9 @@ class TrainerConfig(WarmStartConfig):
         return self.model_copy(update=update)
 
 
-class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetConfig):
+class DelphiConfig(
+    TrainerConfig, optimizers.OptimizerFieldsConfig, dataset.DatasetConfig
+):
     """Base for every config the delphi model and trainer consume.
 
     Combining the three concerns here is what lets ``DelphiModel`` read optimizer,
@@ -202,29 +204,16 @@ class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetCon
     and every read had to go through ``getattr(..., default)``.
     """
 
-    algorithm: Optional[constants.AlgorithmType] = None
-
     @pydantic.model_validator(mode="after")
     def validate_training(self) -> DelphiConfig:
         """Resolve the optimizer sections and reject incompatible choices.
 
         Raises:
-            ValueError: For an unsupported algorithm, Newton or LBFGS with AMP
-                or accumulation, Newton with gradient clipping, or both an
-                iteration and an epoch budget.
+            ValueError: For Newton or LBFGS with AMP or accumulation, Newton
+                with gradient clipping, or both an iteration and an epoch
+                budget.
         """
         self.resolve_optimizers()
-        if self.algorithm is not None:
-            if self.algorithm not in self.supported_algorithms:
-                raise ValueError(
-                    f"{self.algorithm} is unsupported for {type(self).__name__}."
-                )
-            warnings.warn(
-                "algorithm is deprecated; use project and phases.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        self.resolve_legacy()
         closure_methods = (
             constants.OptimizerType.NEWTON,
             constants.OptimizerType.LBFGS,
@@ -237,7 +226,7 @@ class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetCon
                 "Newton and LBFGS need closures. Disable AMP and set "
                 "accumulate_grad_batches=1."
             )
-        if self.max_grad_norm is not None and self._newton_options() is not None:
+        if self.max_grad_norm is not None and self._newton_config() is not None:
             raise ValueError(
                 "Newton measures convergence by its gradient, which "
                 "max_grad_norm would clip; damping already limits its steps."
@@ -249,13 +238,6 @@ class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetCon
         ):
             raise ValueError("set one budget, epochs or iterations, not both.")
         return self
-
-    supported_algorithms: ClassVar[tuple[constants.AlgorithmType, ...]] = (
-        constants.AlgorithmType.GRADIENT,
-    )
-
-    def resolve_legacy(self) -> None:
-        """Translate deprecated fields to their replacements; none by default."""
 
     def training_config(self: ConfigT) -> ConfigT:
         """Fill only omitted training fields, preserving explicit choices and their provenance.
@@ -269,7 +251,7 @@ class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetCon
             defaults["epochs"] = None
         if "epochs" in self.model_fields_set and self.epochs is not None:
             defaults["iterations"] = None
-        newton = self._newton_options()
+        newton = self._newton_config()
         if newton is not None:
             defaults.update(self._newton_defaults(newton))
         resolved = self.model_copy()
@@ -279,14 +261,14 @@ class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetCon
             object.__setattr__(resolved, name, defaults[name])
         return resolved
 
-    def _newton_options(self) -> Optional[optimizers.NewtonOptions]:
+    def _newton_config(self) -> Optional[optimizers.NewtonConfig]:
         """Return the first Newton section, or None if no optimizer is Newton."""
         for section in self.optimizer_sections.values():
-            if isinstance(section, optimizers.NewtonOptions):
+            if isinstance(section, optimizers.NewtonConfig):
                 return section
         return None
 
-    def _newton_defaults(self, newton: optimizers.NewtonOptions) -> dict[str, Any]:
+    def _newton_defaults(self, newton: optimizers.NewtonConfig) -> dict[str, Any]:
         """Supply full batches, Newton's step budget and sampling defaults.
 
         Its constant schedule is the section's own default.
@@ -304,25 +286,34 @@ class DelphiConfig(TrainerConfig, optimizers.OptimizerConfig, dataset.DatasetCon
 
     @pydantic.model_validator(mode="before")
     @classmethod
-    def _warn_on_unknown_keys(cls, data):
-        """Warn about hyperparameter keys this config will discard.
+    def _check_unknown_keys(cls, data: Any) -> Any:
+        """Warn about keys this config will discard; reject misplaced ones.
 
         Args:
             data: The raw input, usually the caller's hyperparameter dict.
 
         Returns:
             The input unchanged.
+
+        Raises:
+            ValueError: If an optimizer's field, such as ``lr``, is outside
+                its section, where the fit would run at the default instead.
         """
-        # extra="ignore" means a renamed or misspelled key would otherwise
-        # train with a silently different value than the caller asked for.
-        if isinstance(data, dict):
-            unknown = sorted(set(data) - set(cls.model_fields) - optimizers.LEGACY_KEYS)
-            if unknown:
-                warnings.warn(
-                    f"{cls.__name__} ignores unknown hyperparameters: "
-                    f"{', '.join(unknown)}.",
-                    stacklevel=2,
-                )
+        if not isinstance(data, dict):
+            return data
+        unknown = set(data) - set(cls.model_fields)
+        misplaced = unknown & optimizers.SECTION_FIELDS
+        if misplaced:
+            raise ValueError(
+                f"set {', '.join(sorted(misplaced))} in the optimizer's section, "
+                'as {"optimizer": {"name": "sgd", "lr": 0.1}}.'
+            )
+        if unknown:
+            warnings.warn(
+                f"{cls.__name__} ignores unknown hyperparameters: "
+                f"{', '.join(sorted(unknown))}.",
+                stacklevel=2,
+            )
         return data
 
     def __str__(self):

@@ -17,7 +17,10 @@ def test_projection_follows_committed_updates_only():
         return value.clamp_(max=1)
 
     model = quadratic.Quadratic(
-        project=True, projection_set=project, lr=0.25, accumulate_grad_batches=2
+        project=True,
+        projection_set=project,
+        optimizer={"name": "sgd", "lr": 0.25},
+        accumulate_grad_batches=2,
     )
     algorithm = gradient_descent.GradientDescent(model.stage(), model)
     algorithm.step(0)
@@ -33,7 +36,9 @@ def test_projection_follows_committed_updates_only():
 
 def test_a_projection_that_does_not_move_the_parameters_is_not_counted():
     model = quadratic.Quadratic(
-        project=True, projection_set=lambda value: value, lr=0.25
+        project=True,
+        projection_set=lambda value: value,
+        optimizer={"name": "sgd", "lr": 0.25},
     )
     algorithm = gradient_descent.GradientDescent(model.stage(), model)
     algorithm.step(0)

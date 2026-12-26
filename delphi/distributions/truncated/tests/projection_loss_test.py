@@ -8,7 +8,6 @@ import pytest
 import torch as ch
 from torch import distributions
 
-from delphi import oracle
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal,
     known_truncated_multivariate_normal_known_covariance,
@@ -57,6 +56,7 @@ from delphi.probability.exponential_family import (
     wishart,
 )
 from delphi.projection_sets import domain
+from delphi.truncated import oracle
 from delphi.utils import helpers
 
 _Model = (

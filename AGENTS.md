@@ -193,9 +193,9 @@ from typing import Iterable
   from delphi.stats.losses import TruncatedProbitMLE
   ```
 
-- **Top-level `delphi` modules** (e.g. `trainer`, `oracle`): use
-  `from delphi import X` and reference as `X.Y`. When `X` clashes with a
-  local name, such as a `trainer` argument, alias it as `X_lib`.
+- **Top-level `delphi` modules** (e.g. `trainer`, `training`): use
+  `from delphi import X` and reference as `X.Y`. When a local variable would
+  shadow `X`, rename the variable rather than alias the module.
 
   ```python
   # correct
@@ -207,14 +207,16 @@ from typing import Iterable
   from delphi.trainer import Trainer
   ```
 
-- **torch submodules**: import the submodule, not names from it.
+- **torch submodules**: import the submodule from its package.
+  `just lint-check` rejects `import torch.x`.
 
   ```python
   # correct
-  import torch.distributions
-  import torch.nn
+  from torch import distributions, nn
+  from torch.utils import data
 
   # wrong
+  import torch.distributions
   from torch.nn import Softmax
   ```
 
@@ -237,6 +239,9 @@ from typing import Iterable
 
 - Avoid single-character names except `i`, `j`, `k` (loop counters), `e`
   (exception handlers), and `f` (file handles).
+- Name a design matrix `X` and its targets `y`, in solvers and estimators
+  alike, and disable pylint's `invalid-name` on that line.
+- A pydantic section ends in `Config`, never `Options` or `Spec`.
 - Do not embed type information in names (e.g., use `mapping` not `name_dict`).
 
 ## Docstrings
@@ -393,6 +398,8 @@ message = "Epoch " + str(epoch) + ": loss=" + str(loss)
 ## Type Annotations
 
 - Annotate all public function signatures.
+- Annotate instance attributes where `__init__` assigns them, private ones
+  included: `self.solves: int = 0`.
 - Use `Optional[X]` instead of `X | None`; use `Union[X, Y]` for other unions.
 - Do not annotate `self`, `cls`, or the return type of `__init__`.
 - Prefer abstract types from `collections.abc`: `Sequence` over `list`,
@@ -465,6 +472,13 @@ def build_loader(dataset, extras=[]):
 - A single `for` clause with an optional filter is fine.
 - Multiple `for` clauses make comprehensions hard to read; use an explicit loop
   instead.
+
+## Randomness
+
+- Library code draws from a `ch.Generator` the caller passes as `generator`,
+  and never seeds the global state.
+- Tests do the same: `ch.Generator().manual_seed(0)`. Use `ch.manual_seed`
+  only for `torch.distributions` sampling, which takes no generator.
 
 ## Global State
 

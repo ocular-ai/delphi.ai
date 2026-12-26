@@ -9,9 +9,10 @@ from collections.abc import Callable
 from typing import Generic, Optional, TypeVar
 
 import torch as ch
+from torch import optim
 from torch.utils import data
 
-from delphi import delphi, trainer
+from delphi import delphi, trainer, training
 from delphi.base import errors
 from delphi.configs import base
 from delphi.configs.models import statistical
@@ -49,7 +50,7 @@ class StatisticalModel(
                 ``DelphiModel``.
         """
         super().__init__(hyperparameters=hyperparameters, generator=generator)
-        self.refinement: Optional[trainer.ProcedureResult] = None
+        self.refinement: Optional[training.ProcedureResult] = None
 
     def hessian(self, theta: Optional[ch.Tensor] = None) -> ch.Tensor:
         """Return the Hessian of the criterion at theta.
@@ -69,7 +70,22 @@ class StatisticalModel(
         return super()._model_method(name)
 
     @property
-    def final_run(self) -> trainer.RunResult:
+    def solves_curvature(self) -> bool:
+        """Whether the optimizer's own steps solve with the Hessian."""
+        return getattr(self.optimizer, "solves_curvature", False)
+
+    @staticmethod
+    def squared_decrement(optimizer: optim.Optimizer) -> Optional[float]:
+        """Return ``g^T H^-1 g`` at the optimizer's last step, if it exports it.
+
+        Args:
+            optimizer: An optimizer that may define ``step_metrics``.
+        """
+        export = getattr(optimizer, "step_metrics", None)
+        return None if export is None else export().get("squared_decrement")
+
+    @property
+    def final_run(self) -> training.RunResult:
         """The run the estimates come from: the refinement's, else the fit's.
 
         Raises:
@@ -83,7 +99,7 @@ class StatisticalModel(
     def refine(
         self,
         train_loader: data.DataLoader,
-    ) -> Optional[trainer.ProcedureResult]:
+    ) -> Optional[training.ProcedureResult]:
         """Take ``newton_steps`` Newton steps on the full sample.
 
         Starts from the fit's averaged iterate. Each step moves by

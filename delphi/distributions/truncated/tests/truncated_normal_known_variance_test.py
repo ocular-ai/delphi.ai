@@ -34,9 +34,7 @@ def test_one_dimension(known):
 
     hyperparameters = {
         "iterations": 1500,
-        "lr": 1e-1,
-        "early_stopping": True,
-        "tol": 5e-2,
+        "optimizer": {"name": "sgd", "lr": 1e-1},
     }
     truncated = helpers.build(
         truncated_normal_known_variance.TruncatedNormalKnownVariance,

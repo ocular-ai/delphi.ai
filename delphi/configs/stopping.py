@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 import pydantic
 
 
-class GradientNormSpec(pydantic.BaseModel):
+class GradientNormConfig(pydantic.BaseModel):
     """The mean of the last ``window`` gradient norms below ``tol``."""
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -22,7 +22,7 @@ class GradientNormSpec(pydantic.BaseModel):
     window: int = pydantic.Field(default=5, ge=1)
 
 
-class DecrementSpec(pydantic.BaseModel):
+class DecrementConfig(pydantic.BaseModel):
     """The squared Newton decrement at most ``tolerance``.
 
     None takes the optimizer section's ``tolerance``, then the model's.
@@ -36,7 +36,7 @@ class DecrementSpec(pydantic.BaseModel):
     )
 
 
-class LossChangeSpec(pydantic.BaseModel):
+class LossChangeConfig(pydantic.BaseModel):
     """The training loss moving by less than ``tol`` between updates."""
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -46,7 +46,7 @@ class LossChangeSpec(pydantic.BaseModel):
 
 
 Stop = Annotated[
-    Union[GradientNormSpec, DecrementSpec, LossChangeSpec],
+    Union[GradientNormConfig, DecrementConfig, LossChangeConfig],
     pydantic.Field(discriminator="name"),
 ]
 

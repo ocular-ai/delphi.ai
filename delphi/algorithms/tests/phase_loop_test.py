@@ -6,15 +6,14 @@ from typing import Optional
 import torch as ch
 from torch.utils import data
 
-from delphi import trainer as trainer_lib
-from delphi.algorithms import convergence
-from delphi.algorithms import plan as plan_lib
+from delphi import trainer
+from delphi.algorithms import convergence, phases, plan
 from delphi.algorithms.tests import quadratic
 from delphi.projection_sets import projection_set
 from delphi.utils import constants
 
 
-class Scripted:
+class Scripted(phases.PhasePolicy):
     """A policy that meets a criterion on a chosen phase, and logs its calls."""
 
     name = "Scripted"
@@ -31,7 +30,7 @@ class Scripted:
             return None
         return convergence.Convergence(
             converged=True,
-            criterion=constants.ProcedureStop.ABSOLUTE,  # type: ignore[arg-type]
+            criterion=constants.ProcedureStop.ABSOLUTE,
             value=0.0,
             tolerance=1.0,
             steps=run.iterations,
@@ -47,14 +46,14 @@ class Scripted:
 def _fit(policy: Scripted, **settings):
     model = quadratic.Quadratic(**settings)
     model.criterion = lambda pred, targ: (pred - targ).square().mean()
-    plan = plan_lib.TrainingPlan(model)
-    plan.phase_policy = lambda: policy  # type: ignore[method-assign]
+    training_plan = plan.TrainingPlan(model)
+    training_plan.phase_policy = lambda: policy  # type: ignore[method-assign]
     loader: data.DataLoader = data.DataLoader(
         ch.zeros(4, 1),  # type: ignore[arg-type]
         batch_size=2,
     )
-    trainer = trainer_lib.Trainer(plan)
-    return trainer, trainer.run(loader, loader)
+    runner = trainer.Trainer(training_plan)
+    return runner, runner.run(loader, loader)
 
 
 def test_the_phase_that_reaches_the_cap_is_evaluated_and_recorded():
@@ -90,12 +89,12 @@ def test_a_settled_policy_ends_the_phases_without_preparing():
 def test_the_run_names_its_update_rule_projector_and_policy():
     policy = Scripted(converge_on=1)
     anchor = ch.tensor([2.0])
-    trainer, procedure = _fit(
+    runner, procedure = _fit(
         policy,
         project=True,
         projection_set=projection_set.Unconstrained(anchor, radius=1.0),
     )
     assert procedure.final.algorithm == (
-        "GradientDescent[sgd] + Projector(unconstrained) + Scripted"
+        "GradientDescent[sgd] + Projector(Unconstrained) + Scripted"
     )
-    assert trainer.phase_policy is policy
+    assert runner.phase_policy is policy

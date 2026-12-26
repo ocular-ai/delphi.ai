@@ -36,8 +36,7 @@ from typing import ClassVar, Optional, cast
 
 import torch as ch
 
-from delphi import callbacks as callbacks_module
-from delphi import delphi, trainer, training
+from delphi import callbacks, delphi, training
 from delphi.algorithms import l1_regression, multiplier_search
 from delphi.base import papers
 from delphi.configs import base
@@ -73,14 +72,16 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         """
         super().__init__(hyperparameters=hyperparameters)
         self.coef_: Optional[ch.Tensor] = None
-        self.objective_ = float("inf")
-        self.shortfall_ = float("inf")
+        self.objective_: float = float("inf")
+        self.shortfall_: float = float("inf")
         # The design in an orthonormal basis, the map back, and the rows'
         # targets and levels: set by fit. The search: set by make_phase_policy.
-        self._features = self._to_orthonormal = ch.zeros(0)
-        self._targets = self._quantiles = ch.zeros(0)
-        self._num_reference = 0
-        self._dtype = ch.float32
+        self._features: ch.Tensor = ch.zeros(0)
+        self._to_orthonormal: ch.Tensor = ch.zeros(0)
+        self._targets: ch.Tensor = ch.zeros(0)
+        self._quantiles: ch.Tensor = ch.zeros(0)
+        self._num_reference: int = 0
+        self._dtype: ch.dtype = ch.float32
         self._search: Optional[multiplier_search.MultiplierSearch] = None
 
     def fit(
@@ -88,7 +89,7 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         positive: ch.Tensor,
         reference: ch.Tensor,
         *,
-        callbacks: Optional[callbacks_module.Callbacks] = None,
+        callbacks: Optional[callbacks.Callbacks] = None,
     ) -> "ConstrainedRegression":
         """Solve the constrained regression.
 
@@ -156,13 +157,15 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         )
         return self
 
-    def adopt(self, procedure: trainer.ProcedureResult) -> None:
+    def adopt(self, procedure: training.ProcedureResult) -> None:
         """Combine the final bracket, in the dtype of the rows."""
         super().adopt(procedure)
         self._finish()
         self.coef_ = cast(ch.Tensor, self.coef_).to(self._dtype)
 
-    def make_phase_policy(self) -> multiplier_search.MultiplierSearch:
+    def make_phase_policy(
+        self, hp: base.DelphiConfig
+    ) -> multiplier_search.MultiplierSearch:
         """Return the multiplier search the trainer runs, one solve a phase."""
         self._search = multiplier_search.MultiplierSearch(
             self._solve,
@@ -172,11 +175,11 @@ class ConstrainedRegression(  # pylint: disable=too-many-instance-attributes
         )
         return self._search
 
-    def train_batch(self, batch: object) -> training.StepResult:
+    def train_batch(self, batch: Optional[training.Batch]) -> training.StepResult:
         """Solve the Lagrangian at the search's multiplier.
 
         Args:
-            batch: Unused; the regression holds its own data.
+            batch: None; the regression holds its own data.
 
         Returns:
             The solve's objective, in the step result.

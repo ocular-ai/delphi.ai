@@ -13,7 +13,9 @@ from delphi.base import errors
 
 
 def test_accumulation_averages_gradients_and_reports_one_update():
-    model = quadratic.Quadratic(lr=0.5, accumulate_grad_batches=2)
+    model = quadratic.Quadratic(
+        optimizer={"name": "sgd", "lr": 0.5}, accumulate_grad_batches=2
+    )
     algorithm = gradient_descent.GradientDescent(model.stage(), model)
     first = algorithm.step(0)
     assert first.updates == {"optimizer": 0}
@@ -25,11 +27,11 @@ def test_accumulation_averages_gradients_and_reports_one_update():
 
 
 def test_newton_uses_explicit_tolerance_before_model_default():
-    model = quadratic.Quadratic(optimizer="newton", newton_tolerance=5.0)
+    model = quadratic.Quadratic(optimizer={"name": "newton", "tolerance": 5.0})
     algorithm = gradient_descent.GradientDescent(model.stage(), model)
     result = algorithm.step(0)
-    assert result.stop_reason.converged
-    assert result.stop_reason.tolerance == 5
+    assert result.convergence.converged
+    assert result.convergence.tolerance == 5
     assert result.metrics["squared_decrement"] == pytest.approx(4)
     assert result.metrics["repaired"] == 0
 
@@ -39,8 +41,8 @@ def test_dynamic_tolerance_is_read_before_each_solve(monkeypatch):
     thresholds = iter([0, 10])
     monkeypatch.setattr(model, "decrement_tolerance", lambda: next(thresholds))
     algorithm = gradient_descent.GradientDescent(model.stage(), model)
-    assert algorithm.step(0).stop_reason is None
-    assert algorithm.step(0).stop_reason.tolerance == 10
+    assert algorithm.step(0).convergence is None
+    assert algorithm.step(0).convergence.tolerance == 10
 
 
 def test_invalid_tolerance_prevents_parameter_mutation(monkeypatch):
@@ -60,7 +62,7 @@ def test_a_registered_optimizer_honors_grad_tol():
     Registered.register_optimizer("mine", lambda _, params: optim.SGD(params, lr=1))
     model = Registered(optimizer="mine", early_stopping=True, grad_tol=1.0)
     algorithm = gradient_descent.GradientDescent(model.stage(), model)
-    assert algorithm.step(1.5).stop_reason.converged
+    assert algorithm.step(1.5).convergence.converged
 
 
 @pytest.mark.parametrize(

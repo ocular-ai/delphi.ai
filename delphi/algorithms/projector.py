@@ -14,8 +14,11 @@ from torch import optim
 
 from delphi import delphi, training
 from delphi.base import errors
-from delphi.configs.models import psgd
-from delphi.projection_sets import projection_set as projection_set_lib
+from delphi.configs.models import projected
+from delphi.projection_sets import projection_set
+
+# Projectable has a field named after the module.
+_ProjectionSet = projection_set.ProjectionSet
 
 
 @runtime_checkable
@@ -25,9 +28,9 @@ class Projectable(Protocol):
     project_initial: bool
     fixed_radius: bool
     radius: Optional[float]
-    projection_set: Optional[projection_set_lib.ProjectionSet]
+    projection_set: Optional[_ProjectionSet]
 
-    def default_projection_set(self) -> projection_set_lib.ProjectionSet:
+    def default_projection_set(self) -> _ProjectionSet:
         """Build the first feasible set from the training sample."""
 
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
@@ -38,7 +41,7 @@ class Projector:
     """Project the parameters onto a set and count the movement.
 
     Attributes:
-        kind: Short name of the set, e.g. ``sublevel``, for run records.
+        name: ``Projector`` and the set's class, for run records.
     """
 
     def __init__(
@@ -47,7 +50,7 @@ class Projector:
         project: Callable[[ch.Tensor], ch.Tensor],
         *,
         builtin: bool,
-        kind: str,
+        name: str,
         initial: bool,
     ):
         """Bind a projection to the model whose parameters it constrains.
@@ -57,16 +60,16 @@ class Projector:
             project: Maps the joint parameter tensor onto the set.
             builtin: Whether ``project`` is the model's own set, which needs
                 no isolation or output check.
-            kind: Short name of the set.
+            name: Name for run records.
             initial: Whether to project the starting point before training.
         """
-        self.kind = kind
-        self._target = target
-        self._project = project
-        self._builtin = builtin
-        self._initial = initial
-        self._projections = 0
-        self._distance = 0.0
+        self.name: str = name
+        self._target: Projectable = target
+        self._project: Callable[[ch.Tensor], ch.Tensor] = project
+        self._builtin: bool = builtin
+        self._initial: bool = initial
+        self._projections: int = 0
+        self._distance: float = 0.0
 
     @classmethod
     def select(
@@ -89,7 +92,7 @@ class Projector:
             InvalidArgumentTypeError: If the model cannot project.
         """
         hp = stage.config
-        if not isinstance(hp, psgd.PSGDModelConfig):
+        if not isinstance(hp, projected.ProjectedModelConfig):
             return None
         choice = hp.projection_set
         if stage.warm_start or not hp.project or choice == "none":
@@ -109,18 +112,18 @@ class Projector:
                 model.radius = selected.radius
             selected.radius = model.radius
             model.projection_set = selected
-            kind, project = _kind(selected), selected.project
-        elif isinstance(choice, projection_set_lib.ProjectionSet):
+            project, shown = selected.project, type(selected).__name__
+        elif isinstance(choice, projection_set.ProjectionSet):
             model.projection_set = choice
             model.radius = choice.radius
-            kind, project = _kind(choice), choice.project
+            project, shown = choice.project, type(choice).__name__
         else:
-            kind, project = "callable", choice
+            project, shown = choice, "callable"
         return cls(
             model,
             project,
             builtin=isinstance(choice, str),
-            kind=kind,
+            name=f"Projector({shown})",
             initial=first and model.project_initial,
         )
 
@@ -204,8 +207,3 @@ class Projector:
             "projections": self._projections,
             "projection_distance": self._distance,
         }
-
-
-def _kind(selected: projection_set_lib.ProjectionSet) -> str:
-    """Name a set after its class, without the ``Set`` suffix."""
-    return type(selected).__name__.lower().removesuffix("set")

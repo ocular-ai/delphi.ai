@@ -100,7 +100,7 @@ class TruncatedLassoRegression(
             hyperparameters=hyperparameters,
             generator=generator,
         )
-        if isinstance(self.hp.optimizer, optimizers.NewtonOptions):
+        if isinstance(self.hp.optimizer, optimizers.NewtonConfig):
             raise ValueError(
                 "the L1 penalty has no Hessian at zero, so Newton cannot fit it."
             )
@@ -180,9 +180,7 @@ class TruncatedLassoRegression(
             y: Targets, shaped (n, 1).
         """
         if not self._lr_given:
-            self.hp.options_as(optimizers.LearningRateOptions).lr = self._default_step(
-                X
-            )
+            self.hp.config_as(optimizers.LearningRateConfig).lr = self._default_step(X)
         if self.emp_weight is None:
             radius = self.default_radius() if self.hp.radius is None else self.hp.radius
             covariates = X[:, :-1] if self.fit_intercept else X

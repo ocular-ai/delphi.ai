@@ -17,9 +17,9 @@ from torch import distributions
 from torch.autograd import functional
 from torch.nn import functional as nn_functional
 
-from delphi import oracle
 from delphi.stats.truncated import losses, sampling
 from delphi.stats.truncated.tests import classification
+from delphi.truncated import oracle
 
 _SAMPLER = sampling.GaussianRejectionSampler(num_samples=200_000)
 _STANDARD = distributions.Normal(0.0, 1.0)

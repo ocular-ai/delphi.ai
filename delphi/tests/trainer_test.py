@@ -8,12 +8,9 @@ import torch as ch
 from torch import nn
 from torch.utils import data
 
-from delphi import delphi, training
-from delphi import trainer as trainer_lib
-from delphi.algorithms import base as algorithms
-from delphi.algorithms import convergence as criteria
-from delphi.algorithms import gradient_descent, plan
-from delphi.configs import base
+from delphi import delphi, trainer, training
+from delphi.algorithms import base, convergence, gradient_descent, plan
+from delphi.configs import base as base_configs
 from delphi.utils import constants
 
 _TARGET = 3.0
@@ -23,10 +20,10 @@ def _squared_error(pred, targ, offset=0.0):
     return ((pred - (targ + offset)) ** 2).mean()
 
 
-class Mean(delphi.DelphiModel[base.DelphiConfig]):
+class Mean(delphi.DelphiModel[base_configs.DelphiConfig]):
     """Estimates a mean by squared error, keeping the base class's hooks."""
 
-    defaults = base.DelphiConfig
+    defaults = base_configs.DelphiConfig
 
     def __init__(self, hyperparameters: dict):
         super().__init__(hyperparameters=hyperparameters)
@@ -65,17 +62,21 @@ class PhasedMean(Mean):
 
 
 def _loader() -> data.DataLoader:
-    ch.manual_seed(0)
-    samples = _TARGET + 0.1 * ch.randn(200)
+    generator = ch.Generator().manual_seed(0)
+    samples = _TARGET + 0.1 * ch.randn(200, generator=generator)
     return data.DataLoader(data.TensorDataset(ch.zeros(200, 1), samples), batch_size=20)
 
 
-def _fit(model: Mean) -> trainer_lib.ProcedureResult:
+def _fit(model: Mean) -> training.ProcedureResult:
     loader = _loader()
-    return trainer_lib.Trainer.fit(model, loader, loader)
+    return trainer.Trainer.fit(model, loader, loader)
 
 
-_SETTINGS: dict = {"iterations": 100, "lr": 0.1, "record_params_every": 1}
+_SETTINGS: dict = {
+    "iterations": 100,
+    "optimizer": {"name": "sgd", "lr": 0.1},
+    "record_params_every": 1,
+}
 
 
 def _phased(phases: int = 1, **hyperparameters) -> PhasedMean:
@@ -126,12 +127,13 @@ def test_the_warm_start_stops_on_its_own_criteria():
     result = _fit(model)
     assert result.warm_start is not None
     assert (
-        result.warm_start.convergence.criterion == criteria.StopCriterion.GRADIENT_NORM
+        result.warm_start.convergence.criterion
+        == convergence.StopCriterion.GRADIENT_NORM
     )
     assert result.warm_start.limit is None
     assert result.warm_start.iterations < 10_000
     assert result.warm_start.config.early_stopping
-    # The phases keep their own budget rather than the stage's criteria.
+    # The phases keep their own budget rather than the stage's convergence.
     assert result.final.iterations == 100
     assert not result.final.config.early_stopping
 
@@ -162,7 +164,7 @@ def test_training_finishes_once_however_many_runs():
 def test_the_trainer_reads_its_estimates_from_the_last_run():
     model = _phased(phases=2)
     loader = _loader()
-    procedure = trainer_lib.Trainer(plan.TrainingPlan(model))
+    procedure = trainer.Trainer(plan.TrainingPlan(model))
     result = procedure.run(loader, loader)
     assert ch.equal(procedure.avg_params, result.final.avg_params)
     assert ch.equal(procedure.best_params, result.final.best_params)
@@ -189,7 +191,7 @@ def _curved() -> CurvedMean:
         {
             "iterations": 50,
             "record_params_every": 1,
-            "scheduler": "fisher",
+            "optimizer": {"name": "sgd", "scheduler": "fisher"},
             "warm_start_iterations": 50,
         }
     )
@@ -211,10 +213,10 @@ def test_the_warm_start_takes_its_step_sizes_from_its_own_hessian():
     assert set(model.curvature_calls[first_main:]) == {"main"}
 
 
-class NewtonSquareRoot(delphi.DelphiModel[base.DelphiConfig]):
+class NewtonSquareRoot(delphi.DelphiModel[base_configs.DelphiConfig]):
     """Newton's iteration for sqrt(2): a procedure that owns its updates."""
 
-    defaults = base.DelphiConfig
+    defaults = base_configs.DelphiConfig
     owns_updates = True
 
     def __init__(self, hyperparameters: dict):
@@ -229,7 +231,12 @@ class NewtonSquareRoot(delphi.DelphiModel[base.DelphiConfig]):
         )
 
     def should_stop(self):
-        return abs(self.root**2 - 2.0) < 1e-12, "converged"
+        error = abs(self.root**2 - 2.0)
+        if error >= 1e-12:
+            return None
+        return convergence.Convergence(
+            True, convergence.StopCriterion.MODEL, error, 1e-12, 1, message="converged"
+        )
 
     def run_metrics(self):
         return {"root": self.root}
@@ -237,9 +244,9 @@ class NewtonSquareRoot(delphi.DelphiModel[base.DelphiConfig]):
 
 def test_a_model_owning_its_updates_trains_without_an_optimizer():
     model = NewtonSquareRoot({"iterations": 50})
-    procedure = trainer_lib.Trainer.fit(model, None, None)
+    procedure = trainer.Trainer.fit(model, None, None)
     assert model.optimizer is None and model.schedule is None
-    assert procedure.final.convergence.criterion == criteria.StopCriterion.MODEL
+    assert procedure.final.convergence.criterion == convergence.StopCriterion.MODEL
     assert procedure.final.convergence.message == "converged"
     assert procedure.iterations < 10
     assert abs(procedure.series("root")[-1] - 2.0**0.5) < 1e-12
@@ -289,22 +296,24 @@ def test_a_checkpoint_carries_the_generator_state(tmp_path):
 def test_converged_reads_how_the_last_fit_stopped(iterations, converged):
     model = NewtonSquareRoot({"iterations": iterations})
     assert not model.converged_
-    trainer_lib.Trainer.fit(model, None, None)
+    trainer.Trainer.fit(model, None, None)
     assert model.converged_ is converged
 
 
 def test_custom_algorithm_controls_a_loader_free_step_without_an_optimizer():
-    class Alternating(algorithms.Algorithm):
+    class Alternating(base.Algorithm):
         def step(self, batch):
             assert batch is None
             return training.StepResult(
                 metrics={"score": 2.0},
                 updates={"first": 1, "second": 3},
-                stop_reason="done",
+                convergence=convergence.Convergence(
+                    True, convergence.StopCriterion.MODEL, 0.0, 0.0, 1, message="done"
+                ),
             )
 
     model = Mean(_SETTINGS)
-    result = trainer_lib.Trainer.fit(model, None, None, algorithm=Alternating)
+    result = trainer.Trainer.fit(model, None, None, algorithm=Alternating)
     assert model.optimizer is None
     assert result.iterations == 1
     assert result.final.algorithm == "Alternating"
@@ -329,7 +338,7 @@ def test_validation_records_the_pass_average_even_when_training_stops_early():
         data.TensorDataset(ch.zeros(2, 1), ch.tensor([0.0, 5.0])),
         batch_size=1,
     )
-    run = trainer_lib.Trainer.fit(model, loader, loader).final
+    run = trainer.Trainer.fit(model, loader, loader).final
     assert run.val_losses.tolist() == [12.5]
     assert run.best_loss.item() == 12.5
     assert run.limit == training.Limit.ITERATIONS
@@ -337,22 +346,22 @@ def test_validation_records_the_pass_average_even_when_training_stops_early():
 
 
 def test_loss_free_updates_cannot_trigger_loss_convergence():
-    class Counter(algorithms.Algorithm):
+    class Counter(base.Algorithm):
         def step(self, batch):
             return training.StepResult(updates={"counter": 1})
 
     model = Mean({"iterations": 3, "early_stopping": True, "loss_tol": 1})
-    trainer = trainer_lib.Trainer(plan.TrainingPlan(model, algorithm=Counter))
-    run = trainer.run(None, None).final
+    runner = trainer.Trainer(plan.TrainingPlan(model, algorithm=Counter))
+    run = runner.run(None, None).final
     assert run.limit == training.Limit.ITERATIONS
-    assert trainer.epoch_train_losses == []
+    assert runner.epoch_train_losses == []
     assert run.train_losses.numel() == 0
 
 
 def test_empty_batch_sampler_cannot_spin_forever():
     loader = data.DataLoader(_loader().dataset, batch_size=201, drop_last=True)
     with pytest.raises(ValueError, match="no batches"):
-        trainer_lib.Trainer.fit(_phased(), loader, None)
+        trainer.Trainer.fit(_phased(), loader, None)
 
 
 def test_a_limit_and_a_criterion_met_on_the_same_step_are_both_recorded():
@@ -360,7 +369,7 @@ def test_a_limit_and_a_criterion_met_on_the_same_step_are_both_recorded():
     model = Mean(_SETTINGS | {"iterations": 1, "stop": stop})
     run = _fit(model).final
     assert run.limit == training.Limit.ITERATIONS
-    assert run.convergence.criterion == criteria.StopCriterion.GRADIENT_NORM
+    assert run.convergence.criterion == convergence.StopCriterion.GRADIENT_NORM
     assert run.iterations == 1
 
 
@@ -379,39 +388,6 @@ def test_the_epoch_budget_is_recorded_as_a_limit():
     )
 
 
-@pytest.mark.parametrize(
-    "settings, reason, detail",
-    [
-        ({"iterations": 3}, constants.StopReason.MAX_ITERATIONS, None),
-        (
-            {"iterations": None, "epochs": 1},
-            constants.StopReason.MAX_EPOCHS,
-            None,
-        ),
-        (
-            {"early_stopping": True, "grad_tol": 1e9, "grad_tol_window": 1},
-            constants.StopReason.GRAD_TOL,
-            None,
-        ),
-    ],
-)
-def test_the_deprecated_stop_reasons_derive_from_the_new_fields(
-    settings, reason, detail
-):
-    run = _fit(_phased(**settings)).final
-    with pytest.warns(DeprecationWarning, match="stop_reason"):
-        assert run.stop_reason == reason
-    with pytest.warns(DeprecationWarning, match="model_stop_reason"):
-        assert run.model_stop_reason == detail
-
-
-def test_the_deprecated_model_stop_reason_is_the_models_message():
-    run = trainer_lib.Trainer.fit(NewtonSquareRoot({"iterations": 50}), None, None)
-    with pytest.warns(DeprecationWarning):
-        assert run.final.model_stop_reason == "converged"
-        assert run.final.stop_reason == constants.StopReason.MODEL_STOP
-
-
 def test_early_stopping_gates_the_default_gradient_test_in_a_fit():
     settings = {"grad_tol": 1e9, "grad_tol_window": 1}
     assert _fit(_phased(**settings)).final.convergence is None
@@ -424,7 +400,7 @@ def test_sparse_recording_keeps_the_best_and_final_iterates():
     def fit(every: int) -> training.RunResult:
         model = _phased(
             iterations=4,
-            lr=1.5,
+            optimizer={"name": "sgd", "lr": 1.5},
             record_params_every=every,
             validation_pass="interval",
             val_interval=1,
@@ -450,7 +426,7 @@ def test_interval_patience_stops_at_the_validation_pass_that_meets_it():
         data.TensorDataset(ch.zeros(200, 1), ch.zeros(200)),
         batch_size=1,
     )
-    run = trainer_lib.Trainer.fit(model, loader, loader).final
+    run = trainer.Trainer.fit(model, loader, loader).final
     assert run.iterations == 20
     assert run.convergence is not None
-    assert run.convergence.criterion is criteria.StopCriterion.PATIENCE
+    assert run.convergence.criterion is convergence.StopCriterion.PATIENCE

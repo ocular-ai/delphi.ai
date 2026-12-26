@@ -12,7 +12,6 @@ import pytest
 import torch as ch
 from torch import distributions
 
-from delphi import oracle
 from delphi.base import errors
 from delphi.configs.distributions.truncated import multivariate_normal
 from delphi.distributions.truncated import (
@@ -28,6 +27,7 @@ from delphi.distributions.truncated import (
 from delphi.distributions.truncated import (
     unknown_truncated_multivariate_normal_known_covariance as unknown_mvn_known_cov,
 )
+from delphi.truncated import oracle
 
 _COVARIANCE = ch.tensor([[1.0, 0.3], [0.3, 1.0]])
 _ESTIMATES = ("avg", "ema", "final", "best")

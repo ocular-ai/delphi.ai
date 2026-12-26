@@ -1,5 +1,5 @@
 # Author: pstefanou12@
-"""FISTA on lasso problems with hand-checkable solutions."""
+"""FISTA on lasso problems."""
 
 import math
 

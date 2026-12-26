@@ -248,8 +248,8 @@ class ProgressCallback:
     def __init__(self) -> None:
         """Start without a bar."""
         self._bar: Optional[tqdm] = None
-        self._loss = helpers.AverageMeter()
-        self._seen = 0
+        self._loss: helpers.AverageMeter = helpers.AverageMeter()
+        self._seen: int = 0
 
     def on_epoch_start(self, trainer, model, event: EpochStartEvent) -> None:
         """Open the epoch's bar."""
@@ -318,13 +318,13 @@ class StoreCallback:
         Raises:
             InvalidArgumentValueError: If neither a path nor a store is given.
         """
-        self._owned = store is None
+        self._owned: bool = store is None
         if store is None:
             if path is None:
                 raise errors.InvalidArgumentValueError("store needs a path or a store.")
             store = Store(path, exp_id=exp_id)
-        self.store = store
-        self._logs_ready = False
+        self.store: Store = store
+        self._logs_ready: bool = False
 
     def on_fit_start(self, trainer, model, event: FitStartEvent) -> None:
         """Record the config in the metadata table."""

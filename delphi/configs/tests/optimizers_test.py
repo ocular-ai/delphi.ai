@@ -3,7 +3,6 @@
 
 import inspect
 from typing import Any, TypeVar
-import warnings
 
 import pydantic
 import pytest
@@ -39,33 +38,33 @@ SCHEDULER_TARGETS = {
 Config = exponential_family.WarmStartedExponentialFamilyDistributionConfig
 
 
-_S = TypeVar("_S", bound=schedulers.SchedulerOptions)
+_S = TypeVar("_S", bound=schedulers.SchedulerConfig)
 
 
-def _scheduler(options: optimizers.OptimizerOptions, cls: type[_S]) -> _S:
+def _scheduler(config: optimizers.OptimizerConfig, cls: type[_S]) -> _S:
     """Return a section's scheduler, checked to be a ``cls``."""
-    assert isinstance(options.scheduler, cls)
-    return options.scheduler
+    assert isinstance(config.scheduler, cls)
+    return config.scheduler
 
 
 def test_defaults_resolve_to_the_estimators_sgd() -> None:
     """Nothing set gives the estimator's method, rate and schedule."""
-    plain = base.DelphiConfig().options_as(optimizers.SGDOptions)
+    plain = base.DelphiConfig().config_as(optimizers.SGDConfig)
     assert (plain.name, plain.lr) == ("sgd", 0.1)
     assert plain.scheduler is None
     family = Config()
-    main = family.options_as(optimizers.SGDOptions)
+    main = family.config_as(optimizers.SGDConfig)
     assert main.lr == 0.01
-    fisher_options = _scheduler(main, schedulers.FisherLROptions)
-    assert fisher_options.refresh_every == 100
+    fisher_config = _scheduler(main, schedulers.FisherLRConfig)
+    assert fisher_config.refresh_every == 100
     assert not main.model_fields_set
     assert family.optimizer_sections == {"main": main}
 
 
 def test_a_bare_name_selects_the_method_and_keeps_estimator_defaults() -> None:
-    adam = Config(optimizer="Adam").options_as(optimizers.AdamOptions)
+    adam = Config(optimizer="Adam").config_as(optimizers.AdamConfig)
     assert (adam.name, adam.lr) == ("adam", 0.01)
-    assert isinstance(adam.scheduler, schedulers.FisherLROptions)
+    assert isinstance(adam.scheduler, schedulers.FisherLRConfig)
     assert adam.model_fields_set == {"name"}
 
 
@@ -77,22 +76,22 @@ def test_a_section_overrides_estimator_defaults_per_field() -> None:
             "scheduler": {"name": "fisher", "refresh_every": 5},
         }
     )
-    sgd = config.options_as(optimizers.SGDOptions)
+    sgd = config.config_as(optimizers.SGDConfig)
     assert (sgd.lr, sgd.momentum) == (0.01, 0.9)
-    assert _scheduler(sgd, schedulers.FisherLROptions).refresh_every == 5
+    assert _scheduler(sgd, schedulers.FisherLRConfig).refresh_every == 5
     assert sgd.model_fields_set == {"name", "momentum", "scheduler"}
     constant = Config(optimizer={"name": "sgd", "scheduler": None})
-    assert constant.options_as(optimizers.SGDOptions).scheduler is None
+    assert constant.config_as(optimizers.SGDConfig).scheduler is None
     cosine = Config(optimizer={"name": "sgd", "scheduler": "cosine"})
-    cosine_options = cosine.options_as(optimizers.SGDOptions)
-    assert cosine_options.scheduler == schedulers.CosineLROptions()
+    cosine_config = cosine.config_as(optimizers.SGDConfig)
+    assert cosine_config.scheduler == schedulers.CosineLRConfig()
 
 
 def test_newton_takes_its_method_defaults_over_the_estimators() -> None:
     """No learning rate or schedule, though the estimator sets both."""
-    newton_options = Config(optimizer="newton").options_as(optimizers.NewtonOptions)
-    assert newton_options.scheduler is None
-    assert not hasattr(newton_options, "lr")
+    newton_config = Config(optimizer="newton").config_as(optimizers.NewtonConfig)
+    assert newton_config.scheduler is None
+    assert not hasattr(newton_config, "lr")
 
 
 @pytest.mark.parametrize(
@@ -109,22 +108,22 @@ def test_newton_takes_its_method_defaults_over_the_estimators() -> None:
         {"lr": 0.1},
     ],
 )
-def test_options_of_another_method_or_out_of_range_fail(optimizer) -> None:
+def test_fields_of_another_method_or_out_of_range_fail(optimizer) -> None:
     with pytest.raises(pydantic.ValidationError):
         base.DelphiConfig(optimizer=optimizer)
 
 
 def test_sections_validate_in_place_of_a_flat_dict() -> None:
-    """Newton's options drop their prefix inside the section."""
-    newton_options = base.DelphiConfig(
+    """Newton's fields drop their prefix inside the section."""
+    newton_config = base.DelphiConfig(
         optimizer={
             "name": "newton",
             "max_iter": 7,
             "ridge": 0.0,
             "tolerance_scale": 1.0,
         }
-    ).options_as(optimizers.NewtonOptions)
-    assert (newton_options.max_iter, newton_options.ridge) == (7, 0.0)
+    ).config_as(optimizers.NewtonConfig)
+    assert (newton_config.max_iter, newton_config.ridge) == (7, 0.0)
     with pytest.raises(pydantic.ValidationError):
         base.DelphiConfig(optimizer={"name": "newton", "newton_ridge": 0.0})
 
@@ -139,8 +138,8 @@ def test_optimizer_and_optimizers_are_exclusive_and_roles_are_named() -> None:
     assert config.optimizer is None
     sections = config.optimizer_sections
     assert sorted(sections) == ["discriminator", "generator"]
-    generator = config.options_as(optimizers.AdamOptions, "generator")
-    discriminator = config.options_as(optimizers.AdamOptions, "discriminator")
+    generator = config.config_as(optimizers.AdamConfig, "generator")
+    discriminator = config.config_as(optimizers.AdamConfig, "discriminator")
     assert (generator.lr, discriminator.lr) == (2e-4, 1e-4)
     assert sections["generator"] is not sections["discriminator"]
     with pytest.raises(pydantic.ValidationError, match="not both"):
@@ -149,92 +148,28 @@ def test_optimizer_and_optimizers_are_exclusive_and_roles_are_named() -> None:
         base.DelphiConfig(optimizers={})
 
 
-def test_options_as_checks_the_class_and_the_role() -> None:
+def test_config_as_checks_the_class_and_the_role() -> None:
     config = base.DelphiConfig(optimizer="adam")
-    assert config.options_as(optimizers.AdamOptions).name == "adam"
-    assert config.options_as(optimizers.LearningRateOptions).lr == 0.1
-    with pytest.raises(TypeError, match="not SGDOptions"):
-        config.options_as(optimizers.SGDOptions)
+    assert config.config_as(optimizers.AdamConfig).name == "adam"
+    assert config.config_as(optimizers.LearningRateConfig).lr == 0.1
+    with pytest.raises(TypeError, match="not SGDConfig"):
+        config.config_as(optimizers.SGDConfig)
     with pytest.raises(KeyError):
-        config.options_as(optimizers.AdamOptions, "other")
+        config.config_as(optimizers.AdamConfig, "other")
 
 
 def test_unregistered_names_keep_their_extra_keys() -> None:
     custom = base.DelphiConfig(
         optimizer={"name": "mine", "lr": 0.3, "rho": 2}
-    ).options_as(optimizers.CustomOptions)
+    ).config_as(optimizers.CustomConfig)
     assert (custom.name, custom.lr, custom.model_dump()["rho"]) == ("mine", 0.3, 2)
 
 
-def test_old_spellings_translate_with_a_warning() -> None:
-    """The flat keywords go through ``model_validate``, as they predate types."""
-    with pytest.warns(DeprecationWarning, match="momentum"):
-        config = base.DelphiConfig.model_validate(
-            {
-                "optimizer": "sgd",
-                "lr": 0.5,
-                "sgd_momentum": 0.9,
-                "weight_decay": 0.1,
-                "scheduler": "cosine",
-                "cosine_eta_min": 0.01,
-                "warmup_steps": 3,
-                "step_lr_gamma": 0.5,
-            }
-        )
-    assert config.optimizer_sections["main"] == optimizers.SGDOptions(
-        lr=0.5,
-        momentum=0.9,
-        weight_decay=0.1,
-        scheduler=schedulers.CosineLROptions(eta_min=0.01, warmup_steps=3),
-    )
-    with pytest.warns(DeprecationWarning):
-        adam = base.DelphiConfig.model_validate(
-            {"optimizer": "adam", "betas": (0.8, 0.9), "adam_eps": 1e-6}
-        )
-    adam_options = adam.options_as(optimizers.AdamOptions)
-    assert (adam_options.betas, adam_options.eps) == ((0.8, 0.9), 1e-6)
-    with pytest.warns(DeprecationWarning):
-        legacy = Config.model_validate(
-            {"optimizer": "newton", "newton_ridge": 0.0, "newton_max_draws": 4.0}
-        )
-    ridge = legacy.options_as(optimizers.NewtonOptions).ridge
-    assert (ridge, legacy.max_draws) == (0.0, 4.0)
-
-
-def test_old_flat_fields_of_another_method_are_dropped() -> None:
-    with pytest.warns(DeprecationWarning):
-        config = base.DelphiConfig.model_validate(
-            {"optimizer": "adam", "sgd_momentum": 0.9, "lr": 0.2}
-        )
-    assert config.options_as(optimizers.AdamOptions).lr == 0.2
-
-
-def test_old_scheduler_fields_follow_the_estimators_scheduler() -> None:
-    """``fisher_refresh_every`` alone edits the default Fisher schedule."""
-    with pytest.warns(DeprecationWarning):
-        config = Config.model_validate({"fisher_refresh_every": 7, "constant": False})
-    fisher_options = _scheduler(
-        config.options_as(optimizers.SGDOptions), schedulers.FisherLROptions
-    )
-    assert fisher_options.refresh_every == 7
-    for legacy in ({"constant": True}, {"scheduler": None}):
-        with pytest.warns(DeprecationWarning):
-            held = Config.model_validate(legacy)
-        assert held.options_as(optimizers.SGDOptions).scheduler is None
-
-
-def test_old_spellings_beside_a_section_are_ambiguous() -> None:
-    with pytest.raises(pydantic.ValidationError, match="inside the optimizer"):
-        base.DelphiConfig.model_validate({"optimizer": {"name": "sgd"}, "lr": 0.1})
-    with pytest.raises(pydantic.ValidationError, match="inside the optimizer"):
-        base.DelphiConfig.model_validate({"optimizers": {"main": "sgd"}, "lr": 0.1})
-
-
-def test_new_spellings_do_not_warn() -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        Config(optimizer={"name": "newton", "ridge": 0.0}, max_draws=3.0)
-        Config(optimizer="adam")
+def test_an_optimizer_field_outside_its_section_raises() -> None:
+    """Dropped with a warning, it would train at the default rate instead."""
+    for section in ({}, {"optimizer": "sgd"}, {"optimizers": {"main": "sgd"}}):
+        with pytest.raises(pydantic.ValidationError, match="lr in the optimizer"):
+            base.DelphiConfig.model_validate({**section, "lr": 0.1})
 
 
 @pytest.mark.parametrize("name", ["newton", "lbfgs"])
@@ -258,18 +193,14 @@ def test_input_dict_and_instances_are_never_mutated() -> None:
     }
     snapshot = {"optimizer": {"name": "sgd", "scheduler": "cosine"}, "epochs": 3}
     first = Config.model_validate(given)
-    first_options = first.options_as(optimizers.SGDOptions)
-    first_options.lr = 5.0
-    _scheduler(first_options, schedulers.CosineLROptions).eta_min = 1.0
+    first_config = first.config_as(optimizers.SGDConfig)
+    first_config.lr = 5.0
+    _scheduler(first_config, schedulers.CosineLRConfig).eta_min = 1.0
     assert given == snapshot
-    assert Config.model_validate(given).options_as(optimizers.SGDOptions).lr == 0.01
+    assert Config.model_validate(given).config_as(optimizers.SGDConfig).lr == 0.01
     copy = first.model_copy()
-    copy.options_as(optimizers.SGDOptions).lr = 9.0
-    assert first_options.lr == 5.0
-    legacy = {"optimizer": "adam", "lr": 0.3}
-    with pytest.warns(DeprecationWarning):
-        Config.model_validate(legacy)
-    assert legacy == {"optimizer": "adam", "lr": 0.3}
+    copy.config_as(optimizers.SGDConfig).lr = 9.0
+    assert first_config.lr == 5.0
 
 
 def test_newton_resolution_keeps_explicit_budgets() -> None:
@@ -282,12 +213,12 @@ def test_newton_resolution_keeps_explicit_budgets() -> None:
 
 def test_estimator_defaults_follow_the_method_that_owns_them() -> None:
     """Regression's Fisher schedule belongs to SGD, not to Adam."""
-    sgd = regression.TruncatedRegressionConfig().options_as(optimizers.SGDOptions)
-    assert isinstance(sgd.scheduler, schedulers.FisherLROptions)
+    sgd = regression.TruncatedRegressionConfig().config_as(optimizers.SGDConfig)
+    assert isinstance(sgd.scheduler, schedulers.FisherLRConfig)
     adam = regression.TruncatedRegressionConfig(optimizer="adam")
-    assert adam.options_as(optimizers.AdamOptions).scheduler is None
+    assert adam.config_as(optimizers.AdamConfig).scheduler is None
     lds = regression.TruncatedLinearDynamicalSystemConfig()
-    assert lds.options_as(optimizers.OptimizerOptions).scheduler is None
+    assert lds.config_as(optimizers.OptimizerConfig).scheduler is None
 
 
 def test_resolved_config_round_trips_through_a_dump() -> None:
@@ -304,7 +235,7 @@ def test_kwargs_are_parameters_of_the_torch_class(name) -> None:
 
 
 def test_newton_kwargs_are_its_own_arguments() -> None:
-    kwargs = optimizers.NewtonOptions().kwargs()
+    kwargs = optimizers.NewtonConfig().kwargs()
     assert set(kwargs) == {"damping_threshold", "max_backtracks", "ridge"}
     assert set(kwargs) <= set(inspect.signature(newton.Newton).parameters)
 
@@ -315,14 +246,6 @@ def test_scheduler_kwargs_are_parameters_of_the_torch_class(name) -> None:
     emitted = set(schedulers.SCHEMAS[name].model_validate({"name": name}).kwargs())
     # FisherLR reads its curvature through a callable and takes the rest.
     assert emitted <= set(inspect.signature(target).parameters)
-
-
-def test_legacy_keys_cover_every_old_field_and_no_estimator_field() -> None:
-    assert {"lr", "sgd_momentum", "newton_ridge", "fisher_mu", "step_lr_gamma"} <= (
-        optimizers.LEGACY_KEYS
-    )
-    assert not optimizers.LEGACY_KEYS & set(base.DelphiConfig.model_fields)
-    assert not optimizers.LEGACY_KEYS & {"newton_steps", "newton_damped"}
 
 
 def test_newton_rejects_gradient_clipping() -> None:
@@ -342,7 +265,7 @@ def test_newton_skips_the_refinement_unless_it_is_requested() -> None:
 def test_the_refinement_drops_the_fits_stopping_criteria() -> None:
     """The refinement's SGD exports no decrement for them to read."""
     config = regression.TruncatedRegressionConfig(
-        optimizer="newton", stop=[stopping.DecrementSpec()], newton_steps=2
+        optimizer="newton", stop=[stopping.DecrementConfig()], newton_steps=2
     )
     assert config.refinement_overlay().stop is None
 

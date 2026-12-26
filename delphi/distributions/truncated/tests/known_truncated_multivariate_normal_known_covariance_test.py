@@ -10,11 +10,11 @@ import torch as ch
 from torch import distributions
 from torch.distributions import kl
 
-from delphi import oracle
 from delphi.distributions.truncated import (
     known_truncated_multivariate_normal_known_covariance as known_mvn_known_cov,
 )
 from delphi.distributions.truncated.tests import helpers, truncation_sets
+from delphi.truncated import oracle
 
 ch.set_printoptions(precision=4, sci_mode=False)
 
