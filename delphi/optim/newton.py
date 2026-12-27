@@ -13,7 +13,7 @@ Usage::
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Optional
 
@@ -73,11 +73,27 @@ def _write(flat: ch.Tensor, params: list[ch.Tensor]) -> None:
 
 
 @dataclass(frozen=True)
+class _Step:
+    """The last update, kept to measure it again.
+
+    Attributes:
+        start: The flat parameters before it.
+        factor: The Cholesky factor of the matrix solved with.
+        scale: The fraction of the full step taken.
+    """
+
+    start: ch.Tensor
+    factor: ch.Tensor
+    scale: float
+
+
+@dataclass(frozen=True)
 class NewtonDiagnostics:
     """Numerical measurements at the start of a completed Newton update.
 
     Attributes:
-        squared_decrement: Inner product of the gradient and the solve.
+        squared_decrement: Inner product of the gradient and the solve, or
+            that of the change kept, after ``measure_kept_step``.
         steps: Number of successful updates for this optimizer.
         repaired: Whether the solve needed a second diagonal shift.
     """
@@ -169,6 +185,7 @@ class Newton(optim.Optimizer):
         if not callable(hessian):
             raise errors.InvalidArgumentTypeError("hessian must be callable.")
         self.hessian: Callable[[ch.Tensor], ch.Tensor] = hessian
+        self._last: Optional[_Step] = None
 
     @ch.no_grad()
     def step(  # type: ignore[override]  # pylint: disable=arguments-renamed
@@ -208,9 +225,13 @@ class Newton(optim.Optimizer):
                 "Newton received a nonfinite loss or gradient."
             )
         point = utils.parameters_to_vector(params).detach()
-        direction, squared, repaired = self._direction(
+        direction, squared, repaired, factor = self._direction(
             point.view_as(params[0]) if len(params) == 1 else point, grad
         )
+        decrement = math.sqrt(squared)
+        damped = decrement > group["damping_threshold"]
+        scale = 1.0 / (1.0 + decrement) if damped else 1.0
+        direction.mul_(scale)
         candidate = point - direction
         if not bool(ch.isfinite(candidate).all()):
             raise errors.EstimationError(
@@ -218,9 +239,10 @@ class Newton(optim.Optimizer):
             )
         if group["max_backtracks"]:
             limit = float(loss) + min(squared, _MAX_LOSS_RISE)
-            self._backtrack(closure, point, direction, limit, draws)
+            scale *= self._backtrack(closure, point, direction, limit, draws)
         else:
             _write(candidate, params)
+        self._last = _Step(point, factor, scale)
         previous = self.diagnostics
         steps = 1 if previous is None else previous.steps + 1
         self.state[params[0]]["diagnostics"] = NewtonDiagnostics(
@@ -230,8 +252,8 @@ class Newton(optim.Optimizer):
 
     def _direction(
         self, point: ch.Tensor, grad: ch.Tensor
-    ) -> tuple[ch.Tensor, float, bool]:
-        """Return the damped direction, squared decrement and retry flag."""
+    ) -> tuple[ch.Tensor, float, bool, ch.Tensor]:
+        """Return the full step, squared decrement, retry flag and factor."""
         group = self.param_groups[0]
         hess = self.hessian(point)
         if not isinstance(hess, ch.Tensor):
@@ -245,10 +267,7 @@ class Newton(optim.Optimizer):
         squared = float(grad @ direction)
         if not math.isfinite(squared) or (squared <= 0 and bool(grad.any())):
             raise errors.EstimationError("Newton found no finite descent direction.")
-        decrement = math.sqrt(squared)
-        if decrement > group["damping_threshold"]:
-            direction.div_(1.0 + decrement)
-        return direction, squared, repaired
+        return direction, squared, repaired, factor
 
     def _backtrack(
         self,
@@ -257,7 +276,7 @@ class Newton(optim.Optimizer):
         direction: ch.Tensor,
         limit: float,
         draws: ch.Tensor,
-    ) -> None:
+    ) -> float:
         """Halve the step until the loss is within limit, else undo it.
 
         Args:
@@ -266,6 +285,9 @@ class Newton(optim.Optimizer):
             direction: The full step, already subtracted.
             limit: The largest acceptable loss.
             draws: The random state the first loss was drawn from.
+
+        Returns:
+            The fraction of ``direction`` taken; 0 when undone.
         """
         group = self.param_groups[0]
         params = group["params"]
@@ -284,6 +306,30 @@ class Newton(optim.Optimizer):
             _write(point, params)
         for param, grad in zip(params, grads, strict=True):
             param.grad = grad
+        return 0.5**halvings if accepted else 0.0
+
+    @ch.no_grad()
+    def measure_kept_step(self) -> None:
+        """Measure the last step again, from where the parameters are now.
+
+        For a caller that moves the parameters after the step, as a
+        projection does. At a constrained optimum the full step never
+        shrinks, though each one is undone, so its decrement never passes
+        for convergence. This replaces ``squared_decrement`` with that of
+        the change kept, ``c^T H c / scale^2`` for a step scaled by scale:
+        the same value when the step was kept whole, and zero when it was
+        undone. Without a step to measure, nothing changes.
+        """
+        last, diagnostics = self._last, self.diagnostics
+        if last is None or diagnostics is None or not last.scale:
+            return
+        params = self.param_groups[0]["params"]
+        change = last.start - utils.parameters_to_vector(params)
+        # The norm of L^T c, for the solved matrix L L^T.
+        kept = float((last.factor.T @ change).norm()) / last.scale
+        self.state[params[0]]["diagnostics"] = replace(
+            diagnostics, squared_decrement=kept**2
+        )
 
     def step_metrics(self) -> dict[str, float]:
         """Return the last update's ``metric_names``, empty before the first."""

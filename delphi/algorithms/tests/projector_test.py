@@ -45,6 +45,19 @@ def test_a_projection_that_does_not_move_the_parameters_is_not_counted():
     assert algorithm.run_metrics()["projections"] == 0
 
 
+@pytest.mark.parametrize("bound,kept", [(1.5, 0.25), (-1.0, 4.0)])
+def test_the_decrement_measures_the_step_a_projection_keeps(bound, kept):
+    # The step goes from 2 to 0 on unit curvature; the bound at 1.5 keeps 0.5.
+    model = quadratic.Quadratic(
+        project=True,
+        projection_set=lambda value: value.clamp(min=bound),
+        optimizer={"name": "newton", "damping_threshold": 100.0, "ridge": 0.0},
+    )
+    algorithm = gradient_descent.GradientDescent(model.stage(), model)
+    result = algorithm.step(0)
+    assert result.metrics["squared_decrement"] == pytest.approx(kept)
+
+
 @pytest.mark.parametrize("disabled,warm", [(True, False), (False, True)])
 def test_projection_can_be_skipped(disabled, warm):
     model = quadratic.Quadratic(

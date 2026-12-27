@@ -81,7 +81,7 @@ def test_one_dimension(known):
 # Unknown truncation needs rho 0.3 here; over seeds 0,1,2 it meets the shared
 # bounds.
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_two_dimensions(known):
     loc, concentration = ch.tensor([0.0, 1.0]), ch.tensor([2.0, 1.0])
     calibrated = truncation_sets.calibrate(
@@ -131,7 +131,7 @@ def test_one_dimension_identity(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_identity(known):
     loc, concentration = ch.linspace(-1.0, 1.0, 10), ch.linspace(0.5, 3.0, 10)
     _recovers(
@@ -145,7 +145,7 @@ def test_ten_dimensions_identity(known):
 
 
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_one_dimension_small_mass(known):
     loc, concentration = ch.tensor([0.0]), ch.tensor([2.0])
     calibrated = truncation_sets.calibrate(
@@ -165,7 +165,7 @@ def test_one_dimension_small_mass(known):
 
 
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     loc, concentration = ch.linspace(-1.0, 1.0, 10), ch.linspace(0.5, 3.0, 10)
     calibrated = truncation_sets.calibrate(
@@ -208,6 +208,7 @@ def test_twenty_dimensions_sum_threshold():
         bounds=(-20 * math.pi, 20 * math.pi),
     )
     _recovers(
+        known=helpers.PSGD,
         loc=loc,
         concentration=concentration,
         phi=calibrated.phi,

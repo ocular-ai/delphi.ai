@@ -80,6 +80,9 @@ convergence.
   `early_stopping`. `grad_tol` defaults to 0, which leaves the default
   gradient test out. `early_stopping=True` warns when it enables no test:
   set `grad_tol`, `loss_tol`, `patience` or `stop`.
+- **Newton under a projection.** At a constrained optimum the full Newton
+  step stays long, though the projection undoes it. `decrement` therefore
+  tests the part of the step the projection kept.
 - **`stop` replaces the defaults.** A listed criterion always runs, whatever
   `early_stopping` says; the first met stops. Each is a section selected by
   `name`, or a bare name for its defaults:

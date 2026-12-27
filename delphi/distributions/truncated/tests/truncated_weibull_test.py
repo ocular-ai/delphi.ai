@@ -239,8 +239,11 @@ def test_indistinguishable_pair(known):
     concentration = ch.tensor([2.0])
     scales = (ch.tensor([1.0]), ch.tensor([2.0]))
 
+    # On (1, 1.2) the exact MLE itself can miss the scale-2 target's bound.
+    upper = 1.2 if helpers.learns_set(known) else 1.5
+
     def phi(z):
-        return (z[:, 0] > 1.0) & (z[:, 0] < 1.2)
+        return (z[:, 0] > 1.0) & (z[:, 0] < upper)
 
     fits, naive = [], []
     for scale in scales:

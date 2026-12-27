@@ -119,7 +119,7 @@ def test_one_dimension(known):
 # Unknown truncation, degree 6: over seeds 0,1,2 the estimate's KL measured
 # 0.007 to 0.224 (ema), 0.007 to 0.224 (avg).
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(psgd_ci=True)
 def test_two_dimensions(known):
     target = helpers.correlated_normal(2)
     phi = _calibrated(

@@ -676,8 +676,9 @@ def test_a_generator_repeats_the_fit_and_leaves_the_global_rng():
     )
     state = ch.random.get_rng_state()
     first = _seeded_fit(1, simulation)
-    assert ch.equal(first, _seeded_fit(1, simulation))
-    assert not ch.equal(first, _seeded_fit(2, simulation))
+    # Repeats differ by BLAS rounding, which depends on memory alignment.
+    ch.testing.assert_close(first, _seeded_fit(1, simulation), rtol=1e-12, atol=0.0)
+    assert not ch.allclose(first, _seeded_fit(2, simulation), rtol=1e-9, atol=0.0)
     assert ch.equal(state, ch.random.get_rng_state())
 
 

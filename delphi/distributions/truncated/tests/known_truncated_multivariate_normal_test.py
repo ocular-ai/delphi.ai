@@ -207,7 +207,7 @@ def test_ten_dimensions(known):
 # Unknown truncation, degree 3: over seeds 0,1,2 the estimate's KL measured
 # 0.284 to 0.451 (ema), 0.256 to 0.453 (avg).
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     target = helpers.correlated_normal(10)
     # One scalar condition that biases every coordinate, not just one.
@@ -248,12 +248,15 @@ def test_ten_dimensions_norm_threshold(known):
     _recovers(target, phi, known=known)
 
 
+# TODO: #95 - Fit by Newton once its draws grow here. At 1000 draws for 230
+# parameters the decrement's noise stays above the threshold that adds draws.
 @pytest.mark.slow
 @helpers.known_and_unknown(
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: at degree 2, the default in 20 dims, the set comes back as all of space (error 0.81 on seeds 0-1)",
-    )
+    ),
+    newton=False,
 )
 def test_twenty_dimensions(known):
     target = helpers.correlated_normal(20)

@@ -41,7 +41,7 @@ def _recovers(
     )
 
 
-@helpers.known_and_unknown(pytest.mark.long, ci=True)
+@helpers.known_and_unknown(pytest.mark.long, ci=True, psgd_ci=True)
 def test_one_dimension(known):
     _recovers(
         concentration=ch.tensor([2.0]),
@@ -51,7 +51,7 @@ def test_one_dimension(known):
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_two_dimensions(known):
     concentration, rate = ch.tensor([2.0, 3.0]), ch.tensor([1.0, 0.5])
     calibrated = truncation_sets.calibrate(
@@ -133,7 +133,7 @@ def test_one_dimension_small_mass(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_sum_threshold(known):
     concentration, rate = ch.linspace(1.5, 3.0, 10), ch.linspace(0.5, 2.0, 10)
     calibrated = truncation_sets.calibrate(

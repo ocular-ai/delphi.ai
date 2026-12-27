@@ -84,7 +84,8 @@ def test_first_diagonal_threshold(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the estimate's KL 0.78 is over half the naive fit's 1.44",
-    )
+    ),
+    newton=False,
 )
 def test_determinant_threshold(known):
     def phi(z):
@@ -96,7 +97,7 @@ def test_determinant_threshold(known):
 # Unknown truncation: over seeds 0,1,2 the estimate's KL measured 0.193 to
 # 0.220 (ema), 0.192 to 0.220 (avg).
 @pytest.mark.long
-@helpers.known_and_unknown(pytest.mark.long, ci=True)
+@helpers.known_and_unknown(pytest.mark.long, ci=True, newton=False)
 def test_random_half_space(known):
     df = ch.tensor([5.0])
     _recovers(
@@ -128,7 +129,7 @@ def test_identity(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_three_by_three_identity(known):
     _recovers(
         df=ch.tensor([6.0]),
@@ -140,7 +141,7 @@ def test_three_by_three_identity(known):
     )
 
 
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_three_by_three_sum_threshold(known):
     df = ch.tensor([6.0])
     scale = ch.tensor([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]])
@@ -163,7 +164,8 @@ def test_three_by_three_sum_threshold(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the estimate's KL reaches 2.37 against the naive fit's 5.18",
-    )
+    ),
+    newton=False,
 )
 def test_small_mass(known):
     df = ch.tensor([5.0])
@@ -186,7 +188,8 @@ def test_small_mass(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the learned window is too coarse to separate the pair",
-    )
+    ),
+    newton=False,
 )
 def test_indistinguishable_pair(known):
     # Shifting theta by s (1, -vech(X*^-1)) keeps grad log p at X*, so a
@@ -226,7 +229,8 @@ def test_indistinguishable_pair(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the estimate's KL 2.98 is over half the naive fit's 3.23",
-    )
+    ),
+    newton=False,
 )
 def test_six_by_six_small_mass(known):
     # Twenty-one vech entries, so a sample lives in twenty-one dimensions.

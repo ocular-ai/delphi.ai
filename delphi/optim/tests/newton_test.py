@@ -132,6 +132,47 @@ def test_diagnostics_describe_the_committed_solve():
     assert optimizer.diagnostics.steps == 2
 
 
+@pytest.mark.parametrize("damping_threshold", [0.25, math.inf])
+@pytest.mark.parametrize("kept", [0.0, 0.5, 1.0])
+def test_measures_the_part_of_the_step_kept(damping_threshold, kept):
+    start = ch.tensor([5.0, -5.0], dtype=ch.float64)
+    x, optimizer, closure = _quadratic(start, damping_threshold=damping_threshold)
+    optimizer.step(closure)
+    with ch.no_grad():
+        x.copy_(start + kept * (x - start))
+    optimizer.measure_kept_step()
+    expected = (kept * _decrement(start)) ** 2
+    assert optimizer.diagnostics.squared_decrement == pytest.approx(expected)
+    assert optimizer.diagnostics.steps == 1
+
+
+def test_a_halved_step_kept_whole_measures_the_same():
+    # Curvature a tenth of the true one overshoots, so the step is halved.
+    x = nn.Parameter(ch.ones(1, dtype=ch.float64))
+    optimizer = newton.Newton(
+        [x],
+        hessian=lambda _: ch.full((1, 1), 0.1, dtype=ch.float64),
+        damping_threshold=math.inf,
+    )
+
+    def closure() -> ch.Tensor:
+        optimizer.zero_grad()
+        loss = x.square().sum() / 2
+        loss.backward()
+        return loss
+
+    optimizer.step(closure)
+    assert x.item() > -2.0
+    optimizer.measure_kept_step()
+    assert optimizer.diagnostics.squared_decrement == pytest.approx(10.0)
+
+
+def test_measuring_before_a_step_changes_nothing():
+    _, optimizer, _ = _quadratic(ch.zeros(2, dtype=ch.float64))
+    optimizer.measure_kept_step()
+    assert optimizer.diagnostics is None
+
+
 @pytest.mark.parametrize(
     "settings",
     [

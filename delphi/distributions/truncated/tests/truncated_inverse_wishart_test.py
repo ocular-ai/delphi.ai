@@ -86,7 +86,8 @@ def test_first_diagonal_threshold(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the estimate's KL 0.71 is over half the naive fit's 1.24",
-    )
+    ),
+    newton=False,
 )
 def test_determinant_threshold(known):
     def phi(z):
@@ -98,7 +99,7 @@ def test_determinant_threshold(known):
 # Unknown truncation, degree 6: over seeds 0,1,2 the estimate's KL measured
 # 0.278 to 0.365 (ema), 0.279 to 0.365 (avg).
 @pytest.mark.long
-@helpers.known_and_unknown(pytest.mark.long, ci=True)
+@helpers.known_and_unknown(pytest.mark.long, ci=True, newton=False)
 def test_random_half_space(known):
     df = ch.tensor([8.0])
     _recovers(
@@ -145,7 +146,7 @@ def test_three_by_three_identity(known):
 
 # Unknown truncation: over seeds 0,1,2 the estimate's KL measured 0.236 to
 # 0.306 (ema), 0.235 to 0.307 (avg); the set error 0.105 to 0.125.
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_three_by_three_sum_threshold(known):
     df = ch.tensor([9.0])
     scale = 5.0 * ch.tensor([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 1.5]])
@@ -168,7 +169,7 @@ def test_three_by_three_sum_threshold(known):
 # Unknown truncation, rho 0.3: over seeds 0,1,2 the estimate's KL measured
 # 0.160 to 0.387 (ema), 0.159 to 0.388 (avg).
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_small_mass(known):
     df = ch.tensor([8.0])
     _recovers(
@@ -192,7 +193,8 @@ def test_small_mass(known):
     pytest.mark.xfail(
         strict=True,
         reason="unknown truncation: the learned window is too coarse to separate the pair",
-    )
+    ),
+    newton=False,
 )
 def test_indistinguishable_pair(known):
     # Shifting theta by s (1, -vech(X*)) keeps grad log p at X*, so a small
@@ -224,7 +226,7 @@ def test_indistinguishable_pair(known):
 
 
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_six_by_six_small_mass(known):
     # Twenty-one vech entries, so a sample lives in twenty-one dimensions.
     df = ch.tensor([14.0])

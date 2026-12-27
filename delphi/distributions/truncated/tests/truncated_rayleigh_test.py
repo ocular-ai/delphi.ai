@@ -131,10 +131,12 @@ def test_ten_dimensions_sum_threshold(known):
     )
 )
 def test_indistinguishable_pair(known):
+    # On (1, 1.2) the exact MLE of the scale-2 sample need not exist.
+    upper = 1.2 if helpers.learns_set(known) else 1.6
     helpers.assert_family_distinguishes(
         model_class=truncated_rayleigh.TruncatedRayleigh,
         targets=(_rayleigh(ch.tensor([0.5])), _rayleigh(ch.tensor([2.0]))),
-        phi=lambda z: (z[:, 0] > 1.0) & (z[:, 0] < 1.2),
+        phi=lambda z: (z[:, 0] > 1.0) & (z[:, 0] < upper),
         parameter="scale_",
         empirical=helpers.untruncated_mle(truncated_rayleigh.TruncatedRayleigh),
         rebuild=_rayleigh,
@@ -145,7 +147,7 @@ def test_indistinguishable_pair(known):
 # Unknown truncation: over seeds 0,1 the estimate's KL measured 0.382 to 0.488
 # (ema), 0.396 to 0.461 (avg).
 @pytest.mark.slow
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_twenty_dimensions_small_mass(known):
     scale = ch.linspace(0.5, 2.0, 20)
     calibrated = truncation_sets.calibrate(

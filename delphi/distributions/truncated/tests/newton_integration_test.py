@@ -65,6 +65,26 @@ def test_a_newton_fit_records_how_it_converged():
     assert str(reason) in model.summary()
 
 
+@pytest.mark.parametrize("dims", [1, 3])
+def test_a_newton_fit_converges_on_the_boundary_of_its_projection_set(dims):
+    sample = 1.0 + ch.empty(5000, dims).exponential_(
+        generator=ch.Generator().manual_seed(0)
+    )
+    model = truncated_exponential.TruncatedExponential(
+        lambda z: (z > 1.0).all(dim=1),
+        hyperparameters={
+            "optimizer": "newton",
+            "min_radius": 0.01,
+            "max_phases": 1,
+        },
+        generator=ch.Generator().manual_seed(0),
+    )
+    model.fit(sample)
+    final = model.procedure.final
+    assert final.metrics["projections"] > 0
+    assert final.convergence is not None and final.convergence.converged
+
+
 def test_a_resumed_fit_keeps_the_draws_it_had_grown():
     """Restarting at the first count would change every later estimate."""
 

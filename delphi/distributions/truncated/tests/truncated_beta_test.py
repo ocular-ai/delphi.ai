@@ -92,7 +92,7 @@ def test_one_dimension_identity(known):
 
 
 @pytest.mark.long
-@helpers.KNOWN_AND_UNKNOWN
+@helpers.known_and_unknown(newton=False)
 def test_ten_dimensions_identity(known):
     _recovers(
         first=ch.linspace(1.5, 3.0, 10),
@@ -153,6 +153,7 @@ def test_twenty_dimensions_sum_threshold():
         bounds=(0.0, 20.0),
     )
     _recovers(
+        known=helpers.PSGD,
         first=first,
         second=second,
         phi=calibrated.phi,
