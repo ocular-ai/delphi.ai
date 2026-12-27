@@ -36,9 +36,6 @@ class Projectable(Protocol):
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:
         """Apply the projection in the model's parameterization."""
 
-    def post_projection_hook(self, optimizer: optim.Optimizer) -> None:
-        """Respond to a projection that moved the parameters."""
-
 
 class Projector:
     """Project the parameters onto a set and count the movement.
@@ -158,7 +155,6 @@ class Projector:
         measure = getattr(optimizer, "measure_kept_step", None)
         if measure is not None:
             measure()
-        self._target.post_projection_hook(optimizer)
 
     def _checked(self, value: ch.Tensor) -> ch.Tensor:
         """Isolate user code from parameter storage and check its result."""

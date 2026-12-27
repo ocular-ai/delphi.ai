@@ -18,6 +18,16 @@ def test_draws_double_only_at_the_noise_floor_and_stop_at_the_limit():
     assert not budget.grow(0.0, num_params=1)
 
 
+def test_draws_double_when_the_decrement_fails_to_halve():
+    # Every decrement is above the floors, 2 / 100 and 2 / 200.
+    budget = draw_budget.DrawBudget(100, limit=1000)
+    assert not budget.grow(0.8, num_params=1)
+    assert not budget.grow(0.4, num_params=1)
+    assert budget.grow(0.3, num_params=1)
+    assert budget.draws == 200
+    assert not budget.grow(0.1, num_params=1)
+
+
 def test_the_tolerance_rises_to_the_noise_floor_only_at_the_limit():
     assert draw_budget.DrawBudget(100, limit=200).attainable(1e-4, 1) == 1e-4
     spent = draw_budget.DrawBudget(200, limit=200)

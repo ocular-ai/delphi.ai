@@ -106,8 +106,10 @@ def test_a_resumed_fit_keeps_the_draws_it_had_grown():
     # 2.5 draws for each of the 160 training rows is the cap.
     assert 100 <= saved["draws"] <= 400
     resumed = model()
-    resumed.load_training_state({**saved, "draws": 321})
+    state = {"draws": 321, "last_decrement": 0.25}
+    resumed.load_training_state(state)
     assert resumed.criterion_params[4] == 321
+    assert resumed.training_state() == state
 
 
 def test_newton_curvature_draws_do_not_change_the_gradient_budget(monkeypatch):
@@ -137,8 +139,7 @@ def test_newton_curvature_draws_do_not_change_the_gradient_budget(monkeypatch):
     )
     model.fit(samples)
     assert budgets == [28]
-    # A single update may double the next gradient budget at the noise floor.
-    assert model.criterion_params[4] in (5, 10)
+    assert model.criterion_params[4] == 5
     assert model._preconditioner is None  # pylint: disable=protected-access
     assert ch.isfinite(model.theta).all()
 
