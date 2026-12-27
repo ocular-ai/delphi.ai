@@ -86,7 +86,7 @@ def test_unknown_keys_are_ignored_but_warn() -> None:
 
 def test_dependent_variant_overrides_only_defaults() -> None:
     """The LDS config differs from the regression config by defaults alone."""
-    regression = regression_configs.TruncatedRegressionConfig()
+    regression = regression_configs.TruncatedRegressionConfig(optimizer="sgd")
     dynamical = regression_configs.TruncatedLinearDynamicalSystemConfig()
     fisher_schedule = regression.config_as(optimizers.SGDConfig).scheduler
     assert regression.shuffle is True
@@ -96,6 +96,17 @@ def test_dependent_variant_overrides_only_defaults() -> None:
     assert set(regression_configs.TruncatedRegressionConfig.model_fields) <= set(
         type(dynamical).model_fields
     )
+
+
+def test_only_independent_data_fits_by_newton_unless_told_otherwise() -> None:
+    """A dynamical system's guarantee needs one causal step per pair."""
+    generic = regression_configs.TruncatedRegressionConfig(num_samples=50)
+    dynamical = base.resolve(
+        regression_configs.TruncatedLinearDynamicalSystemConfig, generic
+    )
+    assert isinstance(generic.optimizer, optimizers.NewtonConfig)
+    assert isinstance(dynamical.optimizer, optimizers.SGDConfig)
+    assert dynamical.num_samples == 50
 
 
 def _dotted(node: ast.AST) -> str:

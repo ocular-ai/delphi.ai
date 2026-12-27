@@ -40,7 +40,9 @@ def _factor(hessian: ch.Tensor, ridge: float) -> tuple[ch.Tensor, bool]:
     matrix = 0.5 * hessian + 0.5 * hessian.T
     if ridge:
         # A smaller relative shift can round away entirely in float32.
-        scale = matrix.diagonal().abs().mean()
+        # Each entry's own scale, so no parameter's curvature is swamped.
+        diagonal = matrix.diagonal().abs()
+        scale = ch.where(diagonal > 0, diagonal, diagonal.mean())
         matrix.diagonal().add_(max(ridge, ch.finfo(matrix.dtype).eps) * scale)
     factor, info = ch.linalg.cholesky_ex(matrix)  # pylint: disable=not-callable
     # A singular matrix can still produce a last pivot of one ulp.
@@ -138,8 +140,8 @@ class Newton(optim.Optimizer):
                 and concatenated in group order.
             damping_threshold: Damp steps above this decrement. Infinity
                 disables damping.
-            ridge: Fraction of the mean absolute diagonal added to each
-                diagonal entry, floored at machine epsilon when enabled.
+            ridge: Fraction of each diagonal entry added to it, or of the
+                mean to a zero one, floored at machine epsilon when enabled.
                 A failed factorization triggers one larger shift. Zero
                 disables both shifts.
             max_backtracks: Halvings of a step that raises the loss; when

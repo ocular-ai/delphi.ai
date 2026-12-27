@@ -1,6 +1,12 @@
 # Author: pstefanou12@
 """Truncated linear regression: known variance, unknown variance, dependent data.
 
+Independent data is fit by Newton's method on the truncated NLL, from the OLS
+fit: it is convex in w for a known variance, and in ``(v, lambda) =
+(w / sigma^2, 1 / sigma^2)`` for a learned one. The conditional moments
+behind each step are exact on ``delphi.oracles.oracle.Intervals`` and sampled
+on any other phi. ``optimizer="sgd"`` runs the papers' projected SGD instead:
+
 - ``noise_var`` given: Daskalakis, Gouleakis, Tzamos and Zampetakis (2020),
   projected SGD without replacement on the truncated NLL in D_{r,B}, then
   Newton steps to the empirical MLE. ``confidence_intervals`` are Wald
@@ -28,7 +34,14 @@
   projected onto the ellipsoid in the ``Sigma_i`` norm; g is SwitchGrad's
   (Algorithms 2 and 3). With an intercept, x carries a trailing 1 and A
   the column b. The paper's noise is N(0, I); a known covariance
-  ``L L^T`` is reduced to it by fitting ``L^-1 x_{t+1}``.
+  ``L L^T`` is reduced to it by fitting ``L^-1 x_{t+1}``. Its guarantee
+  needs iterates that have not seen later pairs, so Newton cannot fit it.
+
+Usage::
+
+    phi = oracle.Intervals((0.0, math.inf))
+    model = TruncatedLinearRegression(phi, noise_var=None).fit(X, y)
+    model.coef_, model.intercept_, model.variance_
 """
 
 from collections.abc import Callable
@@ -43,6 +56,7 @@ from delphi.base import errors, papers
 from delphi.configs import base, optimizers
 from delphi.configs.stats.truncated import regression
 from delphi.distributions.truncated import summary
+from delphi.oracles import oracle
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
 from delphi.stats import linear_model
 from delphi.stats.truncated import losses, sampling, truncated_linear_model
@@ -83,6 +97,15 @@ class ConfidenceIntervals:
             for field in dataclasses.fields(self)
         ]
         return [(name, interval) for name, interval in named if interval is not None]
+
+
+def _default_sampler(
+    phi: Callable, num_samples: int, min_accepted: int
+) -> sampling.GaussianSampler:
+    """Return the closed form where phi has one, and rejection sampling elsewhere."""
+    if isinstance(phi, oracle.Oracle) and phi.has_gaussian_moments:
+        return sampling.ClosedFormGaussianSampler()
+    return sampling.GaussianRejectionSampler(num_samples, min_accepted)
 
 
 class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
@@ -137,9 +160,10 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 the next state x_{t+1}, both observed, the rows in temporal
                 order; needs noise_var, the noise covariance, and alpha, a
                 lower bound on ``P(x_{t+1} in S | x_t)``.
-            sampler: Estimates the loss's conditional moments; rejection
-                sampling at ``num_samples`` and ``min_accepted`` by default.
-                Unused for dependent data, whose test draws a fixed number.
+            sampler: Estimates the loss's conditional moments; by default
+                the closed form where phi has one, as ``oracle.Intervals``
+                does, and otherwise rejection sampling at ``num_samples``
+                and ``min_accepted``. Unused for dependent data, whose test draws a fixed number.
             fit_intercept: Whether to fit an intercept.
             emp_weight: Start in place of OLS; see ``TruncatedLinearModel``.
             generator: The source of the fit's randomness; None draws from
@@ -173,12 +197,12 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         self._warmup_size = 0
         self._aware_pairs = 0
         self._oblivious_pairs = 0
-        self.sampler = sampler or sampling.GaussianRejectionSampler(
-            self.hp.num_samples, self.hp.min_accepted
+        self.sampler = sampler or _default_sampler(
+            phi, self.hp.num_samples, self.hp.min_accepted
         )
         self._untruncated_moments = sampling.UntruncatedGaussianMoments()
         draws = self.hp.information_samples
-        self._information_sampler = sampling.GaussianRejectionSampler(draws, draws)
+        self._information_sampler = _default_sampler(phi, draws, draws)
         if dependent:
             if isinstance(self.hp.optimizer, optimizers.NewtonConfig):
                 raise ValueError(
@@ -258,14 +282,17 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             return ch.diag(variance.sqrt().expand(k))
         return ch.linalg.cholesky(variance)  # pylint: disable=not-callable
 
-    def latent_phi(self, z: ch.Tensor) -> ch.Tensor:
-        """Return phi at latents in the descent's units.
+    @property
+    def latent_phi(self) -> Callable[[ch.Tensor], ch.Tensor]:
+        """phi over latents in the descent's units.
 
-        ``z * response_scale``, or ``L z`` for dependent data.
+        phi at ``z * response_scale``, keeping its closed form if it has one,
+        or at ``L z`` for dependent data.
         """
-        if self._noise_factor is not None:
-            return self.phi(z @ self._noise_factor.T)
-        return self.phi(z * self.response_scale)
+        factor = self._noise_factor
+        if factor is not None:
+            return lambda z: self.phi(z @ factor.T)
+        return oracle.Scaled(self.phi, self.response_scale)
 
     def _calc_emp_model(self, X: ch.Tensor, y: ch.Tensor) -> None:  # pylint: disable=invalid-name
         """Set emp_weight to least squares on dependent data's warm-up pairs."""
@@ -412,12 +439,18 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             self._refining = False
 
     def compute_loss(self, batch, criterion=None) -> ch.Tensor:
-        """Reduce the per-sample NLL: its mean, or its sum for dependent data."""
+        """Reduce the per-sample NLL: its mean, or its sum for dependent data.
+
+        Infinite where a learned precision is not positive.
+        """
         if self.dependent:
             return self._switching_loss(batch)
         if self.noise_var is not None or criterion is not None:
             return super().compute_loss(batch, criterion).mean()
         X, y = batch  # pylint: disable=invalid-name
+        if not bool((self.weight[-1] > 0).all()):
+            # Its sampler would draw to its limit without a kept draw.
+            return self.weight.sum() * 0.0 + math.inf
         noise_var = 1.0 / self.weight[-1]
         return losses.TruncatedGaussianNLL.apply(
             self(X),
@@ -670,7 +703,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         Rows go to the sampler in chunks of ``MAX_DRAWS_PER_ROUND`` draws,
         and ``fixed_draws`` gives every interval the same draws.
         """
-        draws = self._information_sampler.num_samples
+        draws = self.hp.information_samples
         X, _ = linear_model.require_fitted(self._data, "data")  # pylint: disable=invalid-name
         weight = params.reshape(-1, linear_model.require_fitted(self.k, "k"))
         total = params.new_zeros(weight.numel(), weight.numel())

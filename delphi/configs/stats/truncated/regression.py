@@ -12,20 +12,24 @@ from delphi.configs.stats.truncated import linear
 class TruncatedRegressionConfig(linear.TruncatedLinearModelConfig):
     """Configuration for truncated linear regression with known variance.
 
-    One shuffled pass, one small batch per step, steps of 1 / (lambda i)
+    Newton's method on the full sample by default. Under ``optimizer="sgd"``,
+    one shuffled pass, one small batch per step, steps of 1 / (lambda i)
     from the Fisher schedule, and every iterate averaged; Newton steps on
     the full sample then take that average to the empirical MLE.
 
     Attributes:
         weight_bound: The B of the projection set, on the weight in the
             normalized coordinates the descent runs in; None drops the ball.
-        newton_steps: Newton steps after the descent, as
+        newton_steps: Newton steps after an SGD descent, as
             ``delphi.configs.models.statistical.NewtonRefinementConfig``; on by
             default here.
         information_samples: Kept draws per sample for the conditional
-            moments behind ``covariance``'s information matrix; a sample's
-            moments from m draws shrink its variances by about 1 / m.
+            moments behind ``covariance``'s information matrix, where phi has
+            no closed form; a sample's moments from m draws shrink its
+            variances by about 1 / m.
     """
+
+    default_optimizer: ClassVar[str] = "newton"
 
     batch_size: int = 10
     epochs: Optional[int] = pydantic.Field(default=1, ge=1)
@@ -42,8 +46,8 @@ class TruncatedRegressionConfig(linear.TruncatedLinearModelConfig):
 class TruncatedUnknownVarianceRegressionConfig(TruncatedRegressionConfig):
     """Configuration for truncated linear regression with the variance learned.
 
-    The descent runs a fixed number of gradient steps rather than passes
-    over the data, and converges on its own: its tail average lands far
+    Under ``optimizer="sgd"``, the descent runs a fixed number of gradient
+    steps rather than passes over the data, and converges on its own: its tail average lands far
     closer to the MLE's likelihood than the true parameters do, so the
     sampled Newton steps would only add noise.
 
@@ -76,7 +80,7 @@ class TruncatedLinearDynamicalSystemConfig(TruncatedRegressionConfig):
 
     One pass over the pairs in temporal order, one pair per step, at a
     constant step: an iterate must not have seen a later pair, or its
-    gradient is biased.
+    gradient is biased. So the descent is SGD, never Newton.
 
     Attributes:
         c_s: Sets ``s = c_s (sqrt(log(1 / alpha)) + 1)``; the warm-up's
@@ -86,6 +90,8 @@ class TruncatedLinearDynamicalSystemConfig(TruncatedRegressionConfig):
             reaches ``2 gamma``, for ``gamma = (alpha / 2) ** c_gamma``.
         warm_start_fraction: Share of the leading pairs fit by least squares.
     """
+
+    default_optimizer: ClassVar[str] = "sgd"
 
     c_s: float = pydantic.Field(default=10.0, gt=0.0)
     c_eta: float = pydantic.Field(default=0.5, ge=0.0)

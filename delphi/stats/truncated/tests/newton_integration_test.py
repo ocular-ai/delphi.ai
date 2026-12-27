@@ -4,7 +4,9 @@
 import math
 
 import pytest
+import torch as ch
 
+from delphi.oracles import oracle
 from delphi.stats.truncated import (
     sampling,
     truncated_lasso_regression,
@@ -16,7 +18,7 @@ from delphi.stats.truncated import (
 from delphi.stats.truncated.tests import classification, regression
 
 _NEWTON = {"optimizer": "newton"}
-_POSITIVE = regression.intervals((0.0, math.inf))
+_POSITIVE = oracle.Intervals((0.0, math.inf))
 
 
 def _linear(**arguments):
@@ -81,6 +83,24 @@ def test_newton_converges_to_the_truth(build, tolerance):
     assert model.converged_
     assert model.refinement is None
     assert simulation.error(model.coef_, model.intercept_) < tolerance
+
+
+@pytest.mark.parametrize("noise_var", [1.0, None])
+def test_exact_and_sampled_moments_give_one_fit(noise_var):
+    """A plain callable hides the interval, so its moments are sampled."""
+    simulation = regression.simulate([1.0, -0.5], 0.5, _POSITIVE, 2000)
+    exact, sampled = (
+        truncated_linear_regression.TruncatedLinearRegression(
+            phi,
+            simulation.alpha,
+            noise_var=noise_var,
+            generator=ch.Generator().manual_seed(0),
+        ).fit(simulation.X, simulation.y)
+        for phi in (_POSITIVE, lambda z: z > 0.0)
+    )
+    assert exact.converged_ and sampled.converged_
+    error = exact.covariance().diagonal().sqrt()[: exact.coef_.numel()]
+    assert ((exact.coef_ - sampled.coef_).flatten().abs() <= 0.25 * error).all()
 
 
 def test_models_newton_cannot_fit_refuse_it():

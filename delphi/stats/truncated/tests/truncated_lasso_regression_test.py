@@ -18,6 +18,7 @@ import math
 import pytest
 import torch as ch
 
+from delphi.oracles import oracle
 from delphi.stats.linear import lasso
 from delphi.stats.truncated import truncated_lasso_regression
 from delphi.stats.truncated.tests import regression
@@ -46,9 +47,9 @@ def _case(
     return simulate
 
 
-_INTERVAL = regression.intervals((-4.0, 4.0))
-_LEFT = regression.intervals((0.0, INF))
-_UNION = regression.intervals((-INF, -2.0), (0.0, 1.0), (2.5, INF))
+_INTERVAL = oracle.Intervals((-4.0, 4.0))
+_LEFT = oracle.Intervals((0.0, INF))
+_UNION = oracle.Intervals((-INF, -2.0), (0.0, 1.0), (2.5, INF))
 _CASES: dict[str, Callable[[int], regression.Simulation]] = {
     "100d_interval": _case(_sparse(1.0, 100), 0.0, _INTERVAL, 80),
     "500d_interval": _case(_sparse(1.0, 500), 0.0, _INTERVAL, 250),
@@ -191,7 +192,7 @@ def test_2000d_interval():
 @pytest.mark.parametrize("fit_intercept", [True, False])
 def test_start_is_the_smallest_l1_point_of_the_projection_set(fit_intercept):
     simulation = regression.simulate(
-        _sparse(1.0, 200), 0.5, regression.intervals((0.0, INF)), 100, seed=3
+        _sparse(1.0, 200), 0.5, oracle.Intervals((0.0, INF)), 100, seed=3
     )
     model = truncated_lasso_regression.TruncatedLassoRegression(
         simulation.phi,
@@ -218,7 +219,7 @@ def test_start_is_the_smallest_l1_point_of_the_projection_set(fit_intercept):
 
 def test_fits_through_the_trainer_on_fewer_samples_than_dimensions():
     simulation = regression.simulate(
-        _sparse(1.0, 200), 0.0, regression.intervals((0.0, INF)), 100, seed=4
+        _sparse(1.0, 200), 0.0, oracle.Intervals((0.0, INF)), 100, seed=4
     )
     model = truncated_lasso_regression.TruncatedLassoRegression(
         simulation.phi, simulation.alpha, hyperparameters={"iterations": 50}
@@ -239,13 +240,13 @@ def test_fits_through_the_trainer_on_fewer_samples_than_dimensions():
 def test_rejects_nonpositive_penalties_and_variances(options, match):
     with pytest.raises(ValueError, match=match):
         truncated_lasso_regression.TruncatedLassoRegression(
-            regression.intervals((0.0, INF)), 0.5, **options
+            oracle.Intervals((0.0, INF)), 0.5, **options
         )
 
 
 def test_rejects_more_than_one_response():
     model = truncated_lasso_regression.TruncatedLassoRegression(
-        regression.intervals((0.0, INF)), 0.5
+        oracle.Intervals((0.0, INF)), 0.5
     )
     with pytest.raises(ValueError, match="y shaped"):
         model.fit(ch.randn(10, 20), ch.randn(10, 2))
