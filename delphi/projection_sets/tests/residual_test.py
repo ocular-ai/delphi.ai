@@ -48,27 +48,31 @@ def test_an_empty_set_cannot_be_projected_onto():
         ball.project(ch.ones(3, 1, dtype=ch.float64))
 
 
-@pytest.mark.parametrize("entries", [2**24, 0], ids=["quadratic", "direct"])
-def test_the_spectral_set_bounds_every_output_at_its_own_variance(entries):
-    """The reweighted covariance's whitened spectrum is computed by hand."""
-    generator = ch.Generator().manual_seed(0)
-    X = ch.randn(200, 2, dtype=ch.float64, generator=generator)
-    noise = ch.randn(200, 2, dtype=ch.float64, generator=generator)
-    truth = ch.tensor([[1.0, -1.0], [0.5, 2.0]], dtype=ch.float64)
-    variance = ch.tensor([1.0, 4.0], dtype=ch.float64)
-    y = X @ truth + noise * variance.sqrt()
+def _spectral_set(dtype: ch.dtype, entries: int = 0) -> residual.ResidualSpectralSet:
+    """Return ``{|w_1 - 1| <= 2, |w_2 - 1| <= 4}``.
 
-    def largest(weight: ch.Tensor, output: int) -> float:
-        squares = (y - X @ weight)[:, output].pow(2) / variance[output]
-        ratio = ch.linalg.solve(X.T @ X, (X * squares[:, None]).T @ X)  # pylint: disable=not-callable
-        return float(ch.linalg.eigvals(ratio).real.max())  # pylint: disable=not-callable
-
-    radius = 3.0
-    shifted = truth + ch.tensor([[0.0, 6.0], [0.0, 0.0]])
-    assert max(largest(truth, 0), largest(truth, 1), largest(shifted, 0)) < radius
-    assert largest(shifted, 1) > radius
-    spectral = residual.ResidualSpectralSet(
-        X, y, variance, radius, truth, max_quadratic_entries=entries
+    On a design of ones, output k's constraint is ``(1 - w_k)^2 / sigma_k^2 <= r``.
+    """
+    return residual.ResidualSpectralSet(
+        ch.ones(9, 1),
+        ch.ones(9, 2),
+        noise_var=ch.tensor([1.0, 4.0]),
+        radius=4.0,
+        anchor=ch.ones(1, 2),
+        dtype=dtype,
+        max_quadratic_entries=entries,
     )
-    assert spectral.contains(truth)
-    assert not spectral.contains(shifted)
+
+
+@pytest.mark.parametrize("entries", [2**24, 0], ids=["quadratic", "direct"])
+def test_the_spectral_set_bounds_each_output(entries):
+    spectral = _spectral_set(ch.float32, entries)
+    assert spectral.contains(ch.tensor([[2.9, 4.9]]))
+    assert not spectral.contains(ch.tensor([[3.1, 1.0]]))
+    assert not spectral.contains(ch.tensor([[1.0, 5.1]]))
+
+
+def test_the_spectral_set_computes_in_its_dtype_not_the_datas():
+    """Float32 cannot tell 3 + 1e-9 from the boundary, 3."""
+    spectral = _spectral_set(ch.float64)
+    assert not spectral.contains(ch.tensor([[3.0 + 1e-9, 1.0]], dtype=ch.float64))

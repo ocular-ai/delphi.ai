@@ -573,6 +573,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
             variance,
             radius,
             anchor,
+            self.dtype,
             self.hp.weight_bound,
             bisection_steps=self.hp.bisection_steps,
             max_quadratic_entries=self.hp.max_quadratic_entries,

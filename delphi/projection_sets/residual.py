@@ -101,7 +101,7 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
     ||w|| <= B}``, in the Loewner order. In coordinates where
     ``sum_i x_i x_i^T`` is the identity the first constraint bounds the
     largest eigenvalue of ``sum_i rho_i^2 u_i u_i^T`` by r. ``rho_i`` is
-    linear in ``v = (-w, 1)``, so that matrix is ``sum_pq v_p v_q Q_pq`` for
+    linear in ``v = (w, -1)``, so that matrix is ``sum_pq v_p v_q Q_pq`` for
     a tensor Q summed over the data once, and a membership test costs
     O(d^4) instead of O(n d^2) whenever d^2 is below n and Q fits in memory.
     With several outputs the first constraint holds for each one.
@@ -119,6 +119,7 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
         noise_var: Union[float, ch.Tensor],
         radius: float,
         anchor: ch.Tensor,
+        dtype: ch.dtype,
         bound: Optional[float] = None,
         bisection_steps: int = 40,
         max_quadratic_entries: int = 2**24,
@@ -131,6 +132,8 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
             noise_var: Known noise variance sigma^2, shared or shaped (k,).
             radius: The set's r.
             anchor: Weight of shape (d, k) to retract towards.
+            dtype: The dtype of the O(n d^2) test, whatever the data's; the
+                quadratic form is float64.
             bound: The set's B, or None for no ball.
             bisection_steps: As ``ProjectionSet``.
             max_quadratic_entries: Largest precomputed quadratic form, in
@@ -139,13 +142,11 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
         """
         super().__init__(anchor, radius, bisection_steps)
         self.bound = bound
-        scale = ch.as_tensor(noise_var, dtype=y.dtype).sqrt()
+        X, y = X.to(dtype), y.to(dtype)  # pylint: disable=invalid-name
+        self._scale: ch.Tensor = ch.as_tensor(noise_var, dtype=dtype).sqrt()
         chol = ch.linalg.cholesky(X.T @ X)  # pylint: disable=not-callable
         whitened = ch.linalg.solve_triangular(chol, X.T, upper=False).T  # pylint: disable=not-callable
-        joint = ch.cat([-X, y], dim=1)
-        # The rows of each output's v that pick out its own response.
-        self._responses: ch.Tensor = ch.eye(y.size(1), dtype=y.dtype) / scale
-        self._scale: ch.Tensor = scale
+        joint = ch.cat([X, y / self._scale], dim=1)
         self._direct: Optional[tuple[ch.Tensor, ch.Tensor]] = None
         self._quadratic: Optional[ch.Tensor] = None
         entries = (joint.size(1) * X.size(1)) ** 2
@@ -160,7 +161,9 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
     def contains(self, weight: ch.Tensor) -> bool:
         if self.bound is not None and float(weight.norm()) > self.bound:
             return False
-        v = ch.cat([weight / self._scale, self._responses])
+        # A column per output: joint @ v is (X w - y) / sigma.
+        scaled = weight.to(self._scale.dtype) / self._scale
+        v = ch.cat([scaled, -ch.eye(weight.size(1), dtype=scaled.dtype)])
         if self._quadratic is not None:
             v = v.double()
             weighted = ch.einsum("pk,qk,pqab->kab", v, v, self._quadratic)
