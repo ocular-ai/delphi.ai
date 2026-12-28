@@ -154,7 +154,9 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
             weight: The start, shaped (d + 1, k), in the descent's
                 coordinates.
         """
-        self.register_parameter("weight", nn.Parameter(weight.clone()))
+        # torch flattens parameters by view, which a transposed start rejects.
+        start = weight.clone(memory_format=ch.contiguous_format)
+        self.register_parameter("weight", nn.Parameter(start))
 
     def _constrained_projection_set(
         self,

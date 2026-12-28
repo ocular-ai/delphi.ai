@@ -126,6 +126,23 @@ def test_truncated_gaussian_nll_without_truncation_is_the_gaussian_nll():
     assert ch.allclose(loss, expected, atol=1e-6), (loss, expected)
 
 
+def test_truncated_gaussian_nll_counts_a_joint_mass_once():
+    """At the mean, S = (0, inf)^2 has mass 1/4 and the density is 1 / (2 pi)."""
+    zeros = ch.zeros(1, 2)
+    sampler = sampling.GaussianRejectionSampler(num_samples=200000)
+    with ch.random.fork_rng():
+        ch.manual_seed(0)
+        loss = losses.TruncatedGaussianNLL.apply(
+            zeros,
+            zeros,
+            lambda z: (z > 0.0).all(-1, keepdim=True),
+            1.0,
+            sampler,
+            0.0,
+        )
+    ch.testing.assert_close(loss, ch.tensor([0.25]).log(), atol=0.02, rtol=0.0)
+
+
 def _natural_nll(eta: ch.Tensor, lambda_: ch.Tensor, targ: ch.Tensor) -> ch.Tensor:
     """Return the closed-form NLL in ``(v^T x, lambda)`` given ``z > 0``."""
     pred = eta / lambda_

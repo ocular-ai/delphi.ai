@@ -682,6 +682,27 @@ def test_a_generator_repeats_the_fit_and_leaves_the_global_rng():
     assert ch.equal(state, ch.random.get_rng_state())
 
 
+@pytest.mark.parametrize(
+    "noise_var", [1.0, ch.tensor([1.0, 4.0])], ids=["shared", "per_output"]
+)
+def test_two_outputs_of_known_variance(noise_var):
+    generator = ch.Generator().manual_seed(0)
+    X = ch.randn(8000, 2, generator=generator)  # pylint: disable=invalid-name
+    truth = ch.tensor([[1.0, -1.0], [0.5, 2.0]])
+    noise = ch.randn(8000, 2, generator=generator) * ch.as_tensor(noise_var).sqrt()
+    y = X @ truth + noise
+    kept = (y > 0.0).all(1)
+    model = truncated_linear_regression.TruncatedLinearRegression(
+        lambda z: (z > 0.0).all(-1, keepdim=True),
+        float(kept.float().mean()),
+        noise_var=noise_var,
+        fit_intercept=False,
+        hyperparameters={"optimizer": "newton"},
+    ).fit(X[kept], y[kept])
+    assert (model.emp_coef_ - truth.T).abs().max() > 0.3
+    ch.testing.assert_close(model.coef_, truth.T, atol=0.15, rtol=0.0)
+
+
 def test_dependent_step_is_an_online_newton_step():
     """One step is ``W - eta Sigma_1^-1 x (x^T W - y)^T``, with ``Sigma_1 = Sigma_0 + x x^T``.
 

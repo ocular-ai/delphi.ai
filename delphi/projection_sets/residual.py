@@ -2,7 +2,7 @@
 """Sets that bound a linear model's residuals on its training data."""
 
 import math
-from typing import Optional, cast
+from typing import Optional, Union, cast
 
 import torch as ch
 
@@ -104,6 +104,7 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
     linear in ``v = (-w, 1)``, so that matrix is ``sum_pq v_p v_q Q_pq`` for
     a tensor Q summed over the data once, and a membership test costs
     O(d^4) instead of O(n d^2) whenever d^2 is below n and Q fits in memory.
+    With several outputs the first constraint holds for each one.
 
     Attributes:
         radius: The set's r, bounding the residual-weighted covariance
@@ -115,7 +116,7 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
         self,
         X: ch.Tensor,  # pylint: disable=invalid-name
         y: ch.Tensor,
-        noise_var: float,
+        noise_var: Union[float, ch.Tensor],
         radius: float,
         anchor: ch.Tensor,
         bound: Optional[float] = None,
@@ -126,10 +127,10 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
 
         Args:
             X: Design matrix, shaped (n, d).
-            y: Responses, shaped (n, 1).
-            noise_var: Known noise variance sigma^2.
+            y: Responses, shaped (n, k).
+            noise_var: Known noise variance sigma^2, shared or shaped (k,).
             radius: The set's r.
-            anchor: Weight of shape (d, 1) to retract towards.
+            anchor: Weight of shape (d, k) to retract towards.
             bound: The set's B, or None for no ball.
             bisection_steps: As ``ProjectionSet``.
             max_quadratic_entries: Largest precomputed quadratic form, in
@@ -138,14 +139,17 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
         """
         super().__init__(anchor, radius, bisection_steps)
         self.bound = bound
-        scale = math.sqrt(noise_var)
+        scale = ch.as_tensor(noise_var, dtype=y.dtype).sqrt()
         chol = ch.linalg.cholesky(X.T @ X)  # pylint: disable=not-callable
         whitened = ch.linalg.solve_triangular(chol, X.T, upper=False).T  # pylint: disable=not-callable
-        joint = ch.cat([-X, y], dim=1) / scale
+        joint = ch.cat([-X, y], dim=1)
+        # The rows of each output's v that pick out its own response.
+        self._responses: ch.Tensor = ch.eye(y.size(1), dtype=y.dtype) / scale
+        self._scale: ch.Tensor = scale
         self._direct: Optional[tuple[ch.Tensor, ch.Tensor]] = None
         self._quadratic: Optional[ch.Tensor] = None
-        entries = ((X.size(1) + 1) * X.size(1)) ** 2
-        if (X.size(1) + 1) ** 2 <= X.size(0) and entries <= max_quadratic_entries:
+        entries = (joint.size(1) * X.size(1)) ** 2
+        if joint.size(1) ** 2 <= X.size(0) and entries <= max_quadratic_entries:
             whitened, joint = whitened.double(), joint.double()
             self._quadratic = ch.einsum(
                 "np,nq,na,nb->pqab", joint, joint, whitened, whitened
@@ -156,11 +160,15 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
     def contains(self, weight: ch.Tensor) -> bool:
         if self.bound is not None and float(weight.norm()) > self.bound:
             return False
-        v = ch.cat([weight.flatten(), ch.ones(1)])
+        v = ch.cat([weight / self._scale, self._responses])
         if self._quadratic is not None:
             v = v.double()
-            weighted = ch.einsum("p,q,pqab->ab", v, v, self._quadratic)
+            weighted = ch.einsum("pk,qk,pqab->kab", v, v, self._quadratic)
         else:
             joint, whitened = cast(tuple[ch.Tensor, ch.Tensor], self._direct)
-            weighted = (whitened * (joint @ v)[:, None].pow(2)).T @ whitened
-        return float(ch.linalg.eigvalsh(weighted)[-1]) <= cast(float, self.radius)  # pylint: disable=not-callable
+            squares = (joint @ v).pow(2)
+            weighted = ch.stack(
+                [(whitened * square[:, None]).T @ whitened for square in squares.T]
+            )
+        largest = ch.linalg.eigvalsh(weighted)[:, -1].max()  # pylint: disable=not-callable
+        return float(largest) <= cast(float, self.radius)
