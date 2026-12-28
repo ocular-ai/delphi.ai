@@ -284,6 +284,19 @@ def test_scaled_moments_are_the_set_s_rescaled():
     assert not oracle.Scaled(lambda z: z > 0, 2.0).has_gaussian_moments
 
 
+def test_a_scaled_set_takes_a_scale_for_each_output():
+    scales = ch.tensor([2.0, 0.5], dtype=ch.float64)
+    loc = ch.tensor([[0.4, -1.0], [0.1, 0.3], [2.0, 1.0]], dtype=ch.float64)
+    variance = ch.tensor([1.3, 0.7], dtype=ch.float64)
+    joint = oracle.Scaled(_UNION, scales).gaussian_moments(loc, variance, 4)
+    for output in range(2):
+        alone = oracle.Scaled(_UNION, float(scales[output])).gaussian_moments(
+            loc[:, output], variance[output], 4
+        )
+        ch.testing.assert_close(joint.mean[:, output], alone.mean)
+        ch.testing.assert_close(joint.central[..., output], alone.central)
+
+
 def test_half_space_and_box_admit_their_points():
     x = ch.tensor([[1.0, 1.0], [-1.0, 0.5], [0.2, 3.0]])
     half_space = oracle.HalfSpace(ch.tensor([1.0, 1.0]), 1.0)

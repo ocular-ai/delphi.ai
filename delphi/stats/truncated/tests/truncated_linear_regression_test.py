@@ -786,13 +786,15 @@ def test_a_generator_repeats_the_fit_and_leaves_the_global_rng():
 
 
 def test_a_nonpositive_precision_has_infinite_loss():
-    """So Newton halves a step that overshoots it, and no draw is wasted."""
-    simulation = regression.simulate([1.0], 0.5, lambda z: z > 0.0, 200)
+    """One output's is enough, so Newton halves a step that overshoots it."""
+    generator = ch.Generator().manual_seed(0)
+    X = ch.randn(200, 1, generator=generator)  # pylint: disable=invalid-name
+    y = X + ch.randn(200, 2, generator=generator)
     model = truncated_linear_regression.TruncatedLinearRegression(
-        simulation.phi, simulation.alpha, hyperparameters={"iterations": 1}
-    ).fit(simulation.X, simulation.y)
+        oracle.Intervals((-INF, INF)), 1.0, hyperparameters={"iterations": 1}
+    ).fit(X, y)
     with ch.no_grad():
-        model.weight[-1] = -1.0
+        model.weight[-1] = ch.tensor([-1.0, 2.0])
     assert model.evaluate()["loss"] == INF
 
 

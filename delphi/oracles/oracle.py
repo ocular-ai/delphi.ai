@@ -339,7 +339,7 @@ class Scaled(Oracle):
 
         Args:
             oracle: The set S.
-            scale: The factor, positive.
+            scale: The factor, positive, shared or one for each output.
         """
         self.oracle = oracle
         self.scale = scale
@@ -362,12 +362,13 @@ class Scaled(Oracle):
         moments = oracle.gaussian_moments(
             loc.double() * scale, ch.as_tensor(variance).double() * scale**2, order
         )
-        powers = scale ** ch.arange(2, order + 1, dtype=ch.float64)
-        central = moments.central
+        # The moments' orders lead, so a scale for each output broadcasts.
+        orders = ch.arange(2, order + 1, dtype=ch.float64)
+        powers = scale ** orders.reshape(-1, *[1] * loc.dim())
         return GaussianMoments(
             log_mass=moments.log_mass,
             mean=moments.mean / scale,
-            central=central / powers.reshape(-1, *[1] * (central.dim() - 1)),
+            central=moments.central / powers,
         )
 
 
