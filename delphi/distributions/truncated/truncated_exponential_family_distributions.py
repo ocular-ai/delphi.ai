@@ -591,9 +591,15 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return _required(self._budget, "the draw budget")
 
     def training_state(self) -> dict:
-        """Return the draws of the last step and the decrement before it."""
-        budget = self._draw_budget
-        return {"draws": budget.draws, "last_decrement": budget.last_decrement}
+        """Return the draws of the last step and the decrement before it.
+
+        Only Newton measures a decrement. Under another optimizer the draws
+        stay at ``num_samples`` and the decrement at infinity.
+        """
+        return {
+            "draws": self._draw_budget.draws,
+            "last_decrement": self._draw_budget.last_decrement,
+        }
 
     def load_training_state(self, state: dict) -> None:
         """Take back what ``training_state`` returned."""
