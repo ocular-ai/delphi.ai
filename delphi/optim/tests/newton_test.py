@@ -313,14 +313,22 @@ def test_named_parameters_take_a_joint_step_and_restore_the_diagnostics():
     assert restored.diagnostics == optimizer.diagnostics
 
 
-def test_roundoff_near_zero_in_float32_covariance_is_symmetrized():
+def test_roundoff_of_a_long_float32_sum_is_symmetrized():
     point, optimizer, closure = _quadratic(
         ch.zeros(2), damping_threshold=math.inf, ridge=0.0
     )
-    eps = ch.finfo(ch.float32).eps
-    optimizer.hessian = lambda _: ch.tensor([[1.0, eps], [-eps, 1.0]])
+    # A covariance summed over many rows is off by many times eps.
+    roundoff = 100 * ch.finfo(ch.float32).eps
+    optimizer.hessian = lambda _: ch.tensor([[1.0, roundoff], [-roundoff, 1.0]])
     optimizer.step(closure)
     ch.testing.assert_close(point, _B.float())
+
+
+def test_an_asymmetric_hessian_is_an_error():
+    _, optimizer, closure = _quadratic(ch.zeros(2))
+    optimizer.hessian = lambda _: ch.tensor([[1.0, 0.01], [0.0, 1.0]])
+    with pytest.raises(errors.EstimationError, match="symmetric"):
+        optimizer.step(closure)
 
 
 def test_backtracks_from_a_step_that_raises_the_loss():

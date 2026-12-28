@@ -230,8 +230,6 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         # Each fit starts a new sampling budget. A warm start uses exact moments.
         self._budget: Optional[draw_budget.DrawBudget] = None
         self._warm_starting: bool = False
-        # Whether the current step has grown the draws, which one may do once.
-        self._draws_grown: bool = False
 
     @property
     def emp_theta(self) -> ch.Tensor:
@@ -593,12 +591,20 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         return _required(self._budget, "the draw budget")
 
     def training_state(self) -> dict:
-        """Return the draws the next step uses."""
-        return {"draws": self._draw_budget.draws}
+        """Return the draws of the last step and the decrement before it.
+
+        Only Newton measures a decrement. Under another optimizer the draws
+        stay at ``num_samples`` and the decrement at infinity.
+        """
+        return {
+            "draws": self._draw_budget.draws,
+            "last_decrement": self._draw_budget.last_decrement,
+        }
 
     def load_training_state(self, state: dict) -> None:
         """Take back what ``training_state`` returned."""
         self._draw_budget.draws = state["draws"]
+        self._draw_budget.last_decrement = state["last_decrement"]
         self._bind_criterion()
 
     def decrement_tolerance(self) -> float:
@@ -824,7 +830,7 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
 
     def step_pre_hook(self, optimizer, args, kwargs) -> None:
         super().step_pre_hook(optimizer, args, kwargs)
-        self._draws_grown = False
+        self._grow_draws(optimizer)
         self._domain_set = domain.DomainSet(
             self.theta.detach().clone(),
             self._constraints,
@@ -837,23 +843,18 @@ class TruncatedExponentialFamilyDistribution(  # pylint: disable=too-many-instan
         with ch.no_grad():
             domain_set = _required(self._domain_set, "the step's domain set")
             self._write_theta(domain_set.project(self.theta))
-        self._grow_draws(optimizer)
-
-    def post_projection_hook(self, optimizer) -> None:
-        """Grow the draws once their noise dominates the step kept."""
-        super().post_projection_hook(optimizer)
-        self._grow_draws(optimizer)
 
     def _grow_draws(self, optimizer: optim.Optimizer) -> None:
-        """Give the next step more draws if noise dominated this one."""
+        """Give this step more draws if noise dominated the last one.
+
+        Waiting until now measures only what a projection kept of that step.
+        """
         decrement = self.squared_decrement(optimizer)
         if (
             decrement is not None
             and not self._warm_starting
-            and not self._draws_grown
             and self._draw_budget.grow(decrement, self.theta.numel())
         ):
-            self._draws_grown = True
             self._bind_criterion()
 
     def project_parameters(self, project: Callable[[ch.Tensor], ch.Tensor]) -> None:

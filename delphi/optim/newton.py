@@ -33,8 +33,8 @@ def _factor(hessian: ch.Tensor, ridge: float) -> tuple[ch.Tensor, bool]:
     """Return a Cholesky factor and whether curvature needed a second shift."""
     if not bool(ch.isfinite(hessian).all()):
         raise errors.EstimationError("Newton received a nonfinite Hessian.")
-    # Covariance reductions can round differently on either side of zero.
-    tolerance = 8 * ch.finfo(hessian.dtype).eps * hessian.abs().max()
+    # A long sum's rounding error varies by CPU, so allow far more than eps.
+    tolerance = math.sqrt(ch.finfo(hessian.dtype).eps) * hessian.abs().max()
     if (hessian - hessian.T).abs().max() > tolerance:
         raise errors.EstimationError("Newton requires a symmetric Hessian.")
     matrix = 0.5 * hessian + 0.5 * hessian.T

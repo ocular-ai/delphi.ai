@@ -1,6 +1,8 @@
 # Author: pstefanou12@
 """Tests for the step rule shared by the truncated exponential families."""
 
+import math
+
 import pytest
 import torch as ch
 from torch import distributions
@@ -85,29 +87,37 @@ def test_a_newton_fit_converges_on_the_boundary_of_its_projection_set(dims):
     assert final.convergence is not None and final.convergence.converged
 
 
+def _fit_exponential(
+    optimizer: str, iterations: int
+) -> truncated_exponential.TruncatedExponential:
+    """Fit 200 rows from 100 draws a step, which Newton may grow to 400."""
+    model = truncated_exponential.TruncatedExponential(
+        lambda z: z[:, 0] > 0.0,
+        hyperparameters={
+            "optimizer": optimizer,
+            "iterations": iterations,
+            "num_samples": 100,
+            "max_draws": 2.5,
+        },
+        generator=ch.Generator().manual_seed(0),
+    )
+    rows = ch.empty(200, 1).exponential_(generator=ch.Generator().manual_seed(1))
+    return model.fit(rows)
+
+
 def test_a_resumed_fit_keeps_the_draws_it_had_grown():
     """Restarting at the first count would change every later estimate."""
+    saved = _fit_exponential("newton", iterations=5).training_state()
+    resumed = _fit_exponential("newton", iterations=1)
+    assert saved["draws"] > resumed.training_state()["draws"]
+    resumed.load_training_state(saved)
+    assert resumed.criterion_params[4] == saved["draws"]
+    assert resumed.training_state() == saved
 
-    def model() -> truncated_exponential.TruncatedExponential:
-        fitted = truncated_exponential.TruncatedExponential(
-            lambda z: z[:, 0] > 0.0,
-            hyperparameters={
-                "optimizer": "newton",
-                "iterations": 1,
-                "num_samples": 100,
-                "max_draws": 2.5,
-            },
-            generator=ch.Generator().manual_seed(0),
-        )
-        rows = ch.empty(200, 1).exponential_(generator=ch.Generator().manual_seed(1))
-        return fitted.fit(rows)
 
-    saved = model().training_state()
-    # 2.5 draws for each of the 160 training rows is the cap.
-    assert 100 <= saved["draws"] <= 400
-    resumed = model()
-    resumed.load_training_state({**saved, "draws": 321})
-    assert resumed.criterion_params[4] == 321
+def test_an_optimizer_without_a_decrement_never_grows_the_draws():
+    state = _fit_exponential("sgd", iterations=5).training_state()
+    assert state == {"draws": 100, "last_decrement": math.inf}
 
 
 def test_newton_curvature_draws_do_not_change_the_gradient_budget(monkeypatch):
@@ -137,8 +147,7 @@ def test_newton_curvature_draws_do_not_change_the_gradient_budget(monkeypatch):
     )
     model.fit(samples)
     assert budgets == [28]
-    # A single update may double the next gradient budget at the noise floor.
-    assert model.criterion_params[4] in (5, 10)
+    assert model.criterion_params[4] == 5
     assert model._preconditioner is None  # pylint: disable=protected-access
     assert ch.isfinite(model.theta).all()
 

@@ -713,13 +713,6 @@ class DelphiModel(nn.Module, Generic[base.ConfigT]):  # pylint: disable=too-many
     ) -> None:  # pylint: disable=unused-argument
         """Hook called after each optimizer step."""
 
-    def post_projection_hook(self, optimizer: optim.Optimizer) -> None:  # pylint: disable=unused-argument
-        """Hook called after a projection moved the parameters.
-
-        It follows ``step_post_hook``, once the optimizer's measurements
-        describe the step the projection kept.
-        """
-
     def post_epoch_hook(
         self, epoch: int, is_train: bool, loss: Optional[ch.Tensor]
     ) -> None:  # pylint: disable=unused-argument
