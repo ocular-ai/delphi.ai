@@ -27,18 +27,6 @@ _BLOCK = 100_000
 _BLOCK_ENTRIES = 10_000_000
 
 
-def intervals(*bounds: tuple[float, float]) -> Callable:
-    """Return an oracle admitting the union of the open (a, b) intervals."""
-
-    def phi(z):
-        kept = ch.zeros_like(z, dtype=ch.bool)
-        for low, high in bounds:
-            kept |= (z > low) & (z < high)
-        return kept
-
-    return phi
-
-
 @dataclasses.dataclass(frozen=True)
 class Simulation:  # pylint: disable=too-many-instance-attributes
     """A truncated regression sample and the parameters that produced it.

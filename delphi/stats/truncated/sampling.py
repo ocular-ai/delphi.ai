@@ -8,10 +8,12 @@ its own generator while it trains (``delphi.sampling.rng.fork``).
 import abc
 from collections.abc import Callable
 import dataclasses
-from typing import Optional
+from typing import Optional, cast
 
 import torch as ch
 from torch.nn import functional
+
+from delphi.stats.truncated import interval_moments
 
 # Draws per sample a GaussianRejectionSampler may take to collect
 # min_accepted; a sample whose survival mass is below
@@ -33,6 +35,11 @@ class ConditionalMoments:
             not requested.
         third_moment: ``E[z^3 | S]``, as second_moment.
         fourth_moment: ``E[z^4 | S]``, as second_moment.
+        central: ``E[(z - E[z | S])^j | S]`` for j from 2 to the highest
+            order requested, stacked first, in place of the raw moments
+            above from a sampler that knows them; else None.
+        log_mass: ``log P(z in S)``, from a sampler that knows it where mass
+            underflows; else None.
     """
 
     mass: ch.Tensor
@@ -40,6 +47,30 @@ class ConditionalMoments:
     second_moment: Optional[ch.Tensor] = None
     third_moment: Optional[ch.Tensor] = None
     fourth_moment: Optional[ch.Tensor] = None
+    central: Optional[ch.Tensor] = None
+    log_mass: Optional[ch.Tensor] = None
+
+    def variance(self) -> ch.Tensor:
+        """Return ``Var[z | S]``; needs the second moment."""
+        if self.central is not None:
+            return self.central[0]
+        return cast(ch.Tensor, self.second_moment) - self.mean.pow(2)
+
+    def mean_square_covariance(self) -> ch.Tensor:
+        """Return ``Cov[z, z^2 | S]``; needs the third moment."""
+        if self.central is not None:
+            return self.central[1] + 2.0 * self.mean * self.central[0]
+        second = cast(ch.Tensor, self.second_moment)
+        return cast(ch.Tensor, self.third_moment) - self.mean * second
+
+    def square_variance(self) -> ch.Tensor:
+        """Return ``Var[z^2 | S]``; needs the fourth moment."""
+        if self.central is not None:
+            var, third, fourth = self.central[:3]
+            mean = self.mean
+            return fourth + 4.0 * mean * third + 4.0 * mean.pow(2) * var - var.pow(2)
+        second = cast(ch.Tensor, self.second_moment)
+        return cast(ch.Tensor, self.fourth_moment) - second.pow(2)
 
 
 class GaussianSampler(abc.ABC):
@@ -101,6 +132,31 @@ class UntruncatedGaussianMoments(GaussianSampler):
                 if fourth_moment
                 else None
             ),
+        )
+
+
+class ClosedFormGaussianSampler(GaussianSampler):
+    """The exact moments on a union of intervals.
+
+    phi must satisfy ``interval_moments.has_closed_form``.
+    """
+
+    def moments(
+        self,
+        loc: ch.Tensor,
+        noise_var: ch.Tensor,
+        phi: Callable,
+        second_moment: bool = False,
+        fourth_moment: bool = False,
+    ) -> ConditionalMoments:
+        order = 4 if fourth_moment else 2 if second_moment else 1
+        variance = ch.as_tensor(noise_var, dtype=ch.float64).expand_as(loc)
+        exact = interval_moments.gaussian_moments(phi, loc, variance, order)
+        return ConditionalMoments(
+            mass=exact.log_mass.exp(),
+            mean=exact.mean,
+            central=exact.central,
+            log_mass=exact.log_mass,
         )
 
 

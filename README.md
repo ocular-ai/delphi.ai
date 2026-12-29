@@ -470,18 +470,17 @@ toward the set. All models live in `delphi.stats`.
 | `TruncatedMultinomialLogisticRegression` | [`truncated_multinomial_logistic_regression`](delphi/stats/truncated/truncated_multinomial_logistic_regression.py) | [Classification](#classification) |
 
 ```python
+import math
+
 import torch as ch
 
+from delphi.oracles import oracle
 from delphi.stats.truncated import truncated_linear_regression
 
 X = ch.randn(20000, 10)
 y = X @ ch.ones(10, 1) + 0.5 + ch.randn(20000, 1)
 
-
-def phi(z):
-    return z > 4.0
-
-
+phi = oracle.Intervals((4.0, math.inf))
 kept = phi(y).flatten()
 model = truncated_linear_regression.TruncatedLinearRegression(
     phi, kept.float().mean().item(), noise_var=1.0
@@ -494,7 +493,13 @@ print(model.summary())
 ```
 
 - **`phi` sees the response**, shaped `(n, m, 1)`, and returns a mask or a
-  survival probability.
+  survival probability. `oracle.Intervals`, a union of intervals, gives the
+  conditional moments in closed form; any other `phi` has them sampled.
+- **The fit is Newton's method** on the full sample, from the OLS fit: the
+  truncated NLL is convex in `w`, and for a learned variance in
+  `(w / sigma^2, 1 / sigma^2)`. `converged_` tells whether it converged
+  within its step budget. `hyperparameters={"optimizer": "sgd"}` runs the
+  papers' projected SGD instead.
 - **`alpha`** sets the projection radius `r* = 4 log(2 / alpha) + 7`, unless
   the `radius` hyperparameter is given. Pass `None` when it is unknown: the
   radius then grows by `rate` each phase until the projection stops binding.
@@ -513,7 +518,8 @@ print(model.summary())
   carried to `(w, sigma^2)` by the delta method, for a learned one.
   `summary()` lists the 95% intervals. Dependent data has none.
 - **`sampler`** estimates `P(z in S)` and the conditional moments for the
-  loss; rejection sampling by default.
+  loss; by default the closed form where `phi` has one, and rejection
+  sampling otherwise.
 - **`dependent=True`** learns a linear dynamical system
   `x_{t+1} = A x_t + b + w_t` from one trajectory observed only where `phi`
   admits the state. Pass the pairs `(x_t, x_{t+1})` with both states
@@ -702,9 +708,11 @@ model supplies its criterion from `delphi/stats/truncated/losses.py`
 the `ProjectionSet` base, whose `project` bisects towards the set's anchor
 for a set that defines only `contains`, and one module per set.
 
-Truncation sets are plain callables. `delphi/oracles/oracle.py` holds the stateful
-ones: `Identity`, which admits every sample, and `RecoveredSet`, the set an
-unknown-truncation fit implies. The Hermite polynomials that fit uses live
+Truncation sets are plain callables. `delphi/oracles/oracle.py` holds the ones
+with structure or state: `Intervals`, a union of intervals; `HalfSpace` and
+`Box`; `Identity`, which admits every sample; and
+`RecoveredSet`, the set an unknown-truncation fit implies. The Hermite
+polynomials that fit uses live
 in `delphi/torchnomials/`.
 
 ### Polynomials

@@ -1,5 +1,7 @@
 # Author: pstefanou12@
-"""Tests for the stateful truncation sets."""
+"""Tests for the truncation sets."""
+
+import math
 
 import pytest
 import torch as ch
@@ -168,3 +170,44 @@ def test_a_threshold_rejects_another_config_at_construction():
         oracle.PolynomialThreshold(
             hermite.Hermite(2, 2), hyperparameters=linear.LassoConfig()
         )
+
+
+_UNION = oracle.Intervals((-math.inf, -3.0), (-1.5, -0.5), (1.0, math.inf))
+
+
+def test_intervals_and_the_equivalent_lambda_agree_as_oracles():
+    bounds = [(-math.inf, -3.0), (-1.5, -0.5), (1.0, math.inf)]
+
+    def phi(z):
+        kept = ch.zeros_like(z, dtype=ch.bool)
+        for low, high in bounds:
+            kept |= (z > low) & (z < high)
+        return kept
+
+    z = ch.cat(
+        [
+            4.0 * ch.randn(50, 7, 1),
+            ch.tensor([-3.0, -1.5, 1.0]).expand(50, 3)[..., None],
+        ],
+        1,
+    )
+    assert ch.equal(oracle.Intervals(*bounds)(z), phi(z))
+
+
+@pytest.mark.parametrize("bounds", [[(1.0, 1.0)], [(0.0, 2.0), (1.0, 3.0)], []])
+def test_intervals_reject_empty_and_overlapping_ones(bounds):
+    with pytest.raises(errors.InvalidArgumentValueError):
+        oracle.Intervals(*bounds)
+
+
+def test_a_scaled_set_tests_the_scaled_point():
+    z = ch.linspace(-3.0, 3.0, 101)
+    assert ch.equal(oracle.Scaled(_UNION, 2.0)(z), _UNION(2.0 * z))
+
+
+def test_half_space_and_box_admit_their_points():
+    x = ch.tensor([[1.0, 1.0], [-1.0, 0.5], [0.2, 3.0]])
+    half_space = oracle.HalfSpace(ch.tensor([1.0, 1.0]), 1.0)
+    box = oracle.Box(ch.tensor([-1.0, 0.0]), ch.tensor([1.0, 2.0]))
+    assert half_space(x).tolist() == [True, False, True]
+    assert box(x).tolist() == [True, True, False]

@@ -1,8 +1,9 @@
 # Author: pstefanou12@
 """Tests for truncated linear regression.
 
-Each truncation-set case runs twice on the shared harness: with the noise
-variance given, and with it learned (``noise_var=None``). Each tolerance is
+Each truncation-set case runs on the shared harness with the noise variance
+given and with it learned (``noise_var=None``), by Newton and by projected
+SGD. Each tolerance is
 about twice the error of the exact truncated MLE on the same sample,
 measured with the closed-form NLL, over the weight alone when the variance is
 known and over (weight, variance) when it is not; every estimate lands within
@@ -42,11 +43,12 @@ _VARIANTS = pytest.mark.parametrize(
     "variance_known", [True, False], ids=["known_variance", "unknown_variance"]
 )
 
-# Learning the variance takes these cases past ten seconds.
-_VARIANTS_UNKNOWN_LONG = pytest.mark.parametrize(
-    "variance_known",
-    [True, pytest.param(False, marks=pytest.mark.long)],
-    ids=["known_variance", "unknown_variance"],
+# Newton is the default. Projected SGD takes seconds where it takes milliseconds.
+_OPTIMIZERS = pytest.mark.parametrize(
+    "optimizer", ["newton", pytest.param("sgd", marks=pytest.mark.slow)]
+)
+_OPTIMIZERS_SGD_LONG = pytest.mark.parametrize(
+    "optimizer", ["newton", pytest.param("sgd", marks=pytest.mark.long)]
 )
 
 
@@ -56,6 +58,7 @@ def _fit(  # pylint: disable=too-many-arguments
     known: float,
     unknown: tuple[float, float],
     *,
+    optimizer: str,
     alpha_known: bool = True,
     ols_margin: Optional[float] = 0.5,
     fit_intercept: bool = True,
@@ -67,6 +70,7 @@ def _fit(  # pylint: disable=too-many-arguments
         variance_known: Whether the model is given the noise variance.
         known: The weight's tolerance when the variance is given.
         unknown: The weight's and the variance's tolerances when it is not.
+        optimizer: ``newton`` or ``sgd``.
         alpha_known: Whether the model is given the survival mass.
         ols_margin: As ``regression.assert_recovers``.
         fit_intercept: Whether to fit an intercept.
@@ -76,6 +80,7 @@ def _fit(  # pylint: disable=too-many-arguments
         simulation.alpha if alpha_known else None,
         noise_var=simulation.noise_var if variance_known else None,
         fit_intercept=fit_intercept,
+        hyperparameters={"optimizer": optimizer},
         generator=ch.Generator().manual_seed(0),
     )
     tolerance, variance_tolerance = (known, None) if variance_known else unknown
@@ -112,7 +117,7 @@ def _ill_conditioned_covariates(seed: int) -> regression.Simulation:
     return regression.simulate(
         _ONES_10D,
         0.5,
-        regression.intervals((1.0, INF)),
+        oracle.Intervals((1.0, INF)),
         5000,
         covariance=covariance,
         seed=seed,
@@ -130,38 +135,36 @@ _CORRELATED_2D = ch.tensor([[1.0, 0.5], [0.5, 1.0]])
 # The truncation cases of the regression tests, which the opt-in coverage
 # sweep reuses.
 _CASES: dict[str, Callable[[int], regression.Simulation]] = {
-    "1d_no_truncation": _case([2.0], -1.0, regression.intervals((-INF, INF)), 2000),
-    "1d_left_truncation": _case([2.0], -1.0, regression.intervals((0.0, INF)), 2000),
+    "1d_no_truncation": _case([2.0], -1.0, oracle.Intervals((-INF, INF)), 2000),
+    "1d_left_truncation": _case([2.0], -1.0, oracle.Intervals((0.0, INF)), 2000),
     "1d_left_truncation_no_intercept": _case(
-        [2.0], 0.0, regression.intervals((0.0, INF)), 2000
+        [2.0], 0.0, oracle.Intervals((0.0, INF)), 2000
     ),
-    "1d_right_truncation": _case([2.0], -1.0, regression.intervals((-INF, -1.0)), 2000),
-    "1d_interval": _case([2.0], -1.0, regression.intervals((-1.0, 1.0)), 2000),
+    "1d_right_truncation": _case([2.0], -1.0, oracle.Intervals((-INF, -1.0)), 2000),
+    "1d_interval": _case([2.0], -1.0, oracle.Intervals((-1.0, 1.0)), 2000),
     "1d_union_of_intervals": _case(
-        [2.0], -1.0, regression.intervals((-INF, -3.0), (-1.5, -0.5), (1.0, INF)), 2000
+        [2.0], -1.0, oracle.Intervals((-INF, -3.0), (-1.5, -0.5), (1.0, INF)), 2000
     ),
-    "1d_small_mass": _case([2.0], -1.0, regression.intervals((3.85, INF)), 2000),
+    "1d_small_mass": _case([2.0], -1.0, oracle.Intervals((3.85, INF)), 2000),
     "2d_union_of_intervals": _case(
         [1.0, -1.0],
         0.5,
-        regression.intervals(*_UNION_2D),
+        oracle.Intervals(*_UNION_2D),
         2000,
         covariance=_CORRELATED_2D,
     ),
     "2d_two_sided_tails": _case(
-        [1.0, -1.0], 0.5, regression.intervals((-INF, -1.5), (1.5, INF)), 2000
+        [1.0, -1.0], 0.5, oracle.Intervals((-INF, -1.5), (1.5, INF)), 2000
     ),
-    "10d_left_truncation": _case(
-        _ONES_10D, 0.5, regression.intervals((4.0, INF)), 5000
-    ),
+    "10d_left_truncation": _case(_ONES_10D, 0.5, oracle.Intervals((4.0, INF)), 5000),
     "10d_union_of_intervals": _case(
-        _ONES_10D, 0.5, regression.intervals((-2.0, 0.0), (3.0, INF)), 5000
+        _ONES_10D, 0.5, oracle.Intervals((-2.0, 0.0), (3.0, INF)), 5000
     ),
-    "10d_no_truncation": _case(_ONES_10D, 0.5, regression.intervals((-INF, INF)), 5000),
+    "10d_no_truncation": _case(_ONES_10D, 0.5, oracle.Intervals((-INF, INF)), 5000),
     "100d_union_of_intervals": _case(
         (ch.ones(100) / math.sqrt(10)).tolist(),
         0.5,
-        regression.intervals((-INF, -8.0), (-3.0, 3.0), (8.0, INF)),
+        oracle.Intervals((-INF, -8.0), (-3.0, 3.0), (8.0, INF)),
         20000,
     ),
     "10d_randomized_truncation": _case(_ONES_10D, 0.5, _coin_flip, 5000),
@@ -169,26 +172,26 @@ _CASES: dict[str, Callable[[int], regression.Simulation]] = {
     "10d_rescaled_covariates": _case(
         (1e-3 * ch.ones(10)).tolist(),
         0.5,
-        regression.intervals((4.0, INF)),
+        oracle.Intervals((4.0, INF)),
         5000,
         covariance=1e6 * ch.eye(10),
     ),
     "1d_left_truncation_noise_var_5": _case(
-        [2.0], -1.0, regression.intervals((0.0, INF)), 2000, noise_var=5.0
+        [2.0], -1.0, oracle.Intervals((0.0, INF)), 2000, noise_var=5.0
     ),
     "1d_left_truncation_noise_var_10": _case(
-        [2.0], -1.0, regression.intervals((0.0, INF)), 2000, noise_var=10.0
+        [2.0], -1.0, oracle.Intervals((0.0, INF)), 2000, noise_var=10.0
     ),
     "10d_left_truncation_noise_var_5": _case(
-        _ONES_10D, 0.5, regression.intervals((4.0, INF)), 5000, noise_var=5.0
+        _ONES_10D, 0.5, oracle.Intervals((4.0, INF)), 5000, noise_var=5.0
     ),
     "10d_left_truncation_noise_var_10": _case(
-        _ONES_10D, 0.5, regression.intervals((4.0, INF)), 5000, noise_var=10.0
+        _ONES_10D, 0.5, oracle.Intervals((4.0, INF)), 5000, noise_var=10.0
     ),
     "10d_union_of_intervals_noise_var_10": _case(
         _ONES_10D,
         0.5,
-        regression.intervals((-2.0, 0.0), (3.0, INF)),
+        oracle.Intervals((-2.0, 0.0), (3.0, INF)),
         5000,
         noise_var=10.0,
     ),
@@ -200,9 +203,9 @@ def _simulate(case: str, seed: int = 0) -> regression.Simulation:
     return _CASES[case](seed)
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_1d_no_truncation(variance_known):
+def test_1d_no_truncation(variance_known, optimizer):
     _fit(
         _simulate("1d_no_truncation"),
         variance_known,
@@ -210,72 +213,139 @@ def test_1d_no_truncation(variance_known):
         (0.04, 0.02),
         alpha_known=False,
         ols_margin=None,
+        optimizer=optimizer,
     )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_left_truncation(variance_known):
-    _fit(_simulate("1d_left_truncation"), variance_known, 0.18, (0.31, 0.10))
-
-
-@pytest.mark.long
+@_OPTIMIZERS_SGD_LONG
 @_VARIANTS
-def test_1d_left_truncation_no_intercept(variance_known):
+def test_1d_left_truncation(variance_known, optimizer):
+    _fit(
+        _simulate("1d_left_truncation"),
+        variance_known,
+        0.18,
+        (0.31, 0.10),
+        optimizer=optimizer,
+    )
+
+
+@_OPTIMIZERS
+@_VARIANTS
+def test_1d_left_truncation_no_intercept(variance_known, optimizer):
     simulation = _simulate("1d_left_truncation_no_intercept")
-    _fit(simulation, variance_known, 0.005, (0.02, 0.14), fit_intercept=False)
+    _fit(
+        simulation,
+        variance_known,
+        0.005,
+        (0.02, 0.14),
+        fit_intercept=False,
+        optimizer=optimizer,
+    )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_right_truncation(variance_known):
-    _fit(_simulate("1d_right_truncation"), variance_known, 0.06, (0.05, 0.11))
-
-
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_1d_interval(variance_known):
-    _fit(_simulate("1d_interval"), variance_known, 0.35, (0.54, 0.10))
+def test_1d_right_truncation(variance_known, optimizer):
+    _fit(
+        _simulate("1d_right_truncation"),
+        variance_known,
+        0.06,
+        (0.05, 0.11),
+        optimizer=optimizer,
+    )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_union_of_intervals(variance_known):
-    _fit(_simulate("1d_union_of_intervals"), variance_known, 0.02, (0.02, 0.05))
-
-
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_1d_small_mass(variance_known):
+def test_1d_interval(variance_known, optimizer):
+    _fit(
+        _simulate("1d_interval"),
+        variance_known,
+        0.35,
+        (0.54, 0.10),
+        optimizer=optimizer,
+    )
+
+
+@_OPTIMIZERS_SGD_LONG
+@_VARIANTS
+def test_1d_union_of_intervals(variance_known, optimizer):
+    _fit(
+        _simulate("1d_union_of_intervals"),
+        variance_known,
+        0.02,
+        (0.02, 0.05),
+        optimizer=optimizer,
+    )
+
+
+@_OPTIMIZERS
+@_VARIANTS
+def test_1d_small_mass(variance_known, optimizer):
     # The sampled loss picking best_ cannot resolve this flat valley (Hessian
     # condition number 2,300): best_ lands at 0.39 and variance error 0.08,
     # the others at 0.16 and 0.03.
-    _fit(_simulate("1d_small_mass"), variance_known, 0.15, (0.45, 0.09))
+    _fit(
+        _simulate("1d_small_mass"),
+        variance_known,
+        0.15,
+        (0.45, 0.09),
+        optimizer=optimizer,
+    )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_2d_union_of_intervals(variance_known):
-    _fit(_simulate("2d_union_of_intervals"), variance_known, 0.09, (0.08, 0.03))
-
-
-@_VARIANTS_UNKNOWN_LONG
-def test_2d_two_sided_tails(variance_known):
-    _fit(_simulate("2d_two_sided_tails"), variance_known, 0.08, (0.07, 0.05))
-
-
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_left_truncation(variance_known):
+def test_2d_union_of_intervals(variance_known, optimizer):
+    _fit(
+        _simulate("2d_union_of_intervals"),
+        variance_known,
+        0.09,
+        (0.08, 0.03),
+        optimizer=optimizer,
+    )
+
+
+@_OPTIMIZERS
+@_VARIANTS
+def test_2d_two_sided_tails(variance_known, optimizer):
+    _fit(
+        _simulate("2d_two_sided_tails"),
+        variance_known,
+        0.08,
+        (0.07, 0.05),
+        optimizer=optimizer,
+    )
+
+
+@_OPTIMIZERS
+@_VARIANTS
+def test_10d_left_truncation(variance_known, optimizer):
     # Daskalakis et al. (2020), Section 6: w = 1, kept only where y > 4.
-    _fit(_simulate("10d_left_truncation"), variance_known, 0.16, (0.12, 0.04))
+    _fit(
+        _simulate("10d_left_truncation"),
+        variance_known,
+        0.16,
+        (0.12, 0.04),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_union_of_intervals(variance_known):
-    _fit(_simulate("10d_union_of_intervals"), variance_known, 0.11, (0.11, 0.01))
+def test_10d_union_of_intervals(variance_known, optimizer):
+    _fit(
+        _simulate("10d_union_of_intervals"),
+        variance_known,
+        0.11,
+        (0.11, 0.01),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_no_truncation(variance_known):
+def test_10d_no_truncation(variance_known, optimizer):
     _fit(
         _simulate("10d_no_truncation"),
         variance_known,
@@ -283,84 +353,119 @@ def test_10d_no_truncation(variance_known):
         (0.09, 0.02),
         alpha_known=False,
         ols_margin=None,
+        optimizer=optimizer,
     )
 
 
-@pytest.mark.slow
+@_OPTIMIZERS
 @_VARIANTS
-def test_100d_union_of_intervals(variance_known):
-    _fit(_simulate("100d_union_of_intervals"), variance_known, 0.15, (0.15, 0.01))
+def test_100d_union_of_intervals(variance_known, optimizer):
+    _fit(
+        _simulate("100d_union_of_intervals"),
+        variance_known,
+        0.15,
+        (0.15, 0.01),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_randomized_truncation(variance_known):
+def test_10d_randomized_truncation(variance_known, optimizer):
     simulation = _simulate("10d_randomized_truncation")
-    _fit(simulation, variance_known, 0.13, (0.15, 0.02))
+    _fit(simulation, variance_known, 0.13, (0.15, 0.02), optimizer=optimizer)
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_alpha_unknown(variance_known):
+def test_10d_alpha_unknown(variance_known, optimizer):
     simulation = _simulate("10d_left_truncation")
-    _fit(simulation, variance_known, 0.16, (0.12, 0.04), alpha_known=False)
+    _fit(
+        simulation,
+        variance_known,
+        0.16,
+        (0.12, 0.04),
+        alpha_known=False,
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_ill_conditioned_covariates(variance_known):
+def test_10d_ill_conditioned_covariates(variance_known, optimizer):
     simulation = _simulate("10d_ill_conditioned_covariates")
     # The least-variance direction, 1e-3, sets the MLE's error: 0.93.
-    _fit(simulation, variance_known, 1.3, (1.3, 0.09), ols_margin=0.8)
+    _fit(
+        simulation,
+        variance_known,
+        1.3,
+        (1.3, 0.09),
+        ols_margin=0.8,
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_rescaled_covariates(variance_known):
-    _fit(_simulate("10d_rescaled_covariates"), variance_known, 0.12, (0.05, 0.04))
+def test_10d_rescaled_covariates(variance_known, optimizer):
+    _fit(
+        _simulate("10d_rescaled_covariates"),
+        variance_known,
+        0.12,
+        (0.05, 0.04),
+        optimizer=optimizer,
+    )
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
 @pytest.mark.parametrize(
     "seed, unknown", [(1, (0.15, 0.02)), (2, (0.12, 0.02)), (3, (0.29, 0.13))]
 )
-def test_10d_seeds(variance_known, seed, unknown):
-    _fit(_simulate("10d_left_truncation", seed), variance_known, 0.13, unknown)
+def test_10d_seeds(variance_known, optimizer, seed, unknown):
+    _fit(
+        _simulate("10d_left_truncation", seed),
+        variance_known,
+        0.13,
+        unknown,
+        optimizer=optimizer,
+    )
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_left_truncation_noise_var_5(variance_known):
+@_OPTIMIZERS
+@_VARIANTS
+def test_1d_left_truncation_noise_var_5(variance_known, optimizer):
     simulation = _simulate("1d_left_truncation_noise_var_5")
-    _fit(simulation, variance_known, 0.07, (0.91, 1.49))
+    _fit(simulation, variance_known, 0.07, (0.91, 1.49), optimizer=optimizer)
 
 
-@_VARIANTS_UNKNOWN_LONG
-def test_1d_left_truncation_noise_var_10(variance_known):
+@_OPTIMIZERS
+@_VARIANTS
+def test_1d_left_truncation_noise_var_10(variance_known, optimizer):
     simulation = _simulate("1d_left_truncation_noise_var_10")
-    _fit(simulation, variance_known, 0.33, (0.37, 1.47))
+    _fit(simulation, variance_known, 0.33, (0.37, 1.47), optimizer=optimizer)
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_left_truncation_noise_var_5(variance_known):
+def test_10d_left_truncation_noise_var_5(variance_known, optimizer):
     simulation = _simulate("10d_left_truncation_noise_var_5")
-    _fit(simulation, variance_known, 0.26, (0.26, 0.12))
+    _fit(simulation, variance_known, 0.26, (0.26, 0.12), optimizer=optimizer)
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_left_truncation_noise_var_10(variance_known):
+def test_10d_left_truncation_noise_var_10(variance_known, optimizer):
     simulation = _simulate("10d_left_truncation_noise_var_10")
     # The EMA, which the Newton steps do not refine, trails at 0.71.
-    _fit(simulation, variance_known, 0.47, (0.55, 0.8))
+    _fit(simulation, variance_known, 0.47, (0.55, 0.8), optimizer=optimizer)
 
 
-@pytest.mark.long
+@_OPTIMIZERS
 @_VARIANTS
-def test_10d_union_of_intervals_noise_var_10(variance_known):
+def test_10d_union_of_intervals_noise_var_10(variance_known, optimizer):
     simulation = _simulate("10d_union_of_intervals_noise_var_10")
-    _fit(simulation, variance_known, 0.40, (0.39, 0.22))
+    _fit(simulation, variance_known, 0.40, (0.39, 0.22), optimizer=optimizer)
 
 
 _TRANSITION_2D = ch.tensor([[0.7, 0.2], [-0.1, 0.8]])
@@ -465,14 +570,14 @@ _DYNAMICS: dict[str, Callable[[], regression.Simulation]] = {
     ),
     "1d_union_of_intervals": _dynamics_case(
         ch.tensor([[0.5]]),
-        lambda c: regression.intervals((-INF, -c), (0.0, c / 2.0), (c, INF)),
+        lambda c: oracle.Intervals((-INF, -c), (0.0, c / 2.0), (c, INF)),
         0.3,
         (0.01, 5.0),
         17000,
     ),
     "1d_interval": _dynamics_case(
         ch.tensor([[0.5]]),
-        lambda c: regression.intervals((0.0, c)),
+        lambda c: oracle.Intervals((0.0, c)),
         0.3,
         (0.01, 8.0),
         17000,
@@ -481,7 +586,7 @@ _DYNAMICS: dict[str, Callable[[], regression.Simulation]] = {
     # half-line, whose usually do: in all about 5% of the trajectory.
     "1d_small_mass": _dynamics_case(
         ch.tensor([[0.95]]),
-        lambda c: regression.intervals((-0.1, 0.1), (c, INF)),
+        lambda c: oracle.Intervals((-0.1, 0.1), (c, INF)),
         0.02,
         (0.5, 15.0),
         200000,
@@ -671,15 +776,26 @@ def _seeded_fit(seed: int, simulation: regression.Simulation) -> ch.Tensor:
 
 
 def test_a_generator_repeats_the_fit_and_leaves_the_global_rng():
-    simulation = regression.simulate(
-        [1.0], 0.5, regression.intervals((0.0, INF)), 500, seed=0
-    )
+    simulation = regression.simulate([1.0], 0.5, lambda z: z > 0.0, 500, seed=0)
     state = ch.random.get_rng_state()
     first = _seeded_fit(1, simulation)
     # Repeats differ by BLAS rounding, which depends on memory alignment.
     ch.testing.assert_close(first, _seeded_fit(1, simulation), rtol=1e-12, atol=0.0)
     assert not ch.allclose(first, _seeded_fit(2, simulation), rtol=1e-9, atol=0.0)
     assert ch.equal(state, ch.random.get_rng_state())
+
+
+def test_a_nonpositive_precision_has_infinite_loss():
+    """One output's is enough, so Newton halves a step that overshoots it."""
+    generator = ch.Generator().manual_seed(0)
+    X = ch.randn(200, 1, generator=generator)  # pylint: disable=invalid-name
+    y = X + ch.randn(200, 2, generator=generator)
+    model = truncated_linear_regression.TruncatedLinearRegression(
+        oracle.Intervals((-INF, INF)), 1.0, hyperparameters={"iterations": 1}
+    ).fit(X, y)
+    with ch.no_grad():
+        model.weight[-1] = ch.tensor([-1.0, 2.0])
+    assert model.evaluate()["loss"] == INF
 
 
 def test_dependent_step_is_an_online_newton_step():
@@ -874,29 +990,23 @@ def test_known_variance_covariance_inverts_the_exact_information():
 
 
 _COVERAGE_CASES = {
-    "1d_left_truncation": _case([2.0], -1.0, regression.intervals((0.0, INF)), 1000),
+    "1d_left_truncation": _case([2.0], -1.0, oracle.Intervals((0.0, INF)), 1000),
     "2d_union_of_intervals": _case(
         [1.0, -1.0],
         0.5,
-        regression.intervals(*_UNION_2D),
+        oracle.Intervals(*_UNION_2D),
         1000,
         covariance=_CORRELATED_2D,
     ),
 }
 _REPLICATIONS = 200
 _CHUNKS = 8
-# These move the learned variance's estimates by about a hundredth of their
-# sd, at a fifth of the default's time.
-_FAST_UNKNOWN = {"iterations": 2000, "num_samples": 100}
-# This keeps the known variance's within 0.04 sd of the exact MLE.
-_FAST_KNOWN = {"num_samples": 100}
 
 
 def _coverage_hits(
     simulate: Callable[[int], regression.Simulation],
     variance_known: bool,
     chunk: int,
-    hyperparameters: dict,
 ) -> ch.Tensor:
     """Return how many of a chunk's samples' 95% intervals cover each truth.
 
@@ -904,7 +1014,6 @@ def _coverage_hits(
         simulate: Maps a seed to a sample.
         variance_known: Whether the model is given the noise variance.
         chunk: Which of the ``_CHUNKS`` slices of the replications' seeds.
-        hyperparameters: The model's.
 
     Returns:
         Each entry's hits: coefficients, intercept, then the learned
@@ -918,7 +1027,6 @@ def _coverage_hits(
             simulation.phi,
             simulation.alpha,
             noise_var=simulation.noise_var if variance_known else None,
-            hyperparameters=hyperparameters,
         ).fit(simulation.X, simulation.y)
         intervals = model.confidence_intervals()
         truths = [
@@ -974,7 +1082,6 @@ def _pool(
 def _check_coverage(  # pylint: disable=too-many-arguments
     simulate: Callable[[int], regression.Simulation],
     variance_known: bool,
-    hyperparameters: dict,
     run: str,
     chunk: int,
     tmp_path_factory: pytest.TempPathFactory,
@@ -984,7 +1091,7 @@ def _check_coverage(  # pylint: disable=too-many-arguments
     Its standard error is sqrt(0.95 * 0.05 / 200) = 0.015, and the bounds
     sit three of them from 0.95.
     """
-    hits = _coverage_hits(simulate, variance_known, chunk, hyperparameters)
+    hits = _coverage_hits(simulate, variance_known, chunk)
     pooled = _pool(tmp_path_factory, run, chunk, hits)
     if pooled is not None:
         coverage = pooled.double() / _REPLICATIONS
@@ -1000,7 +1107,6 @@ def test_intervals_cover_at_their_level(variance_known, case, chunk, tmp_path_fa
     _check_coverage(
         _COVERAGE_CASES[case],
         variance_known,
-        _FAST_KNOWN if variance_known else _FAST_UNKNOWN,
         f"{variance_known}-{case}",
         chunk,
         tmp_path_factory,
@@ -1018,7 +1124,6 @@ def test_intervals_cover_at_their_level_on_every_case(
     _check_coverage(
         _CASES[case],
         variance_known,
-        {},
         f"sweep-{variance_known}-{case}",
         chunk,
         tmp_path_factory,

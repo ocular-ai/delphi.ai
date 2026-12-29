@@ -351,6 +351,16 @@ class TruncatedLinearModel(  # pylint: disable=too-many-instance-attributes
         with ch.no_grad(), self.fixed_draws():
             return {"loss": self.compute_loss((X, y)).sum()}
 
+    def _estimate(self, name: constants.Estimator) -> Optional[ch.Tensor]:
+        """Return one of final_run's iterate estimates.
+
+        Newton's iterates converge, so its best is its last: the noise in a
+        sampled loss would otherwise pick an earlier one.
+        """
+        if name == constants.Estimator.BEST and self.solves_curvature:
+            return self.final_run.final_params
+        return super()._estimate(name)
+
     def fixed_draws(self) -> contextlib.AbstractContextManager:
         """Return a block that draws the same noise on every entry."""
         return rng.seeded(self._fixed_seed)
