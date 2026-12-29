@@ -13,7 +13,6 @@ the classifiers' labels, get a harness module of their own.
 
 from collections.abc import Callable, Sequence
 import dataclasses
-import math
 from typing import Optional, Union
 
 import torch as ch
@@ -33,10 +32,11 @@ class Simulation:  # pylint: disable=too-many-instance-attributes
 
     Attributes:
         X: Observed covariates, shaped (n, d).
-        y: Observed responses, shaped (n, 1).
+        y: Observed responses, shaped (n, k).
         coef: True coefficients, shaped (k, d).
         intercept: True intercept, shaped (k,).
-        noise_var: True noise variance, or covariance shaped (k, k).
+        noise_var: True noise variance, one per output shaped (k,), or
+            covariance shaped (k, k).
         phi: The truncation oracle the sample passed.
         alpha: Fraction of the draws that survived.
         ols_coef: OLS coefficients on the observed sample.
@@ -64,24 +64,25 @@ class Simulation:  # pylint: disable=too-many-instance-attributes
 
 
 def simulate(  # pylint: disable=too-many-arguments,too-many-locals
-    coef: Sequence[float],
+    coef: Union[Sequence[float], ch.Tensor],
     intercept: float,
     phi: Callable,
     n: int,
     *,
-    noise_var: float = 1.0,
+    noise_var: Union[float, ch.Tensor] = 1.0,
     covariance: Optional[ch.Tensor] = None,
     seed: int = 0,
 ) -> Simulation:
     """Draw ``y = coef^T x + intercept + e`` until n samples pass phi.
 
     Args:
-        coef: True coefficients.
-        intercept: True intercept.
-        phi: Oracle over responses shaped (n, m, 1); a float result is a
-            survival probability, applied by a coin flip.
+        coef: True coefficients, shaped (d,) or, for k outputs, (k, d).
+        intercept: True intercept of every output.
+        phi: Oracle over responses shaped (n, m, k), returning one value per
+            draw or per output, all of which must hold; a float is a survival
+            probability, applied by a coin flip.
         n: Survivors to collect.
-        noise_var: Noise variance.
+        noise_var: Noise variance, shared or shaped (k,).
         covariance: Covariance of x ~ N(0, covariance); identity if None.
         seed: Seed for the draws.
 
@@ -89,7 +90,9 @@ def simulate(  # pylint: disable=too-many-arguments,too-many-locals
         The first n survivors.
     """
     ch.manual_seed(seed)
-    weight = ch.tensor(coef)[:, None]
+    weight = ch.atleast_2d(ch.as_tensor(coef)).T
+    k = weight.size(1)
+    scale = ch.as_tensor(noise_var).sqrt()
     covariance = ch.eye(weight.size(0)) if covariance is None else covariance
     sampler = distributions.MultivariateNormal(ch.zeros(weight.size(0)), covariance)
     kept_X: list[ch.Tensor] = []  # pylint: disable=invalid-name
@@ -98,26 +101,27 @@ def simulate(  # pylint: disable=too-many-arguments,too-many-locals
     block = min(_BLOCK, _BLOCK_ENTRIES // weight.size(0))
     while survived < n:
         X = sampler.sample([block])  # pylint: disable=invalid-name
-        y = X @ weight + intercept + math.sqrt(noise_var) * ch.randn(block, 1)
-        kept = phi(y[:, None, :]).reshape(-1)
+        y = X @ weight + intercept + scale * ch.randn(block, k)
+        kept = phi(y[:, None, :])[:, 0]
         kept = ch.bernoulli(kept).bool() if kept.is_floating_point() else kept
+        kept = kept.all(-1)
         kept_X.append(X[kept])
         kept_y.append(y[kept])
         survived += int(kept.sum())
         drawn += block
     X, y = ch.cat(kept_X)[:n], ch.cat(kept_y)[:n]  # pylint: disable=invalid-name
     design = ch.cat([X, ch.ones(n, 1)], dim=1).double()
-    ols = ch.linalg.lstsq(design, y.double()).solution.flatten().float()  # pylint: disable=not-callable
+    ols = ch.linalg.lstsq(design, y.double()).solution.float()  # pylint: disable=not-callable
     return Simulation(
         X=X,
         y=y,
         coef=weight.T,
-        intercept=ch.tensor([intercept]),
+        intercept=ch.full((k,), intercept),
         noise_var=noise_var,
         phi=phi,
         alpha=survived / drawn,
-        ols_coef=ols[:-1][None, :],
-        ols_intercept=ols[-1:],
+        ols_coef=ols[:-1].T,
+        ols_intercept=ols[-1],
     )
 
 
@@ -253,8 +257,8 @@ def assert_recovers(
             ``_variance_`` when its ``noise_var`` is None.
         simulation: The sample, with its truth.
         tolerance: Largest L2 error allowed for (coef, intercept).
-        variance_tolerance: Largest error allowed for the variance when the
-            model learns it; tolerance if None.
+        variance_tolerance: Largest L2 error allowed for the outputs'
+            variances when the model learns them; tolerance if None.
         ols_margin: Each estimate's error must also be below this fraction
             of OLS's; None skips the comparison, as without truncation.
     """
@@ -277,9 +281,9 @@ def assert_recovers(
                 f"{label}: error {error:.4f} not below {ols_margin} of OLS {ols:.4f}"
             )
         if getattr(model, "noise_var", 1.0) is None:
-            variance = float(getattr(model, f"{prefix}variance_"))
-            truth = float(simulation.noise_var)
-            assert abs(variance - truth) <= variance_tolerance, (
-                f"{prefix}variance_: {variance:.4f} against "
+            variance = getattr(model, f"{prefix}variance_").flatten()
+            error = float((variance - simulation.noise_var).norm())
+            assert error <= variance_tolerance, (
+                f"{prefix}variance_: {variance.tolist()} against "
                 f"{simulation.noise_var}, beyond {variance_tolerance}"
             )

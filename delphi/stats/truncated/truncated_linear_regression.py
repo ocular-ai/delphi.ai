@@ -604,13 +604,14 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
                 ch.cat([anchor / residual_var, 1.0 / residual_var[None]]),
                 self.hp.weight_bound,
             )
-        variance = float(linear_model.require_fitted(self.noise_var, "noise_var"))
+        variance = linear_model.require_fitted(self.noise_var, "noise_var")
         projection = residual.ResidualSpectralSet(
             X,
             y,
             variance,
             radius,
             anchor,
+            self.dtype,
             self.hp.weight_bound,
             bisection_steps=self.hp.bisection_steps,
             max_quadratic_entries=self.hp.max_quadratic_entries,

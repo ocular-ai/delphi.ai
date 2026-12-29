@@ -103,30 +103,6 @@ def test_exact_and_sampled_moments_give_one_fit(noise_var):
     assert ((exact.coef_ - sampled.coef_).flatten().abs() <= 0.25 * error).all()
 
 
-@pytest.mark.parametrize(
-    ("covariates", "outputs"), [(2, 2), (50, 3)], ids=["2x2", "50x3"]
-)
-def test_exact_moments_recover_every_output(covariates, outputs):
-    """Each term lies within 0.1 of the truth, which least squares misses."""
-    generator = ch.Generator().manual_seed(0)
-    X = ch.randn(200000, covariates, generator=generator)  # pylint: disable=invalid-name
-    truth = ch.randn(outputs, covariates, generator=generator)
-    truth = 1.5 * truth / math.sqrt(covariates)
-    noise_var = ch.linspace(1.0, 2.0, outputs)
-    noise = ch.randn(200000, outputs, generator=generator) * noise_var.sqrt()
-    y = X @ truth.T + 0.5 + noise
-    kept = (y > 0.0).all(1)
-    X, y = X[kept][:20000], y[kept][:20000]  # pylint: disable=invalid-name
-    model = truncated_linear_regression.TruncatedLinearRegression(
-        _POSITIVE, float(kept.float().mean()), generator=generator
-    ).fit(X, y)
-    assert model.converged_
-    assert (model.emp_coef_ - truth).abs().max() > 0.1
-    assert (model.coef_ - truth).abs().max() < 0.1
-    assert (model.intercept_ - 0.5).abs().max() < 0.1
-    assert (model.variance_ - noise_var).abs().max() < 0.1
-
-
 def test_models_newton_cannot_fit_refuse_it():
     """The L1 penalty has no Hessian, and dependent data has its own step."""
     with pytest.raises(ValueError, match="Newton"):

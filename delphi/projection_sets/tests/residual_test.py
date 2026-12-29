@@ -46,3 +46,33 @@ def test_an_empty_set_cannot_be_projected_onto():
     ball = residual.ResidualBall(X, y, 1.0, ch.zeros(3, 1))
     with pytest.raises(ValueError, match="empty"):
         ball.project(ch.ones(3, 1, dtype=ch.float64))
+
+
+def _spectral_set(dtype: ch.dtype, entries: int = 0) -> residual.ResidualSpectralSet:
+    """Return ``{|w_1 - 1| <= 2, |w_2 - 1| <= 4}``.
+
+    On a design of ones, output k's constraint is ``(1 - w_k)^2 / sigma_k^2 <= r``.
+    """
+    return residual.ResidualSpectralSet(
+        ch.ones(9, 1),
+        ch.ones(9, 2),
+        noise_var=ch.tensor([1.0, 4.0]),
+        radius=4.0,
+        anchor=ch.ones(1, 2),
+        dtype=dtype,
+        max_quadratic_entries=entries,
+    )
+
+
+@pytest.mark.parametrize("entries", [2**24, 0], ids=["quadratic", "direct"])
+def test_the_spectral_set_bounds_each_output(entries):
+    spectral = _spectral_set(ch.float32, entries)
+    assert spectral.contains(ch.tensor([[2.9, 4.9]]))
+    assert not spectral.contains(ch.tensor([[3.1, 1.0]]))
+    assert not spectral.contains(ch.tensor([[1.0, 5.1]]))
+
+
+def test_the_spectral_set_computes_in_its_dtype_not_the_datas():
+    """Float32 cannot tell 3 + 1e-9 from the boundary, 3."""
+    spectral = _spectral_set(ch.float64)
+    assert not spectral.contains(ch.tensor([[3.0 + 1e-9, 1.0]], dtype=ch.float64))

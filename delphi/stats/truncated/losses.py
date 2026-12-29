@@ -60,9 +60,9 @@ class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-me
         log_mass = moments.log_mass
         if log_mass is None:
             log_mass = ch.log(moments.mass + eps)
-        log_mass = log_mass.to(pred.dtype)
-        nll = 0.5 * residual / noise_var + 0.5 * ch.log(noise_var) + log_mass
-        return nll.sum(-1)
+        nll = 0.5 * residual / noise_var + 0.5 * ch.log(noise_var)
+        # A joint mask has one mass per sample, not one per output.
+        return nll.sum(-1) + log_mass.to(pred.dtype).sum(-1)
 
     @staticmethod
     def backward(  # pylint: disable=arguments-differ
