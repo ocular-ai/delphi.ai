@@ -12,15 +12,13 @@ import math
 import pytest
 import torch as ch
 
+from delphi.oracles import oracle
 from delphi.stats.truncated import truncated_linear_regression
 from delphi.stats.truncated.tests import regression
 
 _BOUND = 0.1
-
-
-def _each_positive(z: ch.Tensor) -> ch.Tensor:
-    """Truncate every output on its own."""
-    return (z > 0.0).all(-1, keepdim=True)
+# Truncates every output on its own, with exact moments.
+_EACH_POSITIVE = oracle.Intervals((0.0, math.inf))
 
 
 def _sum_above_mean(z: ch.Tensor) -> ch.Tensor:
@@ -32,15 +30,24 @@ def _sum_above_mean(z: ch.Tensor) -> ch.Tensor:
     "optimizer", ["newton", pytest.param("sgd", marks=pytest.mark.slow)]
 )
 @pytest.mark.parametrize("variance_known", [True, False], ids=["known", "unknown"])
-@pytest.mark.parametrize("phi", [_each_positive, _sum_above_mean])
 @pytest.mark.parametrize(
-    ("covariates", "outputs", "noise_var"),
+    ("covariates", "outputs", "noise_var", "phi"),
     [
-        pytest.param(2, 2, ch.tensor([1.0, 2.0]), id="2x2"),
+        pytest.param(2, 2, ch.tensor([1.0, 2.0]), _EACH_POSITIVE, id="2x2_each"),
+        pytest.param(10, 5, ch.linspace(1.0, 2.0, 5), _EACH_POSITIVE, id="10x5_each"),
+        pytest.param(50, 3, ch.ones(3), _EACH_POSITIVE, id="50x3_each"),
+        pytest.param(2, 2, ch.tensor([1.0, 2.0]), _sum_above_mean, id="2x2_sum"),
         pytest.param(
-            10, 5, ch.linspace(1.0, 2.0, 5), marks=pytest.mark.long, id="10x5"
+            10,
+            5,
+            ch.linspace(1.0, 2.0, 5),
+            _sum_above_mean,
+            marks=pytest.mark.long,
+            id="10x5_sum",
         ),
-        pytest.param(50, 3, ch.ones(3), marks=pytest.mark.long, id="50x3"),
+        pytest.param(
+            50, 3, ch.ones(3), _sum_above_mean, marks=pytest.mark.long, id="50x3_sum"
+        ),
     ],
 )
 def test_every_term_is_recovered(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -52,7 +59,7 @@ def test_every_term_is_recovered(  # pylint: disable=too-many-arguments,too-many
     optimizer: str,
     request: pytest.FixtureRequest,
 ):
-    if request.node.callspec.id == "50x3-_sum_above_mean-unknown-sgd":
+    if request.node.callspec.id == "50x3_sum-unknown-sgd":
         reason = "SGD's step budget ends with the intercepts 0.13 off."
         request.node.add_marker(pytest.mark.xfail(strict=True, reason=reason))
     generator = ch.Generator().manual_seed(0)

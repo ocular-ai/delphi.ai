@@ -111,6 +111,25 @@ def test_truncated_gaussian_nll_takes_any_sampler():
     assert ch.allclose(pred.grad, expected, atol=1e-6), (pred.grad, expected)
 
 
+def test_truncated_gaussian_nll_loss_and_gradient_agree_in_the_far_tail():
+    """At 10 sd the mass, 1e-23, is far below eps, which would hide its slope."""
+    pred = ch.zeros(1, 1, dtype=ch.float64, requires_grad=True)
+
+    def nll(loc: ch.Tensor) -> ch.Tensor:
+        return losses.TruncatedGaussianNLL.apply(
+            loc,
+            ch.full((1, 1), 10.1, dtype=ch.float64),
+            oracle.Intervals((10.0, math.inf)),
+            1.0,
+            sampling.ClosedFormGaussianSampler(),
+        ).sum()
+
+    (grad,) = ch.autograd.grad(nll(pred), pred)
+    step = 1e-5
+    slope = (nll(pred.detach() + step) - nll(pred.detach() - step)) / (2.0 * step)
+    ch.testing.assert_close(slope, grad.sum(), rtol=1e-3, atol=0.0)
+
+
 def _all(z: ch.Tensor) -> ch.Tensor:
     return ch.ones_like(z, dtype=ch.bool)
 

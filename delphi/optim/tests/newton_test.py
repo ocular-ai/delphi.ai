@@ -90,6 +90,24 @@ def test_ridge_solves_a_singular_hessian():
     assert ch.allclose(x, ch.tensor([1.0, 0.0], dtype=ch.float64), rtol=1e-5)
 
 
+def test_the_ridge_does_not_swamp_a_parameter_on_a_small_scale():
+    """The first parameter's curvature is 1e-12 of the second's."""
+    x = nn.Parameter(ch.zeros(2, dtype=ch.float64))
+    curvature = ch.tensor([1.0, 1e12], dtype=ch.float64)
+    optimizer = newton.Newton(
+        [x], hessian=lambda _: ch.diag(curvature), damping_threshold=math.inf
+    )
+
+    def closure() -> ch.Tensor:
+        optimizer.zero_grad()
+        loss = 0.5 * (curvature * (x - 1.0).square()).sum()
+        loss.backward()
+        return loss
+
+    optimizer.step(closure)
+    assert ch.allclose(x, ch.ones(2, dtype=ch.float64), rtol=1e-6, atol=0.0)
+
+
 def test_step_requires_a_closure():
     _, optimizer, _ = _quadratic(ch.zeros(2, dtype=ch.float64))
     with pytest.raises(errors.InvalidArgumentValueError, match="closure"):

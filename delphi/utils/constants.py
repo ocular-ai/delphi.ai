@@ -2,6 +2,9 @@
 """Constants used throughout the delphi library."""
 
 from enum import StrEnum
+import math
+
+LOG_SQRT_2PI = 0.5 * math.log(2.0 * math.pi)
 
 EVAL_LOGS_SCHEMA = {"test_loss": float, "time": float}
 

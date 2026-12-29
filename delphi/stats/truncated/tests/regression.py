@@ -26,18 +26,6 @@ _BLOCK = 100_000
 _BLOCK_ENTRIES = 10_000_000
 
 
-def intervals(*bounds: tuple[float, float]) -> Callable:
-    """Return an oracle admitting the union of the open (a, b) intervals."""
-
-    def phi(z):
-        kept = ch.zeros_like(z, dtype=ch.bool)
-        for low, high in bounds:
-            kept |= (z > low) & (z < high)
-        return kept
-
-    return phi
-
-
 @dataclasses.dataclass(frozen=True)
 class Simulation:  # pylint: disable=too-many-instance-attributes
     """A truncated regression sample and the parameters that produced it.
@@ -91,7 +79,8 @@ def simulate(  # pylint: disable=too-many-arguments,too-many-locals
         coef: True coefficients, shaped (d,) or, for k outputs, (k, d).
         intercept: True intercept of every output.
         phi: Oracle over responses shaped (n, m, k), returning one value per
-            draw; a float is a survival probability, applied by a coin flip.
+            draw or per output, all of which must hold; a float is a survival
+            probability, applied by a coin flip.
         n: Survivors to collect.
         noise_var: Noise variance, shared or shaped (k,).
         covariance: Covariance of x ~ N(0, covariance); identity if None.
@@ -113,8 +102,9 @@ def simulate(  # pylint: disable=too-many-arguments,too-many-locals
     while survived < n:
         X = sampler.sample([block])  # pylint: disable=invalid-name
         y = X @ weight + intercept + scale * ch.randn(block, k)
-        kept = phi(y[:, None, :]).reshape(-1)
+        kept = phi(y[:, None, :])[:, 0]
         kept = ch.bernoulli(kept).bool() if kept.is_floating_point() else kept
+        kept = kept.all(-1)
         kept_X.append(X[kept])
         kept_y.append(y[kept])
         survived += int(kept.sum())

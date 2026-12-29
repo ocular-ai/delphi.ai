@@ -1,30 +1,36 @@
 # Author: pstefanou12@
-"""Membership oracles that carry state.
+"""Membership oracles with structure or state.
 
-A set known in closed form needs no class: the caller supplies its predicate
-as a plain callable. The sets here carry state: ``Identity`` admits everything,
-``Intersection`` combines sets, ``RecoveredSet`` is estimated from samples
-drawn inside it, and ``PolynomialThreshold`` is learned from labeled
-samples.
+Any set can be a plain callable. ``Intervals``, ``HalfSpace`` and ``Box``
+also describe their shape, which an estimator can use. ``Identity`` admits
+everything, ``Intersection`` combines sets, ``Scaled`` rescales one,
+``RecoveredSet`` is estimated from samples drawn inside it, and
+``PolynomialThreshold`` is learned from labeled samples.
+
+Usage::
+
+    phi = oracle.Intervals((-math.inf, -1.0), (2.0, math.inf))
+    inside = phi(z)
 """
 
 import abc
 from collections.abc import Callable, Sequence
 import copy
-from typing import Optional, cast
+from typing import Optional, Union, cast
 import warnings
 
 import torch as ch
 from torch import distributions
 
 from delphi.algorithms import l1_regression
+from delphi.base import errors
 from delphi.configs import base
 from delphi.torchnomials import hermite, polynomial
 from delphi.transformations import transformation
 
 
-class Oracle(abc.ABC):  # pylint: disable=too-few-public-methods
-    """Base class for stateful truncation sets."""
+class Oracle(abc.ABC):
+    """Base class for truncation sets."""
 
     @abc.abstractmethod
     def __call__(self, x):
@@ -82,6 +88,129 @@ class Intersection(Oracle):  # pylint: disable=too-few-public-methods
         for oracle in self.oracles:
             inside &= oracle(x).reshape(-1)
         return inside
+
+
+class Intervals(Oracle):
+    """A union of disjoint open intervals ``(low, high)`` on a scalar.
+
+    Ends may be infinite.
+
+    Attributes:
+        bounds: The (low, high) intervals, sorted.
+    """
+
+    def __init__(self, *bounds: tuple[float, float]):
+        """Initialize the union.
+
+        Args:
+            *bounds: The (low, high) intervals; ends may be infinite.
+
+        Raises:
+            errors.InvalidArgumentValueError: If none is given, one is
+                empty, or two overlap.
+        """
+        ordered = sorted((float(low), float(high)) for low, high in bounds)
+        if not ordered:
+            raise errors.InvalidArgumentValueError(
+                "Intervals needs at least one interval."
+            )
+        for low, high in ordered:
+            if not low < high:
+                raise errors.InvalidArgumentValueError(
+                    f"interval ({low}, {high}) is empty."
+                )
+        for (_, high), (low, _) in zip(ordered, ordered[1:], strict=False):
+            if low < high:
+                raise errors.InvalidArgumentValueError(f"intervals overlap: {bounds}.")
+        self.bounds = tuple(ordered)
+
+    def __call__(self, z: ch.Tensor) -> ch.Tensor:
+        """Return elementwise membership, a mask shaped as z."""
+        kept = ch.zeros_like(z, dtype=ch.bool)
+        for low, high in self.bounds:
+            kept |= (z > low) & (z < high)
+        return kept
+
+    def __repr__(self) -> str:
+        """Return the constructor call that rebuilds the set."""
+        return f"Intervals{self.bounds}"
+
+
+class Scaled(Oracle):
+    """The set ``{z : scale z in S}`` of another set S.
+
+    Attributes:
+        oracle: The set S, an ``Oracle`` or a plain callable.
+        scale: The factor z is multiplied by before S tests it.
+    """
+
+    def __init__(self, oracle: Callable, scale: Union[float, ch.Tensor]):
+        """Initialize the rescaled set.
+
+        Args:
+            oracle: The set S.
+            scale: The factor, positive, shared or one for each output.
+        """
+        self.oracle = oracle
+        self.scale = scale
+
+    def __call__(self, z: ch.Tensor) -> ch.Tensor:
+        """Return S's membership at ``scale z``."""
+        return self.oracle(z * self.scale)
+
+
+class HalfSpace(Oracle):  # pylint: disable=too-few-public-methods
+    """The half-space ``{x : normal^T x >= offset}``.
+
+    Attributes:
+        normal: The normal vector, shaped (d,).
+        offset: The threshold on ``normal^T x``.
+    """
+
+    def __init__(self, normal: ch.Tensor, offset: float):
+        """Initialize the half-space.
+
+        Args:
+            normal: The normal vector, shaped (d,).
+            offset: The threshold on ``normal^T x``.
+        """
+        self.normal = normal
+        self.offset = offset
+
+    def __call__(self, x: ch.Tensor) -> ch.Tensor:
+        """Return membership of samples shaped (..., d), a mask over the batch."""
+        return x @ self.normal.to(x.dtype) >= self.offset
+
+
+class Box(Oracle):  # pylint: disable=too-few-public-methods
+    """The box ``{x : low <= x <= high}``, coordinatewise; ends may be infinite.
+
+    Attributes:
+        low: Lower ends, shaped (d,).
+        high: Upper ends, shaped (d,).
+    """
+
+    def __init__(self, low: ch.Tensor, high: ch.Tensor):
+        """Initialize the box.
+
+        Args:
+            low: Lower ends, shaped (d,).
+            high: Upper ends, shaped (d,).
+
+        Raises:
+            ValueError: If the ends' shapes differ or a side is empty.
+        """
+        if low.shape != high.shape or not bool((low < high).all()):
+            raise errors.InvalidArgumentValueError(
+                f"expected low < high of one shape; got {low}, {high}."
+            )
+        self.low = low
+        self.high = high
+
+    def __call__(self, x: ch.Tensor) -> ch.Tensor:
+        """Return membership of samples shaped (..., d), a mask over the batch."""
+        low, high = self.low.to(x.dtype), self.high.to(x.dtype)
+        return ((x >= low) & (x <= high)).all(-1)
 
 
 class RecoveredSet(Oracle):  # pylint: disable=too-few-public-methods

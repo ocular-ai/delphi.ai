@@ -20,17 +20,23 @@ from delphi.optim.lr_scheduler import fisher
 from delphi.utils import constants
 
 
-class Model(delphi.DelphiModel[regression.TruncatedRegressionConfig]):
+class _SGDRegressionConfig(regression.TruncatedRegressionConfig):
+    """The regression config under SGD, whose schedules these tests vary."""
+
+    default_optimizer = "sgd"
+
+
+class Model(delphi.DelphiModel[_SGDRegressionConfig]):
     """Minimal concrete model with a parameter to optimize."""
 
-    defaults = regression.TruncatedRegressionConfig
+    defaults = _SGDRegressionConfig
 
     def __init__(self, hyperparameters: base.Hyperparameters):
         super().__init__(hyperparameters=hyperparameters)
         self.linear = nn.Linear(2, 1)
 
 
-class SiblingModel(delphi.DelphiModel[regression.TruncatedRegressionConfig]):
+class SiblingModel(delphi.DelphiModel[_SGDRegressionConfig]):
     """A sibling of Model, deriving from DelphiModel independently.
 
     Separate from Model rather than a child of it, because inheriting a
@@ -38,7 +44,7 @@ class SiblingModel(delphi.DelphiModel[regression.TruncatedRegressionConfig]):
     seeing another's.
     """
 
-    defaults = regression.TruncatedRegressionConfig
+    defaults = _SGDRegressionConfig
 
     def __init__(self, hyperparameters: base.Hyperparameters):
         super().__init__(hyperparameters=hyperparameters)
@@ -193,9 +199,7 @@ def test_a_config_instance_configures_like_its_dict() -> None:
 
 def test_a_config_of_another_model_raises() -> None:
     """A config the model's defaults cannot take is not guessed at."""
-    with pytest.raises(
-        errors.InvalidArgumentTypeError, match="TruncatedRegressionConfig"
-    ):
+    with pytest.raises(errors.InvalidArgumentTypeError, match="_SGDRegressionConfig"):
         Model(linear.LassoConfig())
 
 
@@ -239,7 +243,7 @@ def test_newton_training_defaults_leave_the_callers_config_alone() -> None:
 
 
 def test_sgd_keeps_the_model_defaults() -> None:
-    default = regression.TruncatedRegressionConfig()
+    default = _SGDRegressionConfig()
     assert Model({}).hp.batch_size == default.batch_size
 
 

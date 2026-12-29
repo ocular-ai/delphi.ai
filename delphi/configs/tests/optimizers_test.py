@@ -213,7 +213,9 @@ def test_newton_resolution_keeps_explicit_budgets() -> None:
 
 def test_estimator_defaults_follow_the_method_that_owns_them() -> None:
     """Regression's Fisher schedule belongs to SGD, not to Adam."""
-    sgd = regression.TruncatedRegressionConfig().config_as(optimizers.SGDConfig)
+    sgd = regression.TruncatedRegressionConfig(optimizer="sgd").config_as(
+        optimizers.SGDConfig
+    )
     assert isinstance(sgd.scheduler, schedulers.FisherLRConfig)
     adam = regression.TruncatedRegressionConfig(optimizer="adam")
     assert adam.config_as(optimizers.AdamConfig).scheduler is None
