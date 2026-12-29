@@ -8,6 +8,9 @@ import torch as ch
 
 from delphi.projection_sets import projection_set
 
+# Rows whose products are summed at a time, which bounds the memory they take.
+_BLOCK_ROWS = 1024
+
 
 class ResidualBall(projection_set.ProjectionSet):
     """The set ``E_r = {w : ||X w - y||_2 <= r sqrt(n)}``.
@@ -94,6 +97,19 @@ class ResidualBall(projection_set.ProjectionSet):
         return (point + self._basis.T @ step).to(weight.dtype)
 
 
+def _summed_products(left: ch.Tensor, right: ch.Tensor) -> ch.Tensor:
+    """Return ``sum_n left_np right_na left_nq right_nb``, indexed (p, a, q, b)."""
+    shape = (left.size(1), right.size(1))
+    total = ch.zeros(math.prod(shape), math.prod(shape), dtype=left.dtype)
+    # One einsum would hold a (p, q, a) array for every row at once.
+    for left_rows, right_rows in zip(
+        left.split(_BLOCK_ROWS), right.split(_BLOCK_ROWS), strict=True
+    ):
+        products = (left_rows[:, :, None] * right_rows[:, None, :]).flatten(1)
+        total.addmm_(products.T, products)
+    return total.reshape(*shape, *shape)
+
+
 class ResidualSpectralSet(projection_set.ProjectionSet):
     """The projection set D_{r,B} of a known noise variance.
 
@@ -151,10 +167,7 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
         self._quadratic: Optional[ch.Tensor] = None
         entries = (joint.size(1) * X.size(1)) ** 2
         if joint.size(1) ** 2 <= X.size(0) and entries <= max_quadratic_entries:
-            whitened, joint = whitened.double(), joint.double()
-            self._quadratic = ch.einsum(
-                "np,nq,na,nb->pqab", joint, joint, whitened, whitened
-            )
+            self._quadratic = _summed_products(joint.double(), whitened.double())
         else:
             self._direct = (joint, whitened)
 
@@ -166,7 +179,7 @@ class ResidualSpectralSet(projection_set.ProjectionSet):
         v = ch.cat([scaled, -ch.eye(weight.size(1), dtype=scaled.dtype)])
         if self._quadratic is not None:
             v = v.double()
-            weighted = ch.einsum("pk,qk,pqab->kab", v, v, self._quadratic)
+            weighted = ch.einsum("pk,qk,paqb->kab", v, v, self._quadratic)
         else:
             joint, whitened = cast(tuple[ch.Tensor, ch.Tensor], self._direct)
             squares = (joint @ v).pow(2)
