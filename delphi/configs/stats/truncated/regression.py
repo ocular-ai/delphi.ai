@@ -12,10 +12,12 @@ from delphi.configs.stats.truncated import linear
 class TruncatedRegressionConfig(linear.TruncatedLinearModelConfig):
     """Configuration for truncated linear regression with known variance.
 
-    Newton's method on the full sample by default. Under ``optimizer="sgd"``,
-    one shuffled pass, one small batch per step, steps of 1 / (lambda i)
-    from the Fisher schedule, and every iterate averaged; Newton steps on
-    the full sample then take that average to the empirical MLE.
+    ``optimizer`` takes any optimizer of ``delphi.configs.optimizers``. The
+    default is Newton, on the full sample. The other defaults suit projected
+    SGD, ``optimizer="sgd"``: one shuffled pass, one small batch per step,
+    steps of 1 / (lambda i) from the Fisher schedule, and every iterate
+    averaged. Newton steps on the full sample then take that average to the
+    empirical MLE.
 
     Attributes:
         weight_bound: The B of the projection set, on the weight in the
@@ -46,10 +48,11 @@ class TruncatedRegressionConfig(linear.TruncatedLinearModelConfig):
 class TruncatedUnknownVarianceRegressionConfig(TruncatedRegressionConfig):
     """Configuration for truncated linear regression with the variance learned.
 
-    Under ``optimizer="sgd"``, the descent runs a fixed number of gradient
-    steps rather than passes over the data, and converges on its own: its tail average lands far
-    closer to the MLE's likelihood than the true parameters do, so the
-    sampled Newton steps would only add noise.
+    Newton is the default here too. The defaults for ``optimizer="sgd"``
+    run a fixed number of gradient steps rather than passes over the data.
+    That descent converges on its own: its tail average lands far closer to
+    the MLE's likelihood than the true parameters do, so the sampled Newton
+    steps would only add noise.
 
     Attributes:
         batch_size: Larger than the known variance's: the precision's
@@ -78,9 +81,10 @@ class TruncatedUnknownVarianceRegressionConfig(TruncatedRegressionConfig):
 class TruncatedLinearDynamicalSystemConfig(TruncatedRegressionConfig):
     """Configuration for a truncated linear dynamical system.
 
-    One pass over the pairs in temporal order, one pair per step, at a
-    constant step: an iterate must not have seen a later pair, or its
-    gradient is biased. So the descent is SGD, never Newton.
+    By default, SGD: one pass over the pairs in temporal order, one pair per
+    step, at a constant step. The estimator's guarantee covers that pass,
+    where no iterate has seen a later pair. Other first-order optimizers run
+    without it, and Newton is not supported.
 
     Attributes:
         c_s: Sets ``s = c_s (sqrt(log(1 / alpha)) + 1)``; the warm-up's

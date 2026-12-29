@@ -35,7 +35,8 @@ on any other phi. ``optimizer="sgd"`` runs the papers' projected SGD instead:
   (Algorithms 2 and 3). With an intercept, x carries a trailing 1 and A
   the column b. The paper's noise is N(0, I); a known covariance
   ``L L^T`` is reduced to it by fitting ``L^-1 x_{t+1}``. Its guarantee
-  needs iterates that have not seen later pairs, so Newton cannot fit it.
+  covers one pass in temporal order. Newton, which uses every pair at each
+  step, is outside it and not supported.
 
 Usage::
 
@@ -59,7 +60,12 @@ from delphi.distributions.truncated import summary
 from delphi.oracles import oracle
 from delphi.projection_sets import ellipsoid, projection_set, residual, unknown_variance
 from delphi.stats import linear_model
-from delphi.stats.truncated import losses, sampling, truncated_linear_model
+from delphi.stats.truncated import (
+    interval_moments,
+    losses,
+    sampling,
+    truncated_linear_model,
+)
 from delphi.utils import constants, helpers
 
 
@@ -103,7 +109,7 @@ def _default_sampler(
     phi: Callable, num_samples: int, min_accepted: int
 ) -> sampling.GaussianSampler:
     """Return the closed form where phi has one, and rejection sampling elsewhere."""
-    if isinstance(phi, oracle.Oracle) and phi.has_gaussian_moments:
+    if interval_moments.has_closed_form(phi):
         return sampling.ClosedFormGaussianSampler()
     return sampling.GaussianRejectionSampler(num_samples, min_accepted)
 
@@ -206,8 +212,8 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
         if dependent:
             if isinstance(self.hp.optimizer, optimizers.NewtonConfig):
                 raise ValueError(
-                    "dependent data takes one preconditioned step per pair, in "
-                    "temporal order; Newton's full-sample solves do not apply."
+                    "Newton is not supported on dependent data, whose guarantee "
+                    "covers one pass over the pairs in temporal order."
                 )
             lds = cast(regression.TruncatedLinearDynamicalSystemConfig, self.hp)
             known = cast(float, alpha)
@@ -286,8 +292,7 @@ class TruncatedLinearRegression(  # pylint: disable=too-many-instance-attributes
     def latent_phi(self) -> Callable[[ch.Tensor], ch.Tensor]:
         """phi over latents in the descent's units.
 
-        phi at ``z * response_scale``, keeping its closed form if it has one,
-        or at ``L z`` for dependent data.
+        phi at ``z * response_scale``, or at ``L z`` for dependent data.
         """
         factor = self._noise_factor
         if factor is not None:

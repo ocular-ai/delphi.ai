@@ -13,7 +13,7 @@ from typing import Optional, cast
 import torch as ch
 from torch.nn import functional
 
-from delphi.oracles import oracle
+from delphi.stats.truncated import interval_moments
 
 # Draws per sample a GaussianRejectionSampler may take to collect
 # min_accepted; a sample whose survival mass is below
@@ -136,10 +136,9 @@ class UntruncatedGaussianMoments(GaussianSampler):
 
 
 class ClosedFormGaussianSampler(GaussianSampler):
-    """The exact moments on a set that has them in closed form.
+    """The exact moments on a union of intervals.
 
-    phi must be an ``oracle.Oracle`` with ``has_gaussian_moments``, such as
-    ``oracle.Intervals``.
+    phi must satisfy ``interval_moments.has_closed_form``.
     """
 
     def moments(
@@ -152,7 +151,7 @@ class ClosedFormGaussianSampler(GaussianSampler):
     ) -> ConditionalMoments:
         order = 4 if fourth_moment else 2 if second_moment else 1
         variance = ch.as_tensor(noise_var, dtype=ch.float64).expand_as(loc)
-        exact = cast(oracle.Oracle, phi).gaussian_moments(loc, variance, order)
+        exact = interval_moments.gaussian_moments(phi, loc, variance, order)
         return ConditionalMoments(
             mass=exact.log_mass.exp(),
             mean=exact.mean,

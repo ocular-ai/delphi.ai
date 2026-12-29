@@ -709,8 +709,8 @@ the `ProjectionSet` base, whose `project` bisects towards the set's anchor
 for a set that defines only `contains`, and one module per set.
 
 Truncation sets are plain callables. `delphi/oracles/oracle.py` holds the ones
-with structure or state: `Intervals`, whose Gaussian moments have a closed
-form; `HalfSpace` and `Box`; `Identity`, which admits every sample; and
+with structure or state: `Intervals`, a union of intervals; `HalfSpace` and
+`Box`; `Identity`, which admits every sample; and
 `RecoveredSet`, the set an unknown-truncation fit implies. The Hermite
 polynomials that fit uses live
 in `delphi/torchnomials/`.
