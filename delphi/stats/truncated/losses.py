@@ -84,9 +84,11 @@ class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-me
         sampler: sampling.GaussianSampler,
         natural: bool = False,
     ) -> ch.Tensor:
-        """Return the batch-mean Hessian of the NLL, per output.
+        """Return the batch-mean Hessian of the NLL.
 
-        In the weight w it is ``mean_i Var[z_i | S] / sigma^4 x_i x_i^T``.
+        In the weight w it is ``mean_i Var[z_i | S] / sigma^4 x_i x_i^T`` for
+        one output. Between outputs a and b the covariance ``Cov[z_a, z_b |
+        S]`` takes the variance's place, zero unless phi couples them.
         With ``natural``, it is in ``(v, lambda) = (w / sigma^2, 1 / sigma^2)``,
         in which the NLL is convex: ``mean_i Cov[(z x_i, -z^2 / 2) | S]``,
         whose v block is w's times sigma^4.
@@ -107,27 +109,24 @@ class TruncatedGaussianNLL(ch.autograd.Function):  # pylint: disable=abstract-me
         """
         with ch.no_grad():
             noise_var = ch.as_tensor(noise_var, dtype=pred.dtype)
-            moments = sampler.moments(
-                pred, noise_var, phi, second_moment=True, fourth_moment=natural
-            )
+            covariance = sampler.covariance(pred, noise_var, phi, squares=natural)
             n, k = pred.shape
             features = X.size(1)
             width = features + 1 if natural else features
             design = X.double()
-            var = moments.variance()
+            latent = covariance[:, :k, :k]
             if not natural:
-                var = var / noise_var.double().pow(2)
-            block = ch.zeros(k, width, width, dtype=ch.float64)
-            block[:, :features, :features] = ch.einsum(
-                "ni,nj,na->aij", design, design, var
+                variances = noise_var.double().expand(k)
+                latent = latent / ch.outer(variances, variances)
+            hess = ch.zeros(width, k, width, k, dtype=ch.float64)
+            hess[:features, :, :features, :] = ch.einsum(
+                "nj,niab->iajb", design, ch.einsum("ni,nab->niab", design, latent)
             )
             if natural:
-                block[:, :features, features] = -ch.einsum(
-                    "ni,na->ai", design, 0.5 * moments.mean_square_covariance()
-                )
-                block[:, features, :features] = block[:, :features, features]
-                block[:, features, features] = (0.25 * moments.square_variance()).sum(0)
-            hess = ch.einsum("aij,ab->iajb", block, ch.eye(k, dtype=ch.float64))
+                cross = -0.5 * ch.einsum("ni,nab->iab", design, covariance[:, :k, k:])
+                hess[:features, :, features, :] = cross
+                hess[features, :, :features, :] = cross.permute(2, 0, 1)
+                hess[features, :, features, :] = 0.25 * covariance[:, k:, k:].sum(0)
             size = width * k
             return hess.reshape(size, size) / n
 
