@@ -234,6 +234,38 @@ def test_truncated_gaussian_nll_natural_hessian_scales_the_weight_block():
     assert ch.allclose(natural[:6, :6], expected), (natural, expected)
 
 
+@pytest.mark.parametrize("natural", [False, True], ids=["weight", "natural"])
+def test_truncated_gaussian_nll_hessian_couples_jointly_truncated_outputs(natural):
+    """Given z_1 + z_2 > 1, the log mass is a normal CDF of the sum's mean."""
+    ch.manual_seed(0)
+    design = ch.tensor([[1.0, 0.0], [0.5, 1.0], [-1.0, 2.0]], dtype=ch.float64)
+    weight = ch.tensor([[0.5, -0.2], [0.3, 0.4]], dtype=ch.float64)
+    precision = ch.tensor([[2.0, 0.5]], dtype=ch.float64)
+    params = ch.cat([weight * precision, precision]) if natural else weight
+
+    def mean_nll(flat: ch.Tensor) -> ch.Tensor:
+        # Terms linear in the parameters do not reach the Hessian.
+        given = flat.reshape(-1, 2)
+        lambda_ = given[-1] if natural else precision[0]
+        pred = design @ (given[:2] / lambda_ if natural else given)
+        sd = lambda_.reciprocal().sum().sqrt()
+        log_mass = ch.special.log_ndtr((pred.sum(1) - 1.0) / sd)  # pylint: disable=not-callable
+        gaussian = 0.5 * lambda_ * pred.pow(2) - 0.5 * ch.log(lambda_)
+        return (gaussian.sum(1) + log_mass).mean()
+
+    expected = functional.hessian(mean_nll, params.flatten())
+    hessian = losses.TruncatedGaussianNLL.hessian(
+        design @ weight,
+        design,
+        lambda z: z.sum(-1, keepdim=True) > 1.0,
+        1.0 / precision[0],
+        _SAMPLER,
+        natural=natural,
+    )
+    assert expected[0, 1].abs() > 0.05
+    assert ch.allclose(hessian, expected, atol=3e-2), (hessian, expected)
+
+
 # The classifiers' latent is kept where z > -1; label 1 is z >= 0.
 _ABOVE_MINUS_ONE = classification.PiecewiseSurvival((-1.0, math.inf, 1.0))
 _LATENT_SAMPLER = sampling.StratifiedLatentSampler(num_samples=100_000)

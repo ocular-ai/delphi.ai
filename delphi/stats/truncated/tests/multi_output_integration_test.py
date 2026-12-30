@@ -57,11 +57,7 @@ def test_every_term_is_recovered(  # pylint: disable=too-many-arguments,too-many
     phi: Callable[[ch.Tensor], ch.Tensor],
     variance_known: bool,
     optimizer: str,
-    request: pytest.FixtureRequest,
 ):
-    if request.node.callspec.id == "50x3_sum-unknown-sgd":
-        reason = "SGD's step budget ends with the intercepts 0.13 off."
-        request.node.add_marker(pytest.mark.xfail(strict=True, reason=reason))
     generator = ch.Generator().manual_seed(0)
     coef = ch.randn(outputs, covariates, generator=generator)
     simulation = regression.simulate(

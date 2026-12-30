@@ -102,6 +102,39 @@ class GaussianSampler(abc.ABC):
                 ``E[z^4 | S]``.
         """
 
+    def covariance(
+        self,
+        loc: ch.Tensor,
+        noise_var: ch.Tensor,
+        phi: Callable,
+        squares: bool = False,
+    ) -> ch.Tensor:
+        """Return ``Cov[z | S]`` at each row of loc, across the outputs.
+
+        By default from ``moments``, for a set that truncates every output on
+        its own: outputs are then independent given S. A sampler that takes
+        a set of several outputs jointly overrides it.
+
+        Args:
+            loc: As ``moments``.
+            noise_var: As ``moments``.
+            phi: As ``moments``.
+            squares: Return ``Cov[(z, z^2) | S]`` instead.
+
+        Returns:
+            The covariances in float64, shaped (n, k, k), or (n, 2k, 2k)
+            with the squares after the k outputs.
+        """
+        moments = self.moments(
+            loc, noise_var, phi, second_moment=True, fourth_moment=squares
+        )
+        variance = ch.diag_embed(moments.variance())
+        if not squares:
+            return variance
+        cross = ch.diag_embed(moments.mean_square_covariance())
+        square = ch.diag_embed(moments.square_variance())
+        return ch.cat([ch.cat([variance, cross], -1), ch.cat([cross, square], -1)], -2)
+
 
 class UntruncatedGaussianMoments(GaussianSampler):
     """The exact moments of ``z ~ N(loc, noise_var)``, ignoring phi.
@@ -193,12 +226,76 @@ class GaussianRejectionSampler(GaussianSampler):
         second_moment: bool = False,
         fourth_moment: bool = False,
     ) -> ConditionalMoments:
+        orders = 4 if fourth_moment else 2 if second_moment else 1
+
+        def power_sums(z: ch.Tensor, kept: ch.Tensor, rows: ch.Tensor) -> ch.Tensor:
+            del rows
+            sums = [(kept * z.pow(order + 1)).sum(1) for order in range(orders)]
+            return ch.stack(sums, 1)
+
+        totals, accepted, drawn = self._kept_sums(loc, noise_var, phi, power_sums)
+        raw: list[Optional[ch.Tensor]] = list(
+            (totals / accepted.double().clamp_min(1.0)[..., None]).unbind(1)
+        )
+        raw += [None] * (4 - orders)
+        return ConditionalMoments(
+            mass=accepted / drawn,
+            mean=cast(ch.Tensor, raw[0]),
+            second_moment=raw[1],
+            third_moment=raw[2],
+            fourth_moment=raw[3],
+        )
+
+    def covariance(
+        self,
+        loc: ch.Tensor,
+        noise_var: ch.Tensor,
+        phi: Callable,
+        squares: bool = False,
+    ) -> ch.Tensor:
+        """Return the kept draws' covariance, which phi may couple."""
+
+        def product_sums(z: ch.Tensor, kept: ch.Tensor, rows: ch.Tensor) -> ch.Tensor:
+            # Centered at the untruncated mean, so a large loc cancels exactly.
+            center = loc[rows, None, :]
+            values = z - center
+            if squares:
+                values = ch.cat([values, values * (z + center) - noise_var], -1)
+            # A leading one also sums the values themselves.
+            values = functional.pad(values, (1, 0), value=1.0)
+            return (kept * values).mT @ values
+
+        totals, accepted, _ = self._kept_sums(loc, noise_var, phi, product_sums)
+        means = totals / accepted.double().clamp_min(1.0)[..., None]
+        mean = means[:, 0, 1:]
+        return means[:, 1:, 1:] - mean[:, :, None] * mean[:, None, :]
+
+    def _kept_sums(
+        self,
+        loc: ch.Tensor,
+        noise_var: ch.Tensor,
+        phi: Callable,
+        summarize: Callable[[ch.Tensor, ch.Tensor, ch.Tensor], ch.Tensor],
+    ) -> tuple[ch.Tensor, ch.Tensor, ch.Tensor]:
+        """Draw until each row keeps enough; return its sums and counts.
+
+        Args:
+            loc: As ``moments``.
+            noise_var: As ``moments``.
+            phi: As ``moments``.
+            summarize: Maps one round's draws, shaped (m, b, k), which were
+                kept, shaped (m, b, 1), and their m rows of loc to each
+                row's sums over the kept draws, shaped (m, ...).
+
+        Returns:
+            The sums over all rounds in float64, shaped (n, ...), then the
+            kept and total draws, each shaped (n, 1).
+        """
         n = loc.size(0)
         accepted, drawn = ch.zeros(n, 1), ch.zeros(n, 1)
-        orders = 4 if fourth_moment else 2 if second_moment else 1
-        totals = ch.zeros(orders, *loc.shape, dtype=ch.float64)
+        totals: Optional[ch.Tensor] = None
         rows, block = ch.arange(n), self.num_samples
-        while rows.numel() > 0:
+        while totals is None or rows.numel() > 0:
             z = loc[rows, None, :] + noise_var.sqrt() * ch.randn(
                 rows.numel(), block, loc.size(1)
             )
@@ -206,8 +303,10 @@ class GaussianRejectionSampler(GaussianSampler):
             kept = ch.bernoulli(kept) if kept.is_floating_point() else kept.float()
             accepted[rows] += kept.sum(1)
             drawn[rows] += block
-            for order in range(orders):
-                totals[order, rows] += (kept * z.pow(order + 1)).sum(1).double()
+            sums = summarize(z, kept.to(z.dtype), rows).double()
+            if totals is None:
+                totals = ch.zeros(n, *sums.shape[1:], dtype=ch.float64)
+            totals[rows] += sums
             short = (accepted[rows, 0] < self.min_accepted) & (
                 drawn[rows, 0] < MAX_DRAWS_PER_SAMPLE
             )
@@ -222,15 +321,7 @@ class GaussianRejectionSampler(GaussianSampler):
                         MAX_DRAWS_PER_SAMPLE - float(drawn[rows].max()),
                     )
                 )
-        raw = list(totals / accepted.double().clamp_min(1.0))
-        raw += [None] * (4 - orders)
-        return ConditionalMoments(
-            mass=accepted / drawn,
-            mean=raw[0],
-            second_moment=raw[1],
-            third_moment=raw[2],
-            fourth_moment=raw[3],
-        )
+        return totals, accepted, drawn
 
 
 @dataclasses.dataclass(frozen=True)

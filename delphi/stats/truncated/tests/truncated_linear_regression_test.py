@@ -22,7 +22,7 @@ import contextlib
 import math
 import os
 import shutil
-from typing import Optional
+from typing import Optional, Union
 
 import pytest
 import torch as ch
@@ -94,7 +94,7 @@ def _fit(  # pylint: disable=too-many-arguments
 
 
 def _case(
-    coef: Sequence[float],
+    coef: Union[Sequence[float], ch.Tensor],
     intercept: float,
     phi: Callable[[ch.Tensor], ch.Tensor],
     n: int,
@@ -997,6 +997,13 @@ _COVERAGE_CASES = {
         oracle.Intervals(*_UNION_2D),
         1000,
         covariance=_CORRELATED_2D,
+    ),
+    # The condition couples the outputs, whose estimates are then correlated.
+    "two_outputs_above_a_sum": _case(
+        ch.tensor([[1.0, -0.5], [0.5, 1.0]]),
+        0.5,
+        lambda z: z.sum(-1, keepdim=True) > 3.0,
+        2000,
     ),
 }
 _REPLICATIONS = 200
